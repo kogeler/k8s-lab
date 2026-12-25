@@ -1,0 +1,44 @@
+cilium:
+  # The API server as the nodes reach it, the Cluster's control-plane endpoint
+  # (required): without kube-proxy nothing else leads to it before Cilium runs.
+  k8sServiceHost: ""
+  k8sServicePort: 6443
+
+  kubeProxyReplacement: true
+  ipv4: {enabled: true}
+  ipv6: {enabled: true}
+  # Pod CIDRs per node from the controller manager, as for kubeadm's defaults.
+  ipam: {mode: kubernetes}
+  # Node to node over eth0, where the nodes' InternalIPs are: a route to every
+  # other node's Pods (all nodes share one L2 network). The CIDRs are the Cluster's
+  # pod network, which is not masqueraded. With `routingMode: tunnel`:
+  # `tunnelProtocol: vxlan`, `autoDirectNodeRoutes: false`, no CIDRs.
+  routingMode: native
+  autoDirectNodeRoutes: true
+  ipv4NativeRoutingCIDR: "10.244.0.0/16"
+  ipv6NativeRoutingCIDR: "fd42:77:2::/56"
+  # The agents read their configuration only at start.
+  rollOutCiliumPods: true
+  # Services are served on both interfaces, NodePorts on every address.
+  devices: [eth0, eth1]
+  nodePort:
+    addresses: ["0.0.0.0/0", "::/0"]
+  # Pod egress leaves through eth0 only; eth1 answers what arrived on it.
+  egressMasqueradeInterfaces: eth0
+  # Pod traffic passes the node's routing rules and netfilter, where the
+  # connections of eth1 are marked (charts/capi-cluster-class).
+  bpf:
+    hostLegacyRouting: true
+    # Programs as traffic-control filters, after the node's own first filter on
+    # eth1 (charts/capi-cluster-class): it drops what a neighbour sends to a Pod's address.
+    enableTCX: false
+  extraConfig:
+    bpf-filter-priority: "2"
+  # MetalLB announces.
+  l2announcements: {enabled: false}
+  operator: {rollOutPods: true}
+
+# `helm test`: every node runs this chart's Cilium.
+tests:
+  kubectlImage: "registry.k8s.io/kubectl:v1.37.2@sha256:fe049faa65ae483ac200009a949a68fa4c9985daea12c9cb1195c9c7965301fc"
+  timeoutSeconds: 600

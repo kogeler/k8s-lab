@@ -8,20 +8,23 @@ The modules' inputs, outputs and requirements, as `terraform-docs` renders them 
 
 The management side of one workload cluster: its ClusterClass and its Cluster,
 two Helm releases of `charts/capi-cluster-class` and
-`charts/capi-workload-cluster` on the management cluster.
+`charts/capi-workload-cluster` on the management cluster, between the two halves
+of the upgrade gate (`tools/cluster_upgrade.py`).
 
 - A first apply returns once the cluster's API server is published on the LXD
   host and answers.
-- A later change (machine counts, the Kubernetes version, a template value)
-  returns once Cluster API has accepted it. The apply of the add-on root
-  ([workload_addons](../../terraform/modules/workload_addons)) then waits for the rollout and runs
-  the gates.
+- A change of the version, a template or a worker group passes the gate first
+  (nothing has changed when it refuses), saves etcd to `backup_dir`, and
+  returns when the rollout is over and the cluster is as healthy as before.
+- A change of counts returns when the machines are in, or gone.
+- The node type, the CNI, the network and the CIDRs of a live cluster do not change.
 
+The commands need `bash`, `python3`, `kubectl`, `helm` and `openssl` on the runner.
 The module declares no provider: the root configures `helm` for the management
-cluster. The add-ons live in a second root, so a change here never leaves a
-workload provider unconfigured at plan time.
+cluster. The add-ons live in a second root ([workload_addons](../../terraform/modules/workload_addons)), so
+a change here never leaves a workload provider unconfigured at plan time.
 
-Used by `tests/fixtures/terraform/workload-clusters/lab-default/cluster`.
+Used by `tests/fixtures/terraform/workload/cluster`.
 
 <!-- BEGIN_TF_DOCS -->
 ### Requirements
@@ -29,13 +32,16 @@ Used by `tests/fixtures/terraform/workload-clusters/lab-default/cluster`.
 | Name | Version |
 | ---- | ------- |
 | <a name="workload-cluster-requirement_terraform"></a> [terraform](#workload-cluster-requirement\_terraform) | >= 1.9 |
+| <a name="workload-cluster-requirement_external"></a> [external](#workload-cluster-requirement\_external) | >= 2.3 |
 | <a name="workload-cluster-requirement_helm"></a> [helm](#workload-cluster-requirement\_helm) | >= 3.3 |
 
 ### Providers
 
 | Name | Version |
 | ---- | ------- |
+| <a name="workload-cluster-provider_external"></a> [external](#workload-cluster-provider\_external) | >= 2.3 |
 | <a name="workload-cluster-provider_helm"></a> [helm](#workload-cluster-provider\_helm) | >= 3.3 |
+| <a name="workload-cluster-provider_terraform"></a> [terraform](#workload-cluster-provider\_terraform) | n/a |
 
 ### Modules
 
@@ -47,14 +53,22 @@ No modules.
 | ---- | ---- |
 | [helm_release.capi_cluster_class](https://registry.terraform.io/providers/hashicorp/helm/latest/docs/resources/release) | resource |
 | [helm_release.capi_workload_cluster](https://registry.terraform.io/providers/hashicorp/helm/latest/docs/resources/release) | resource |
+| [terraform_data.scaled](https://registry.terraform.io/providers/hashicorp/terraform/latest/docs/resources/data) | resource |
+| [terraform_data.upgrade_gate](https://registry.terraform.io/providers/hashicorp/terraform/latest/docs/resources/data) | resource |
+| [terraform_data.upgrade_preflight](https://registry.terraform.io/providers/hashicorp/terraform/latest/docs/resources/data) | resource |
+| [external_external.attempt](https://registry.terraform.io/providers/hashicorp/external/latest/docs/data-sources/external) | data source |
 
 ### Inputs
 
 | Name | Description | Type | Default | Required |
 | ---- | ----------- | ---- | ------- | :------: |
 | <a name="workload-cluster-input_api_proxy"></a> [api\_proxy](#workload-cluster-input\_api\_proxy) | Overrides of the API publication on the LXD host, as the values `apiProxy` of charts/capi-workload-cluster (e.g. `listenAddress`, `port`). | `any` | `{}` | no |
-| <a name="workload-cluster-input_cluster"></a> [cluster](#workload-cluster-input\_cluster) | The workload cluster. `namespace` holds the CAPN identity Secret `infrastructure_secret_name`; `external_ipv6_prefix` is the external network of the nodes' eth1, where NodePorts answer (all three from the management side's handoff); CIDRs are [IPv4, IPv6]. | <pre>object({<br/>    name                       = string<br/>    namespace                  = string<br/>    infrastructure_secret_name = string<br/>    external_ipv6_prefix       = string<br/>    kubernetes_version         = string<br/>    control_plane_count        = number<br/>    worker_count               = number<br/>    pod_cidrs                  = list(string)<br/>    service_cidrs              = list(string)<br/>  })</pre> | n/a | yes |
+| <a name="workload-cluster-input_backup_dir"></a> [backup\_dir](#workload-cluster-input\_backup\_dir) | Directory on this machine for the etcd snapshot taken before every upgrade (`<backup_dir>/<cluster>/<time>-<from>-<to>/`). It holds every Secret of the cluster; nothing in it is ever deleted. | `string` | n/a | yes |
+| <a name="workload-cluster-input_cluster"></a> [cluster](#workload-cluster-input\_cluster) | The workload cluster. `node_type` is what every node is, `container` (unprivileged LXC) or<br/>`virtual-machine`; `cni` is `calico` or `cilium` (virtual machines only); neither changes on a<br/>live cluster. `network` is the cluster's own internal network, a name of `k8s_lab_cluster_networks`<br/>of the management side that no other cluster uses: the clusters do not reach each other, and<br/>`mgmt-1` reaches this one's API server only; it is fixed for the cluster's life. A worker group is a set of machines of one size; `host_disk`, the<br/>name of a block device in `lxd_disk_sources` of the LXD host, goes to the group's single virtual<br/>machine (Ceph). `disk_gib` is a virtual<br/>machine's root disk. CIDRs are [IPv4, IPv6]. | <pre>object({<br/>    name               = string<br/>    kubernetes_version = string<br/>    network            = string<br/>    node_type          = optional(string, "container")<br/>    cni                = optional(string, "calico")<br/>    control_plane = optional(object({<br/>      count      = optional(number, 3)<br/>      cpu        = optional(number, 2)<br/>      memory_gib = optional(number, 4)<br/>      disk_gib   = optional(number, 20)<br/>    }), {})<br/>    worker_groups = optional(map(object({<br/>      count      = optional(number, 1)<br/>      cpu        = optional(number, 2)<br/>      memory_gib = optional(number, 4)<br/>      disk_gib   = optional(number, 20)<br/>      host_disk  = optional(string)<br/>    })), { default = { count = 2 } })<br/>    pod_cidrs     = list(string)<br/>    service_cidrs = list(string)<br/>  })</pre> | n/a | yes |
 | <a name="workload-cluster-input_cluster_class_values"></a> [cluster\_class\_values](#workload-cluster-input\_cluster\_class\_values) | Overrides of the values of charts/capi-cluster-class (images, profiles, devices, kubeadm arguments and commands of control plane, workers and load balancer). A change renames the templates it touches, and the machines roll; CAPN never replaces an existing load balancer, so load-balancer values reach only a new cluster. | `any` | `{}` | no |
+| <a name="workload-cluster-input_ingress_proxy"></a> [ingress\_proxy](#workload-cluster-input\_ingress\_proxy) | Host ports that lead into the cluster, off by default: each of `ports` (name = port) of the host address `listen_address` goes through the cluster's load-balancer instance to the same port of `target_address`, an address of the cluster's internal MetalLB range (`metallb.pool.internalRangeV4` of the add-on root) that the ingress controller's Service asks for. With `proxy_protocol` the target gets the client's address in a PROXY header and must expect one. | <pre>object({<br/>    listen_address = string<br/>    target_address = string<br/>    ports          = map(number)<br/>    proxy_protocol = optional(bool, false)<br/>  })</pre> | `null` | no |
+| <a name="workload-cluster-input_management"></a> [management](#workload-cluster-input\_management) | The management side, as its handoff file `handoff.json` describes it. `cluster_namespace` holds the CAPN identity Secret `infrastructure_secret_name`; `mgmt_kubeconfig_path` is a path on this machine. | <pre>object({<br/>    lxd_host_address           = string<br/>    cluster_namespace          = string<br/>    infrastructure_secret_name = string<br/>    mgmt_kubeconfig_path       = string<br/>    storage_pool_name          = string<br/>    vm_supported               = bool<br/>    cluster_networks           = map(any)<br/>  })</pre> | n/a | yes |
+| <a name="workload-cluster-input_upgrade_timeout"></a> [upgrade\_timeout](#workload-cluster-input\_upgrade\_timeout) | How long a rollout may take before the gate gives up (the rollout itself goes on); null = 45m, with host disks 120m. | `string` | `null` | no |
 
 ### Outputs
 
@@ -63,29 +77,30 @@ No outputs.
 
 ## `terraform/modules/workload_addons`
 
-The workload side of one workload cluster: Calico and MetalLB, and their
-acceptance. In order:
+The workload side of one workload cluster: the CNI the cluster was created for,
+MetalLB, Ceph when asked for, the health check, and their acceptance. In order:
 
-1. the Calico operator (`charts/cni-calico`), a wait for its CRDs, the Calico
-   configuration (`charts/cni-calico-config`);
+1. Calico (`charts/cni-calico`, a wait for its CRDs, `charts/cni-calico-config`) or
+   Cilium (`charts/cni-cilium`);
 2. on the management cluster, the Cluster chart's `helm test`: Cluster API has
    converged (topology applied, nothing rolling out or scaling, Available);
-3. Gate B: `helm test cni-calico-config`;
-4. MetalLB (`charts/metallb`), a wait until its webhook answers, the MetalLB
-   configuration (`charts/metallb-config`);
-5. Gate A: `helm test metallb-config`.
+3. the CNI's own test (its version runs on every node), then Gate B
+   (`charts/cni-gate`);
+4. MetalLB (`charts/metallb`), a wait until its webhook answers, its configuration
+   (`charts/metallb-config`), Gate A;
+5. with `ceph.enabled`: `charts/rook-operator`, `charts/rook-cluster`, Gate C;
+6. `charts/cluster-doctor`, which the upgrade gate uses, and its check.
 
 The checks run again when their releases change (Helm revision) and when the
 Cluster or its ClusterClass release changes (the Cluster's generation and its
-`k8s-lab.io/class-revision` annotation). An apply after a change of
-the cluster root therefore waits for the rollout and accepts the result.
+`k8s-lab.io/class-revision` annotation).
 
 The root configures `helm` for the workload cluster from
 [modules/access](../../terraform/modules/workload_addons/modules/access), which reads the connection on the
-management cluster at plan time. The commands need `bash`, `kubectl` and
-`helm` on the runner.
+management cluster at plan time. The commands need `bash`, `python3`, `kubectl`
+and `helm` on the runner.
 
-Used by `tests/fixtures/terraform/workload-clusters/lab-default/addons`.
+Used by `tests/fixtures/terraform/workload/addons`.
 
 <!-- BEGIN_TF_DOCS -->
 ### Requirements
@@ -110,25 +125,35 @@ No modules.
 
 | Name | Type |
 | ---- | ---- |
+| [helm_release.cluster_doctor](https://registry.terraform.io/providers/hashicorp/helm/latest/docs/resources/release) | resource |
 | [helm_release.cni_calico](https://registry.terraform.io/providers/hashicorp/helm/latest/docs/resources/release) | resource |
 | [helm_release.cni_calico_config](https://registry.terraform.io/providers/hashicorp/helm/latest/docs/resources/release) | resource |
+| [helm_release.cni_cilium](https://registry.terraform.io/providers/hashicorp/helm/latest/docs/resources/release) | resource |
+| [helm_release.cni_gate](https://registry.terraform.io/providers/hashicorp/helm/latest/docs/resources/release) | resource |
 | [helm_release.metallb](https://registry.terraform.io/providers/hashicorp/helm/latest/docs/resources/release) | resource |
 | [helm_release.metallb_config](https://registry.terraform.io/providers/hashicorp/helm/latest/docs/resources/release) | resource |
+| [helm_release.rook_cluster](https://registry.terraform.io/providers/hashicorp/helm/latest/docs/resources/release) | resource |
+| [helm_release.rook_operator](https://registry.terraform.io/providers/hashicorp/helm/latest/docs/resources/release) | resource |
 | [terraform_data.calico_crds](https://registry.terraform.io/providers/hashicorp/terraform/latest/docs/resources/data) | resource |
 | [terraform_data.cluster_converged](https://registry.terraform.io/providers/hashicorp/terraform/latest/docs/resources/data) | resource |
+| [terraform_data.cni_version](https://registry.terraform.io/providers/hashicorp/terraform/latest/docs/resources/data) | resource |
+| [terraform_data.gate_ceph](https://registry.terraform.io/providers/hashicorp/terraform/latest/docs/resources/data) | resource |
 | [terraform_data.gate_cni](https://registry.terraform.io/providers/hashicorp/terraform/latest/docs/resources/data) | resource |
 | [terraform_data.gate_metallb](https://registry.terraform.io/providers/hashicorp/terraform/latest/docs/resources/data) | resource |
+| [terraform_data.healthy](https://registry.terraform.io/providers/hashicorp/terraform/latest/docs/resources/data) | resource |
 | [terraform_data.metallb_webhook](https://registry.terraform.io/providers/hashicorp/terraform/latest/docs/resources/data) | resource |
 
 ### Inputs
 
 | Name | Description | Type | Default | Required |
 | ---- | ----------- | ---- | ------- | :------: |
-| <a name="workload-addons-input_cluster"></a> [cluster](#workload-addons-input\_cluster) | The workload Cluster as modules/access reads it: `name`, `namespace` (on the management cluster), `pod_cidrs` ([IPv4, IPv6]), and `generation`, whose every change re-runs the convergence check and the gates. | <pre>object({<br/>    name       = string<br/>    namespace  = string<br/>    pod_cidrs  = list(string)<br/>    generation = any<br/>  })</pre> | n/a | yes |
+| <a name="workload-addons-input_ceph"></a> [ceph](#workload-addons-input\_ceph) | Ceph through Rook: block volumes (StorageClass `ceph-block`, the default) and S3 buckets (`ceph-bucket`) on the host disks of the cluster's worker groups. `values` are overrides of charts/rook-cluster; `timeout` is the deadline of Gate C, which waits until Ceph is healthy. Deleting the cluster deletes the data. | <pre>object({<br/>    enabled = optional(bool, false)<br/>    values  = optional(any, {})<br/>    timeout = optional(string, "60m")<br/>  })</pre> | `{}` | no |
+| <a name="workload-addons-input_cluster"></a> [cluster](#workload-addons-input\_cluster) | The workload Cluster as modules/access reads it: `name`, `namespace` (on the management cluster), `pod_cidrs` ([IPv4, IPv6]), `control_plane_endpoint` (`host`, `port`), `cni` (`calico` or `cilium`), `node_type`, `control_plane_count`, `host_disk_groups`, and `generation`, whose every change re-runs the convergence check and the gates. | <pre>object({<br/>    name                   = string<br/>    namespace              = string<br/>    pod_cidrs              = list(string)<br/>    control_plane_endpoint = object({ host = string, port = number })<br/>    cni                    = string<br/>    node_type              = string<br/>    control_plane_count    = number<br/>    host_disk_groups       = number<br/>    generation             = any<br/>  })</pre> | n/a | yes |
 | <a name="workload-addons-input_helm_test_timeout"></a> [helm\_test\_timeout](#workload-addons-input\_helm\_test\_timeout) | Deadline of each `helm test` (the convergence check and the gates). | `string` | `"15m"` | no |
 | <a name="workload-addons-input_kubeconfig"></a> [kubeconfig](#workload-addons-input\_kubeconfig) | Admin kubeconfig of the workload cluster for the commands of the gates (modules/access). | `string` | n/a | yes |
 | <a name="workload-addons-input_metallb"></a> [metallb](#workload-addons-input\_metallb) | Values of charts/metallb-config: `pool.rangeV6` (required) is the cluster's VIP range on the external network. | `any` | n/a | yes |
 | <a name="workload-addons-input_mgmt_kubeconfig_path"></a> [mgmt\_kubeconfig\_path](#workload-addons-input\_mgmt\_kubeconfig\_path) | Kubeconfig of the management cluster, where the convergence check runs (the handoff's `mgmt_kubeconfig_path`). | `string` | n/a | yes |
+| <a name="workload-addons-input_pod_routing"></a> [pod\_routing](#workload-addons-input\_pod\_routing) | How Pods of different nodes reach each other, with either CNI: `direct` (routes over the internal network, no encapsulation) or `tunnel` (VXLAN). A change on a live cluster interrupts Pod traffic between nodes until the CNI runs everywhere with it. | `string` | `"direct"` | no |
 
 ### Outputs
 
@@ -159,12 +184,14 @@ protect the state like the management kubeconfig.
 | Name | Version |
 | ---- | ------- |
 | <a name="workload-addons-modules-access-requirement_terraform"></a> [terraform](#workload-addons-modules-access-requirement\_terraform) | >= 1.9 |
+| <a name="workload-addons-modules-access-requirement_external"></a> [external](#workload-addons-modules-access-requirement\_external) | >= 2.3 |
 | <a name="workload-addons-modules-access-requirement_kubernetes"></a> [kubernetes](#workload-addons-modules-access-requirement\_kubernetes) | >= 3.0 |
 
 ### Providers
 
 | Name | Version |
 | ---- | ------- |
+| <a name="workload-addons-modules-access-provider_external"></a> [external](#workload-addons-modules-access-provider\_external) | >= 2.3 |
 | <a name="workload-addons-modules-access-provider_kubernetes"></a> [kubernetes](#workload-addons-modules-access-provider\_kubernetes) | >= 3.0 |
 
 ### Modules
@@ -175,6 +202,7 @@ No modules.
 
 | Name | Type |
 | ---- | ---- |
+| [external_external.api](https://registry.terraform.io/providers/hashicorp/external/latest/docs/data-sources/external) | data source |
 | [kubernetes_resources.cluster](https://registry.terraform.io/providers/hashicorp/kubernetes/latest/docs/data-sources/resources) | data source |
 | [kubernetes_secret_v1.kubeconfig](https://registry.terraform.io/providers/hashicorp/kubernetes/latest/docs/data-sources/secret_v1) | data source |
 
@@ -191,7 +219,7 @@ No modules.
 | Name | Description |
 | ---- | ----------- |
 | <a name="workload-addons-modules-access-output_api_server_url"></a> [api\_server\_url](#workload-addons-modules-access-output\_api\_server\_url) | The published API server. |
-| <a name="workload-addons-modules-access-output_cluster"></a> [cluster](#workload-addons-modules-access-output\_cluster) | `name`, `namespace`, `pod_cidrs` of the Cluster, and `generation`: the Cluster's generation and its ClusterClass release's revision, which change with every change of the topology or a template. |
+| <a name="workload-addons-modules-access-output_cluster"></a> [cluster](#workload-addons-modules-access-output\_cluster) | `name`, `namespace`, `pod_cidrs`, `control_plane_endpoint`, `cni`, `node_type`, `control_plane_count` and `host_disk_groups` of the Cluster, and `generation`: the Cluster's generation and its ClusterClass release's revision, which change with every change of the topology or a template. |
 | <a name="workload-addons-modules-access-output_kubeconfig"></a> [kubeconfig](#workload-addons-modules-access-output\_kubeconfig) | The admin kubeconfig of the cluster, pointed at the published API server. |
 | <a name="workload-addons-modules-access-output_kubernetes"></a> [kubernetes](#workload-addons-modules-access-output\_kubernetes) | The same connection as an object for a provider's `kubernetes` block (`helm`). |
 <!-- END_TF_DOCS -->

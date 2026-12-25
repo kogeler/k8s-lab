@@ -1,6 +1,6 @@
 ---
-# CI-only: the e2e-local scenario on a GitHub Actions runner, which is itself
-# the test host (host_vars). Every playbook starts with ci-only.yml. No
+# CI-only: the scenarios management, workload-lxc, isolation and day2, one after
+# the other on a GitHub Actions runner, which is itself the test host (host_vars). Every playbook starts with ci-only.yml. No
 # `diff: always`: the job log is public and a diff of a key or kubeconfig
 # write would land in it.
 ansible:

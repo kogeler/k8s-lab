@@ -59,17 +59,33 @@ spec:
         apiVersion: infrastructure.cluster.x-k8s.io/v1alpha2
         kind: LXCMachineTemplate
         name: {{ include "capi-cluster-class.templateName" (list . "cp") }}
-  # One worker class; the Cluster's topology refers to it as md-0.
+    {{- include "capi-cluster-class.deletion" . | nindent 4 }}
+    {{- include "capi-cluster-class.healthCheck" . | nindent 4 }}
+  # One class per worker group, which the Cluster's topology refers to by name.
+  # They differ in the machine template; the bootstrap configuration is shared.
   workers:
     machineDeployments:
-      - class: md-0
+      {{- range .Values.workerGroups }}
+      - class: {{ .name | quote }}
         infrastructure:
           templateRef:
             apiVersion: infrastructure.cluster.x-k8s.io/v1alpha2
             kind: LXCMachineTemplate
-            name: {{ include "capi-cluster-class.templateName" (list . "md-0") }}
+            name: {{ include "capi-cluster-class.templateName" (list $ "machine" .) }}
         bootstrap:
           templateRef:
             apiVersion: bootstrap.cluster.x-k8s.io/v1beta2
             kind: KubeadmConfigTemplate
-            name: {{ include "capi-cluster-class.templateName" (list . "md-0-boot") }}
+            name: {{ include "capi-cluster-class.templateName" (list $ "worker-boot") }}
+        {{- include "capi-cluster-class.deletion" $ | nindent 8 }}
+        {{- if .hostDisk }}
+        # The disk has one user at a time: the old machine goes before the new
+        # one starts. No health check: replacing a storage node is a decision.
+        rollout:
+          strategy:
+            type: RollingUpdate
+            rollingUpdate: {maxSurge: 0, maxUnavailable: 1}
+        {{- else }}
+        {{- include "capi-cluster-class.healthCheck" $ | nindent 8 }}
+        {{- end }}
+      {{- end }}

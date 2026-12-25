@@ -1,25 +1,38 @@
 ---
-# CAPN, in the bootstrap instance and later in mgmt-1, reaches LXD over the
-# internal network only; nothing listens on the host's other addresses.
+# LXD's API listens on every address of the host: core.https_address holds one
+# value per daemon, CAPN needs the internal gateway address, and an address the
+# owner uses must go on answering. Who may reach the port is the host firewall's
+# decision; the API itself admits only trusted client certificates.
+#   empty                    [::]:<lxd_listener_port>
+#   every address, any port  left alone
+#   one address              [::]:<its port>
 - name: "lxd | listener | read the daemon configuration"
   ansible.builtin.uri:
     url: http://localhost/1.0
     unix_socket: "{{ _lxd_socket }}"
   register: _lxd_listener_daemon
 
-- name: "lxd | listener | API on the internal gateway address"
-  ansible.builtin.uri:
-    url: http://localhost/1.0
-    unix_socket: "{{ _lxd_socket }}"
-    method: PATCH
-    body_format: json
-    body: {config: {core.https_address: "{{ _lxd_listener_address }}"}}
-    status_code: [200, 202]
-  when: _lxd_listener_daemon.json.metadata.config['core.https_address'] | default('') != _lxd_listener_address
-  changed_when: true
+- name: "lxd | listener | API on every address of the host"
+  vars:
+    _live: "{{ _lxd_listener_daemon.json.metadata.config['core.https_address'] | default('') }}"
+    # LXD's own default port when the value names none.
+    _port: >-
+      {{ (_live | split(':') | last if _live is search('(^[^:]*|[]]):[0-9]+$') else 8443) if _live else lxd_listener_port }}
+    _wildcard: "{{ _live is match('^(\\[::\\]|0\\.0\\.0\\.0|\\*)?(:[0-9]+)?$') and _live != '' }}"
+  block:
+    - name: "lxd | listener | widen the listener"
+      ansible.builtin.uri:
+        url: http://localhost/1.0
+        unix_socket: "{{ _lxd_socket }}"
+        method: PATCH
+        body_format: json
+        body: {config: {core.https_address: "[::]:{{ _port }}"}}
+        status_code: [200, 202]
+      when: not _wildcard | bool
+      changed_when: true
 
-- name: "lxd | listener | the port accepts connections"
-  ansible.builtin.wait_for:
-    host: "{{ _lxd_listener_address | split(':') | first }}"
-    port: "{{ lxd_listener_port }}"
-    timeout: 30
+    - name: "lxd | listener | the port accepts connections on the internal gateway address"
+      ansible.builtin.wait_for:
+        host: "{{ lxd_network_ipv4_address | split('/') | first }}"
+        port: "{{ _port | int }}"
+        timeout: 30

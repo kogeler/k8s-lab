@@ -1,6 +1,7 @@
 ---
 bootstrap_project: "{{ k8s_lab_project_name }}"
 bootstrap_instance_name: "{{ k8s_lab_bootstrap_instance_name }}"
+bootstrap_network: "{{ k8s_lab_internal_network_name }}"            # LXD network of the instance, the management cluster's
 bootstrap_image_alias: "debian/13/cloud"                         # on images.lxd.canonical.com (LXD's built-in registry)
 bootstrap_api_listen_address: "{{ k8s_lab_api_listen_address }}"  # host address the published k3s API listens on
 bootstrap_api_port: 16443                                        # host port of the published k3s API

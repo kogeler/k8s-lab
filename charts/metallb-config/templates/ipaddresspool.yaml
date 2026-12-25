@@ -10,3 +10,19 @@ spec:
     - {{ .Values.pool.rangeV6 | quote }}
   autoAssign: true
   avoidBuggyIPs: false
+{{- with .Values.pool.internalRangeV4 }}
+---
+apiVersion: metallb.io/v1beta1
+kind: IPAddressPool
+metadata:
+  name: {{ $.Release.Name }}-internal-v4
+  namespace: {{ $.Release.Namespace }}
+  labels:
+    {{- include "metallb-config.labels" $ | nindent 4 }}
+spec:
+  addresses:
+    - {{ . | quote }}
+  # Only for a Service that names an address of it.
+  autoAssign: false
+  avoidBuggyIPs: false
+{{- end }}

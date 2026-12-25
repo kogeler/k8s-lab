@@ -1,4 +1,4 @@
-{{- define "capi-cluster-class.spec.md-0-boot" -}}
+{{- define "capi-cluster-class.spec.worker-boot" -}}
 {{- $w := .Values.worker -}}
 template:
   spec:
@@ -6,11 +6,11 @@ template:
     joinConfiguration:
       nodeRegistration:
         kubeletExtraArgs:
-          {{- include "capi-cluster-class.kubeletArgs" $w.kubeletExtraArgs | nindent 10 }}
+          {{- include "capi-cluster-class.kubeletArgs" (list . $w.kubeletExtraArgs) | nindent 10 }}
     files:
       {{- include "capi-cluster-class.nodeFiles" . | nindent 6 }}
     preKubeadmCommands:
-      {{- include "capi-cluster-class.nodeCommands" $w.preKubeadmCommands | nindent 6 }}
+      {{- include "capi-cluster-class.nodeCommands" (list . $w.preKubeadmCommands) | nindent 6 }}
     {{- with $w.postKubeadmCommands }}
     postKubeadmCommands:
       {{- toYaml . | nindent 6 }}
@@ -19,6 +19,6 @@ template:
 apiVersion: bootstrap.cluster.x-k8s.io/v1beta2
 kind: KubeadmConfigTemplate
 metadata:
-  {{- include "capi-cluster-class.metadata" (list . "md-0-boot") | nindent 2 }}
+  {{- include "capi-cluster-class.metadata" (list . "worker-boot") | nindent 2 }}
 spec:
-  {{- include "capi-cluster-class.spec.md-0-boot" . | nindent 2 }}
+  {{- include "capi-cluster-class.spec.worker-boot" . | nindent 2 }}

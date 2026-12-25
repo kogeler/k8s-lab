@@ -1,0 +1,101 @@
+---
+# The router withdraws the prefix `_change.from` and advertises `_change.to`, the VIP
+# ranges move into it (the role's input, the add-on root's variable). No machine is
+# replaced, no kube-proxy restarts, and both clusters answer on their new addresses.
+- name: "Verify | day2 | prefix | {{ _change.to }}"
+  vars:
+    _base: "{{ _change.to | regex_replace('::/\\d+$', '') }}"
+  block:
+    # Facts: the tasks below set `_c` and the role's input, which these come from.
+    - name: "Verify | day2 | prefix | both clusters in it"
+      ansible.builtin.set_fact:
+        _verify_prefix_workload: "{{ _c | combine({'range': _c.range | replace(_old, _base)}) }}"
+        _verify_prefix_mgmt: "{{ _mgmt | combine({'range': _mgmt.range | replace(_old, _base)}) }}"
+      vars:
+        _old: "{{ harness_ext6_prefix | regex_replace('::/\\d+$', '') }}"
+
+    - name: "Verify | day2 | prefix | Machines and kube-proxy Pods before"
+      kubernetes.core.k8s_info: &state
+        kubeconfig: "{{ item.kubeconfig }}"
+        api_version: "{{ item.api }}"
+        kind: "{{ item.kind }}"
+        namespace: "{{ item.namespace }}"
+        label_selectors: "{{ item.labels }}"
+      loop: &kinds
+        - {kubeconfig: "{{ _mgmt_kubeconfig }}", api: cluster.x-k8s.io/v1beta2, kind: Machine, namespace: "{{ k8s_lab_cluster_namespace }}", labels: []}
+        - {kubeconfig: "{{ _mgmt_kubeconfig }}", api: v1, kind: Pod, namespace: kube-system, labels: ["k8s-app=kube-proxy"]}
+        - {kubeconfig: "{{ _c.kubeconfig }}", api: v1, kind: Pod, namespace: kube-system, labels: ["k8s-app=kube-proxy"]}
+      loop_control: {label: "{{ item.kind }} {{ item.kubeconfig | basename }}"}
+      register: _verify_prefix_before
+      delegate_to: localhost
+      vars: &runner
+        ansible_python_interpreter: "{{ ansible_playbook_python }}"
+
+    - name: "Verify | day2 | prefix | the router advertises one and withdraws the other"
+      ansible.builtin.include_tasks:
+        file: ../../shared/tasks/ext6-ra-source.yml
+        apply:
+          become: true
+      vars: &router
+        _ext6_ra_uplink: "{{ harness_ext6_uplink }}"
+        _ext6_ra_peer: "{{ harness_ext6_uplink }}-peer"
+        _ext6_prefix: "{{ _change.to }}"
+        _ext6_withdrawn: "{{ _change.from }}"
+
+    - name: "Verify | day2 | prefix | the router's filter for the client off the link"
+      ansible.builtin.include_tasks:
+        file: ../../shared/tasks/offlink-client.yml
+        apply:
+          become: true
+      vars: *router
+
+    - name: "Verify | day2 | prefix | apply the router's rules"
+      ansible.builtin.meta: flush_handlers
+
+    - name: "Verify | day2 | prefix | mgmt-1's role with the range"
+      ansible.builtin.include_tasks: ../../shared/tasks/management-role.yml
+      vars:
+        management_cluster_metallb_vip_range_v6: "{{ _verify_prefix_mgmt.range }}"
+
+    - name: "Verify | day2 | prefix | the add-on root with the range"
+      ansible.builtin.command:
+        argv: "{{ _addons_apply + ['-var=metallb=' ~ ({'pool': {'rangeV6': _verify_prefix_workload.range}} | to_json)] }}"
+      environment: "{{ _c.env }}"
+      changed_when: true
+      delegate_to: localhost
+
+    - name: "Verify | day2 | prefix | the workload cluster answers in it"
+      ansible.builtin.include_tasks: ../../shared/verify/external-probe.yml
+      vars:
+        _ext6_nodes: "{{ _base }}:"
+        _c: "{{ _verify_prefix_workload }}"
+
+    - name: "Verify | day2 | prefix | mgmt-1 answers in it"
+      ansible.builtin.include_tasks: ../../shared/verify/external-probe.yml
+      vars:
+        _ext6_nodes: "{{ _base }}:"
+        _c: "{{ _verify_prefix_mgmt }}"
+
+    - name: "Verify | day2 | prefix | Machines and kube-proxy Pods after"
+      kubernetes.core.k8s_info: *state
+      loop: *kinds
+      loop_control: {label: "{{ item.kind }} {{ item.kubeconfig | basename }}"}
+      register: _verify_prefix_after
+      delegate_to: localhost
+      vars: *runner
+
+    - name: "Verify | day2 | prefix | no machine replaced, no kube-proxy restarted"
+      ansible.builtin.assert:
+        that:
+          - _machines[0] == _machines[1]
+          # Before, the Pod of a node just removed may still be listed.
+          - _proxies[1] | difference(_proxies[0]) == [] and _proxies[1] | length > 0
+        fail_msg: "Machines {{ _machines }}; kube-proxy containers {{ _proxies }}"
+      vars:
+        _runs: ["{{ _verify_prefix_before.results }}", "{{ _verify_prefix_after.results }}"]
+        _machines:
+          - "{{ _runs[0][0].resources | map(attribute='metadata.uid') | sort }}"
+          - "{{ _runs[1][0].resources | map(attribute='metadata.uid') | sort }}"
+        _proxies:
+          - "{{ _runs[0][1:] | map(attribute='resources') | flatten | map(attribute='status.containerStatuses') | flatten | map(attribute='containerID') | sort }}"
+          - "{{ _runs[1][1:] | map(attribute='resources') | flatten | map(attribute='status.containerStatuses') | flatten | map(attribute='containerID') | sort }}"

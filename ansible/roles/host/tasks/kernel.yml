@@ -1,14 +1,14 @@
 ---
 # Loaded now and at boot: a container cannot load modules. overlay,
 # br_netfilter, nf_conntrack for kubeadm and the CNI; nft_compat, xt_connmark,
-# xt_mark for the nodes' reply marks on eth1 (rules in each node's own network
+# xt_mark, xt_conntrack for the nodes' rules on eth1 (in each node's own network
 # namespace, never in the host's).
 - name: "host | kernel | modules"
   community.general.modprobe:
     name: "{{ item }}"
     state: present
     persistent: present
-  loop: [overlay, br_netfilter, nf_conntrack, nft_compat, xt_connmark, xt_mark]
+  loop: [overlay, br_netfilter, nf_conntrack, nft_compat, xt_connmark, xt_mark, xt_conntrack]
 
 # Forwarding for the node networks; inotify limits for the nested kubelets (stock: 128).
 - name: "host | kernel | sysctls"

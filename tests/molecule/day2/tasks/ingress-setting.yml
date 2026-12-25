@@ -1,0 +1,47 @@
+---
+- name: "Verify | day2 | ingress | the cluster root with {{ _setting }}"
+  ansible.builtin.command:
+    argv: >-
+      {{ _cluster_apply + ([] if not _setting.ports else ['-var=ingress_proxy=' ~ ({'listen_address': _host, 'target_address': _internal ~ '200',
+         'ports': _setting.ports, 'proxy_protocol': _setting.proxy_protocol} | to_json)]) }}
+  environment: "{{ _c.env }}"
+  changed_when: true
+  delegate_to: localhost
+
+- name: "Verify | day2 | ingress | the load balancer's devices"
+  ansible.builtin.uri:
+    url: "{{ _instances_url }}"
+    unix_socket: /var/snap/lxd/common/lxd/unix.socket
+  register: _verify_ingress_instances
+  become: true
+
+- name: "Verify | day2 | ingress | api-proxy and exactly these ports"
+  ansible.builtin.assert:
+    that:
+      - _devices | select('match', '^ingress-') | sort == _setting.ports | map('regex_replace', '^', 'ingress-') | sort
+      - "'api-proxy' in _devices"
+      - _devices | dict2items | selectattr('key', 'match', '^ingress-') | selectattr('value.proxy_protocol', 'defined') | list | length
+        == (_setting.ports | length if _setting.proxy_protocol else 0)
+    fail_msg: "devices of the load balancer: {{ _devices | to_json }}"
+    quiet: true
+
+- name: "Verify | day2 | ingress | the other ports are closed"
+  ansible.builtin.wait_for:
+    host: "{{ _host }}"
+    port: "{{ item }}"
+    state: stopped
+    timeout: 10
+  loop: "{{ [18080, 18081, 18443] | difference(_setting.ports.values() | list) }}"
+
+# With the PROXY header in front the probe's server sees no HTTP: any answer shows
+# that the connection arrived.
+- name: "Verify | day2 | ingress | the open ones lead to the probe"
+  ansible.builtin.uri:
+    url: "http://{{ _host }}:{{ item }}/hostname"
+    return_content: true
+    status_code: "{{ [400] if _setting.proxy_protocol else [200] }}"
+  register: _verify_ingress
+  retries: 6
+  delay: 5
+  until: _verify_ingress is success and (_setting.proxy_protocol or _verify_ingress.content is search('^k8s-lab-ingress-probe-'))
+  loop: "{{ _setting.ports.values() | list }}"

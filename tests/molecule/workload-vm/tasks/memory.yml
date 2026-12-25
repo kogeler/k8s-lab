@@ -1,0 +1,36 @@
+---
+# A virtual machine gives memory it no longer uses back to the host by itself: a worker
+# touches 2 GiB more than it had, frees it, and QEMU is back where it was.
+- name: "Verify | workload-vm | memory | the worker"
+  ansible.builtin.uri:
+    url: "http://localhost/1.0/instances/{{ _worker }}/state?project={{ k8s_lab_project_name }}"
+    unix_socket: /var/snap/lxd/common/lxd/unix.socket
+  register: _verify_memory_instance
+  become: true
+  vars: &worker
+    _worker: "{{ _verify_nodes.resources | rejectattr('metadata.labels', 'contains', 'node-role.kubernetes.io/control-plane') | map(attribute='metadata.name') | first }}"
+
+- name: "Verify | workload-vm | memory | what it holds of the host's, in KiB"
+  ansible.builtin.command: &resident
+    argv: [awk, "/^VmRSS/ { print $2 }", "/proc/{{ _verify_memory_instance.json.metadata.pid }}/status"]
+  register: _verify_memory_before
+  changed_when: false
+  become: true
+
+- name: "Verify | workload-vm | memory | 2 GiB in use, then free"
+  ansible.builtin.command:
+    argv: [/snap/bin/lxc, exec, --project, "{{ k8s_lab_project_name }}", "{{ _worker }}", --, python3, -c, "b = bytearray(2 << 30); b[::4096] = bytes([1]) * (2 << 18); print(sum(b[::1 << 20]))"]
+  register: _verify_memory_used
+  changed_when: false
+  failed_when: _verify_memory_used.stdout | trim != '2048'
+  become: true
+  vars: *worker
+
+- name: "Verify | workload-vm | memory | the host has it back"
+  ansible.builtin.command: *resident
+  register: _verify_memory_after
+  changed_when: false
+  retries: 24
+  delay: 5
+  until: _verify_memory_after.stdout | int < _verify_memory_before.stdout | int + 512 * 1024
+  become: true

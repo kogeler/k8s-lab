@@ -17,9 +17,9 @@ VAGRANT    ?= vagrant
 # socket, no sudo.
 VIRSH      ?= virsh -c qemu:///system
 # What the Vagrantfile allocates in libvirt's default pool: the domain
-# <default_prefix><machine>, its system volume and the pool disk (vdb).
-DOMAIN     := k8slab_host
-VOLUMES    := $(DOMAIN).img $(DOMAIN)-vdb.qcow2
+# <default_prefix><machine>, its system volume, the pool disk (vdb) and up to four Ceph disks.
+DOMAIN     := $(or $(K8SLAB_VM_PREFIX),k8slab_)host
+VOLUMES    := $(DOMAIN).img $(DOMAIN)-vdb.qcow2 $(DOMAIN)-vdc.qcow2 $(DOMAIN)-vdd.qcow2 $(DOMAIN)-vde.qcow2 $(DOMAIN)-vdf.qcow2
 POOL       := default
 # The pool disk as the guest sees it (the Vagrantfile's disk serial).
 POOL_DISK  := /dev/disk/by-id/virtio-k8slab-lxdpool

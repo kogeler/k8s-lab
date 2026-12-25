@@ -11,6 +11,7 @@ The transient k3s bootstrap cluster. Creates the bootstrap container with its AP
 | Input | Type | Default | Description |
 |---|---|---|---|
 | `k8s_lab_project_name` | str | required | LXD project every cluster instance lives in. |
+| `k8s_lab_internal_network_name` | str | required | LXD bridge of the management cluster's nodes and of the bootstrap instance (their eth0). |
 | `k8s_lab_bootstrap_instance_name` | str | required | LXD instance of the bootstrap cluster. |
 | `k8s_lab_api_listen_address` | str | required | IPv4 address of the host the published API servers listen on; restrict it on a host with a public address. |
 | `k8s_lab_lxd_host_address` | str | required | The host as the runner reaches it (an IPv4 address or a name); the published API servers are on this address. |
@@ -19,6 +20,7 @@ The transient k3s bootstrap cluster. Creates the bootstrap container with its AP
 | `k8s_lab_management_state` | str | required | Published by management_cluster (tasks_from state); the role does nothing when it is self_hosted. |
 | `bootstrap_project` | str | `{{ k8s_lab_project_name }}` | The LXD project. |
 | `bootstrap_instance_name` | str | `{{ k8s_lab_bootstrap_instance_name }}` | The bootstrap instance. |
+| `bootstrap_network` | str | `{{ k8s_lab_internal_network_name }}` | LXD network of the instance, the management cluster's. |
 | `bootstrap_image_alias` | str | `debian/13/cloud` | Image alias on images.lxd.canonical.com. |
 | `bootstrap_api_listen_address` | str | `{{ k8s_lab_api_listen_address }}` | Host address of the proxy device that publishes the k3s API. |
 | `bootstrap_api_port` | int | `16443` | Its host port. |
@@ -63,11 +65,13 @@ CAPN's LXD client identity and its Secret. Keeps a client key and self-signed ce
 | `k8s_lab_project_name` | str | required | LXD project every cluster instance lives in. |
 | `k8s_lab_infrastructure_secret_name` | str | required | Name of the CAPN identity Secret. |
 | `k8s_lab_cluster_namespace` | str | required | Namespace of the Cluster API objects and the CAPN identity Secret. |
+| `k8s_lab_internal_ipv4_address` | str | required | Gateway address and prefix of the management cluster's network, IPv4; CAPN reaches the LXD API there. |
 | `k8s_lab_opt_root` | path | required | Host directory for pinned binaries (bin/) and role state (etc/). |
 | `capn_identity_kubeconfig` | path | `{{ k8s_lab_management_kubeconfig_runner }}` | Runner path of the kubeconfig the Secrets are applied with. |
 | `capn_identity_project` | str | `{{ k8s_lab_project_name }}` | The LXD project the trust entry is restricted to. |
 | `capn_identity_secret_name` | str | `{{ k8s_lab_infrastructure_secret_name }}` | Name of the Secret. |
 | `capn_identity_namespaces` | list of str | `["{{ k8s_lab_cluster_namespace }}"]` | Namespaces that get the Secret (where LXCClusters live). |
+| `capn_identity_lxd_address` | str | `{{ k8s_lab_internal_ipv4_address \| split('/') \| first }}` | Address of the LXD API in the Secret, one the nodes reach; the port is the one LXD listens on. |
 | `capn_identity_dir` | path | `{{ k8s_lab_opt_root }}/etc/capn_identity` | Host directory of the key (0600) and certificate, the only copy of the key. |
 | `capn_identity_validity_days` | int | `1825` | Lifetime of a new certificate; rotate before it ends. |
 | `capn_identity_rotate` | bool | `false` | Replace the key and certificate in this run (also happens when the key file is missing). |
@@ -155,31 +159,40 @@ README: [ansible/roles/host](../../ansible/roles/host/README.md)
 
 ## lxd
 
-LXD and the objects Cluster API nodes run on. Installs LXD from its snap, bridges an uplink to the external network, and creates the image registry, the restricted project, the btrfs pool, the internal network, the API listener and the node profiles. Never restarts an instance. Refuses to re-address a network with instances on it and to move an existing pool to another device.
+LXD and the objects Cluster API nodes run on. Installs LXD from its snap, bridges an uplink to the external network, and creates the image registry, the restricted project, the btrfs pool, the internal networks, the API listener and the node profiles. Never restarts an instance. Refuses to re-address a network with instances on it and to move an existing pool to another device.
 
 | Input | Type | Default | Description |
 |---|---|---|---|
 | `k8s_lab_project_name` | str | required | LXD project every cluster instance lives in. |
-| `lxd_uplink_interface` | str | required | Host interface bridged to the external network (node eth1). It loses its own addresses, so it must not be the interface of the default route. |
+| `k8s_lab_internal_network_name` | str | required | LXD bridge of the management cluster's nodes and of the bootstrap instance (their eth0). |
+| `k8s_lab_internal_ipv4_address` | str | required | Gateway address and prefix of the management cluster's network, IPv4; CAPN reaches the LXD API there. |
+| `k8s_lab_cluster_networks` | dict | required | The internal networks of the workload clusters, one per cluster and isolated from each other: `<name>: {ipv4_address: <gateway>/<prefix>, ipv6_address: <gateway>/64}`, optionally `ipv4_dhcp_ranges`. The name (2-15 characters) is the LXD bridge and what a cluster root names as `network`. |
+| `k8s_lab_storage_pool_name` | str | required | LXD pool of the nodes' root disks. |
+| `lxd_uplink_interface` | str | `""` | Host interface bridged to the external network (node eth1); required while the role creates that bridge. It loses its own addresses, so it must not be the interface of the default route. |
 | `lxd_storage_source` | str | required | Block device of the btrfs pool, preferably a /dev/disk/by-id path. LXD formats it; it must not be mounted. The pool keeps this device for its whole life. |
 | `lxd_snap_channel` | str | `6/stable` | Snap channel of LXD. Changing it refreshes LXD in place; there is no way back. |
-| `lxd_bridge_name` | str | `br-ext6` | Name of the host bridge of the external network. |
+| `lxd_bridge_name` | str | `br-ext6` | Name of the host bridge of the external network, created by the role or by the host's owner. |
 | `lxd_bridge_mtu` | int | `1500` | MTU of that bridge. |
 | `lxd_project_name` | str | `{{ k8s_lab_project_name }}` | The LXD project. |
-| `lxd_storage_pool_name` | str | `capi-fast` | Name of the btrfs pool of the node root disks. |
-| `lxd_network_name` | str | `capi-int` | Name of the internal LXD bridge network. |
-| `lxd_network_ipv4_address` | str | `10.77.0.1/24` | Gateway address and prefix of the internal network, IPv4 (NAT, DHCP). |
-| `lxd_network_ipv6_address` | str | `fd42:77:1::1/64` | Gateway address and prefix of the internal network, IPv6 (NAT, router advertisements). |
-| `lxd_network_dhcp_expiry` | str | `168h` | IPv4 lease time on the internal network, e.g. 168h; node addresses outlive a host outage this long. |
-| `lxd_listener_port` | int | `8443` | Port of the LXD API on the internal gateway address (CAPN's endpoint). |
+| `lxd_storage_pool_name` | str | `{{ k8s_lab_storage_pool_name }}` | Name of the btrfs pool of the node root disks. |
+| `lxd_disk_sources` | dict | `{}` | Block devices of the host that virtual-machine nodes may get as disks (logical volumes for Ceph), as `<name>: <device path>`; a cluster's `host_disk` is such a name. |
+| `lxd_network_name` | str | `{{ k8s_lab_internal_network_name }}` | LXD bridge of the management cluster's nodes. |
+| `lxd_network_ipv4_address` | str | `{{ k8s_lab_internal_ipv4_address }}` | Gateway address and prefix of that network, IPv4 (NAT, DHCP). |
+| `lxd_network_ipv6_address` | str | `fd42:77:1::1/64` | Gateway address and prefix of that network, IPv6 (NAT, router advertisements). |
+| `lxd_network_ipv4_dhcp_ranges` | str | `{{ lxd_network_ipv4_address \| regex_replace('[0-9]+/.*$', '2') }}-{{ lxd_network_ipv4_address \| regex_replace('[0-9]+/.*$', '199') }}` | IPv4 ranges LXD leases, `<first>-<last>[,...]`; internal MetalLB ranges lie outside of them. |
+| `lxd_cluster_networks` | dict | `{{ k8s_lab_cluster_networks }}` | The workload clusters' networks, as `k8s_lab_cluster_networks`. |
+| `lxd_network_dhcp_expiry` | str | `168h` | IPv4 lease time on the internal networks, e.g. 168h; node addresses outlive a host outage this long. |
+| `lxd_listener_port` | int | `8443` | Port of the LXD API on a daemon that has no listener yet; a configured listener keeps its port. |
 | `lxd_enabled` | bool | `true` | Run the role at all. |
-| `lxd_flow_control_snap` | bool | `true` | The snapd and lxd snaps, the refresh hold, the daemon readiness. |
-| `lxd_flow_control_bridge` | bool | `true` | The external bridge and its uplink (systemd-networkd). |
+| `lxd_flow_control_snap` | bool | `true` | The snapd and lxd snaps, the refresh hold, the daemon readiness; off on a host whose owner runs LXD. |
+| `lxd_flow_control_bridge` | bool | `true` | The external bridge and its uplink (systemd-networkd); off on a host whose owner made the bridge. |
+| `lxd_flow_control_preflight` | bool | `true` | Checks of the LXD version, the external bridge and the internal subnets. |
+| `lxd_flow_control_disks` | bool | `true` | Device nodes of `lxd_disk_sources` for the restricted project. |
 | `lxd_flow_control_registry` | bool | `true` | The image registry of the node images. |
 | `lxd_flow_control_project` | bool | `true` | The restricted project. |
 | `lxd_flow_control_storage` | bool | `true` | The btrfs pool. |
 | `lxd_flow_control_network` | bool | `true` | The internal network. |
-| `lxd_flow_control_listener` | bool | `true` | The LXD API listener on the internal gateway address. |
+| `lxd_flow_control_listener` | bool | `true` | The LXD API listener on every address of the host. |
 | `lxd_flow_control_profiles` | bool | `true` | The node and bootstrap profiles. |
 
 README: [ansible/roles/lxd](../../ansible/roles/lxd/README.md)
@@ -199,32 +212,40 @@ mgmt-1 through Helm on the API that currently manages it. Installs the ClusterCl
 | `k8s_lab_cluster_namespace` | str | required | Namespace of the Cluster API objects and the CAPN identity Secret. |
 | `k8s_lab_kubernetes_version` | str | required | Kubernetes version of the management cluster; must have an image on the CAPN image server. |
 | `k8s_lab_infrastructure_secret_name` | str | required | Name of the CAPN identity Secret. |
+| `k8s_lab_internal_network_name` | str | required | LXD bridge of the management cluster's nodes and of the bootstrap instance (their eth0). |
+| `k8s_lab_cluster_networks` | dict | required | The internal networks of the workload clusters, one per cluster and isolated from each other: `<name>: {ipv4_address: <gateway>/<prefix>, ipv6_address: <gateway>/64}`, optionally `ipv4_dhcp_ranges`. The name (2-15 characters) is the LXD bridge and what a cluster root names as `network`. |
+| `k8s_lab_storage_pool_name` | str | required | LXD pool of the nodes' root disks. |
 | `management_cluster_kubeconfig` | path | `{{ k8s_lab_management_kubeconfig_runner }}` | Runner kubeconfig of the API that holds the Cluster object. |
 | `management_cluster_opt_root` | path | `{{ k8s_lab_opt_root }}` | Host directory with bin/ (kubectl) and etc/ (mgmt.kubeconfig, bootstrap.kubeconfig). |
 | `management_cluster_artifacts_dir` | path | `{{ k8s_lab_artifacts_dir }}` | Runner directory of mgmt.kubeconfig, bootstrap.kubeconfig and handoff.json. |
 | `management_cluster_api_host` | str | `{{ k8s_lab_lxd_host_address }}` | Host in the server URL of the runner-side mgmt.kubeconfig. |
 | `management_cluster_api_listen_address` | str | `{{ k8s_lab_api_listen_address }}` | IPv4 address of the host mgmt-1's published API server listens on. |
 | `management_cluster_handoff_path` | path | `{{ management_cluster_artifacts_dir }}/handoff.json` | Runner path of handoff.json, which Terraform roots read. |
+| `management_cluster_backup_dir` | path | `{{ management_cluster_artifacts_dir }}/backup` | Runner directory of the etcd snapshots taken before an upgrade; secret material, never deleted. |
 | `management_cluster_name` | str | `{{ k8s_lab_management_cluster_name }}` | Name of the Cluster and prefix of its instances. |
 | `management_cluster_namespace` | str | `{{ k8s_lab_cluster_namespace }}` | Namespace of the Cluster object. |
 | `management_cluster_kubernetes_version` | str | `{{ k8s_lab_kubernetes_version }}` | Kubernetes version of the nodes. |
 | `management_cluster_infrastructure_secret_name` | str | `{{ k8s_lab_infrastructure_secret_name }}` | The CAPN identity Secret the LXCCluster references. |
+| `management_cluster_storage_pool` | str | `{{ k8s_lab_storage_pool_name }}` | LXD pool of the nodes' root disks; Terraform roots get it through the handoff. |
+| `management_cluster_network` | str | `{{ k8s_lab_internal_network_name }}` | LXD network of the nodes; no other cluster is on it. |
+| `management_cluster_workload_networks` | dict | `{{ k8s_lab_cluster_networks }}` | The workload clusters' networks, as `k8s_lab_cluster_networks`; Terraform roots get them through the handoff. |
 | `management_cluster_controlplane_count` | int | `1` | Control-plane nodes (odd, stacked etcd). |
 | `management_cluster_worker_count` | int | `2` | Worker nodes (Gate B needs two). |
+| `management_cluster_controlplane_flavor` | str | `c2-m4` | CPU and memory limits of a control-plane node, `c<CPUs>-m<GiB>`; a change replaces the machines. |
+| `management_cluster_worker_flavor` | str | `c2-m4` | CPU and memory limits of a worker node, `c<CPUs>-m<GiB>`; a change replaces the machines. |
 | `management_cluster_pod_cidrs` | list of str | `["10.244.0.0/16", "fd42:77:2::/56"]` | Pod networks as [IPv4, IPv6]. |
+| `management_cluster_pod_routing` | str | `direct` | How Pods of different nodes reach each other: `direct` (routes over the internal network, no encapsulation) or `tunnel` (VXLAN). |
 | `management_cluster_service_cidrs` | list of str | `["10.96.0.0/16", "fd42:77:3::/112"]` | Service networks as [IPv4, IPv6]. |
-| `management_cluster_external_ipv6_prefix` | str | required | The external IPv6 network of the nodes' eth1, `<prefix>/<length>`; NodePorts answer only there. |
 | `management_cluster_metallb_vip_range_v6` | str | required | IPv6 VIP range on the external network, `<first>-<last>`. |
 | `management_cluster_class_timeout` | str | `5m` | Helm timeout of the ClusterClass release. |
 | `management_cluster_cluster_timeout` | str | `50m` | Helm timeout of the Cluster release (waits for its hook, which publishes the API server). |
 | `management_cluster_addons_timeout` | str | `10m` | Helm timeout of the add-on releases. |
-| `management_cluster_cluster_test_timeout` | str | `35m` | Timeout of the Cluster release test. |
-| `management_cluster_gates_timeout` | str | `15m` | Timeout of the Gate A and Gate B chart tests. |
+| `management_cluster_cluster_test_timeout` | str | `35m` | How long Cluster API may take to converge (the Cluster release test). |
+| `management_cluster_gates_timeout` | str | `15m` | Timeout of each other gate (cluster-doctor, Gate B, Gate A). |
 | `management_cluster_enabled` | bool | `true` | Run the role at all. |
 | `management_cluster_flow_control_cluster` | bool | `true` | ClusterClass and Cluster releases. |
 | `management_cluster_flow_control_kubeconfig` | bool | `true` | mgmt.kubeconfig on host and runner. |
 | `management_cluster_flow_control_addons` | bool | `true` | Calico and MetalLB. |
-| `management_cluster_flow_control_gates` | bool | `true` | Gate B and Gate A. |
 | `management_cluster_flow_control_handoff` | bool | `true` | handoff.json. |
 
 ### Entry point `state`

@@ -11,6 +11,10 @@ argument_specs:
         type: str
         required: true
         description: LXD project every cluster instance lives in.
+      k8s_lab_internal_network_name:
+        type: str
+        required: true
+        description: LXD bridge of the management cluster's nodes and of the bootstrap instance (their eth0).
       k8s_lab_bootstrap_instance_name: &bootstrap_instance_name
         type: str
         required: true
@@ -40,6 +44,9 @@ argument_specs:
       bootstrap_instance_name: &instance_name
         type: str
         description: The bootstrap instance.
+      bootstrap_network:
+        type: str
+        description: LXD network of the instance, the management cluster's.
       bootstrap_image_alias:
         type: str
         description: Image alias on images.lxd.canonical.com.

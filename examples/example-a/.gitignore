@@ -1,0 +1,15 @@
+# Kubeconfigs, the handoff file, etcd snapshots: full access to the clusters.
+credentials/*
+!credentials/README.md
+
+# Terraform: the add-on root's state holds the cluster's admin kubeconfig.
+.terraform/
+terraform.tfstate*
+*.tfplan
+
+# Downloaded by `make deps`.
+ansible/collections/ansible_collections/
+/vendor/
+
+.ansible/
+*.retry

@@ -1,5 +1,5 @@
 # Molecule scenarios: `make <scenario>-<action>`, e.g. `substrate-test`,
-# `e2e-local-converge`. Each target is a plain `molecule <action> -s
+# `day2-converge`. Each target is a plain `molecule <action> -s
 # <scenario>` run from tests/, which is all a scenario needs once the test
 # host is up (`make vm-up` at the repository root).
 #
@@ -18,7 +18,7 @@ STATE_DIR := $(REPO_ROOT)/.cache/molecule
 MOLECULE  ?= molecule
 VARS      ?=
 
-SCENARIOS := substrate bootstrap e2e-local gha
+SCENARIOS := substrate substrate-prepared bootstrap management workload-lxc workload-vm routing isolation day2 ceph upgrade upgrade-ceph repair reboot gha
 ACTIONS   := prepare converge idempotence verify test destroy
 EXTRA     := $(if $(VARS),-- -e @$(TESTS_DIR)/playbooks/$(VARS))
 
@@ -37,14 +37,14 @@ help:
 
 # The gha scenario changes the machine it runs on (Docker, swap, iptables,
 # disks): only inside a GitHub Actions job. Its playbooks assert the same.
-# A full `test` starts a new record of the first converge (the e2e verify
-# compares the second run with it).
+# A full `test` starts a new record of the first converge (the verify of
+# `management` compares the second run with it).
 $(TARGETS):
 	@if [ "$(call scenario,$@)" = gha ] && [ "$${GITHUB_ACTIONS:-}" != "true" ]; then \
-		echo "ERROR: the gha scenario runs only in GitHub Actions; use e2e-local on the local VM." >&2; \
+		echo "ERROR: the gha scenario runs only in GitHub Actions; use the other scenarios on the local VM." >&2; \
 		exit 1; \
 	fi
-	$(if $(filter test,$(call action,$@)),rm -f $(REPO_ROOT)/.artifacts/e2e-first-run.json)
+	$(if $(filter test,$(call action,$@)),rm -f $(REPO_ROOT)/.artifacts/first-run.json)
 	cd $(TESTS_DIR) && MOLECULE_EPHEMERAL_DIRECTORY=$(STATE_DIR)/$(call scenario,$@) \
 		$(MOLECULE) $(call action,$@) -s $(call scenario,$@) $(EXTRA)
 

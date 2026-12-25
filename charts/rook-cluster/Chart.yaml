@@ -1,0 +1,28 @@
+apiVersion: v2
+name: rook-cluster
+description: |
+  A Ceph cluster on the disks named `ceph` that worker groups with a host disk
+  have: block volumes (StorageClass ceph-block, the default) and S3 buckets
+  (ceph-bucket), three copies on three nodes; and Gate C as `helm test`.
+  Installed after charts/rook-operator.
+type: application
+
+version: 3.0.0
+
+# The Rook release pinned through the dependency, the same as rook-operator's.
+appVersion: v1.21.5
+
+kubeVersion: ">=1.32.0-0 <1.38.0-0"
+
+dependencies:
+  - name: rook-ceph-cluster
+    version: v1.21.5
+    repository: https://charts.rook.io/release
+  # The version of the CSI operator that this Rook release brings.
+  - name: ceph-csi-drivers
+    version: 1.1.1
+    repository: https://ceph.github.io/ceph-csi-operator
+
+sources:
+  - https://github.com/rook/rook
+  - https://rook.io/docs/rook/v1.21/

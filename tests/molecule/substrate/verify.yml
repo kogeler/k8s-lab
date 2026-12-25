@@ -8,14 +8,14 @@
     _lxd_socket: /var/snap/lxd/common/lxd/unix.socket
     # Role-internal values no variable exposes to this play; a role input set in group_vars still wins.
     _verify_substrate_baseline:
-      snap_channel: "{{ lxd_snap_channel | default('6/stable') }}"
+      snap_channel: "{{ harness_owner_lxd_channel | default(lxd_snap_channel) }}"
       image_registry: "capn"
       bridge: "{{ lxd_bridge_name | default('br-ext6') }}"
-      pool: "{{ lxd_storage_pool_name | default('capi-fast') }}"
-      network: "{{ lxd_network_name | default('capi-int') }}"
-      listener_port: "{{ lxd_listener_port | default(8443) }}"
-      node_profiles: ["capi-base", "capi-worker"]
-      kernel_modules: ["overlay", "br_netfilter", "nf_conntrack", "nft_compat", "xt_connmark", "xt_mark"]
+      pool: "{{ k8s_lab_storage_pool_name }}"
+      network: "{{ k8s_lab_internal_network_name }}"
+      listener_port: "{{ harness_owner_lxd_port | default(lxd_listener_port | default(8443)) }}"
+      node_profiles: ["capi-base", "capi-worker", "capi-net-{{ k8s_lab_internal_network_name }}"]
+      kernel_modules: ["overlay", "br_netfilter", "nf_conntrack", "nft_compat", "xt_connmark", "xt_mark", "xt_conntrack"]
       sysctl:
         fs.inotify.max_user_instances: 1024
         fs.inotify.max_user_watches: 1048576

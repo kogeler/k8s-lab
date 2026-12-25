@@ -1,4 +1,77 @@
 ---
+# What this run would change on the live cluster, asked before anything changes.
+- name: "management-cluster | cluster | the live Cluster and ClusterClass"
+  kubernetes.core.k8s_info:
+    kubeconfig: "{{ management_cluster_kubeconfig }}"
+    api_version: cluster.x-k8s.io/v1beta2
+    kind: "{{ item }}"
+    namespace: "{{ management_cluster_namespace }}"
+    name: "{{ management_cluster_name }}"
+  loop: [Cluster, ClusterClass]
+  register: _management_cluster_cluster_live
+
+- name: "management-cluster | cluster | the ClusterClass this run brings"
+  kubernetes.core.helm_template:
+    chart_ref: "{{ _management_cluster_charts_dir }}/capi-cluster-class"
+    release_name: "{{ management_cluster_name }}-class"
+    release_namespace: "{{ management_cluster_namespace }}"
+    release_values: "{{ _management_cluster_class_values }}"
+  register: _management_cluster_cluster_class
+  changed_when: false
+
+# The mandatory gate before an upgrade: no input switches it off. A cluster that
+# does not pass is repaired first (doc/runbooks/repair-cluster.md). Asked of the
+# objects, not of Helm's records: after the pivot the first run on mgmt-1 has none.
+# Templates are named after their content.
+- name: "management-cluster | cluster | the gate before an upgrade"
+  when:
+    - _cluster | length > 0
+    - >-
+      _cluster[0].spec.topology.version != management_cluster_kubernetes_version
+      or _cluster[0].spec.clusterNetwork.pods.cidrBlocks != management_cluster_pod_cidrs
+      or _cluster[0].spec.clusterNetwork.services.cidrBlocks != management_cluster_service_cidrs
+      or _class | length == 0
+      or (_class[0].spec | to_json | regex_findall(_names) | unique | sort) != (_wanted.spec | to_json | regex_findall(_names) | unique | sort)
+      or _class[0].metadata.labels['helm.sh/chart'] != _wanted.metadata.labels['helm.sh/chart']
+  vars:
+    _cluster: "{{ _management_cluster_cluster_live.results[0].resources }}"
+    _class: "{{ _management_cluster_cluster_live.results[1].resources }}"
+    _wanted: "{{ _management_cluster_cluster_class.stdout | from_yaml_all | selectattr('kind', 'eq', 'ClusterClass') | first }}"
+    _names: '"{{ management_cluster_name }}-[a-z-]+-[0-9a-f]{8}"'
+  block:
+    - name: "management-cluster | cluster | the cluster may be changed; etcd is saved"
+      ansible.builtin.command:
+        argv: "{{ [ansible_playbook_python, _management_cluster_upgrade_tool, 'before'] + _management_cluster_upgrade_arguments }}"
+      register: _management_cluster_cluster_gate
+      changed_when: "'etcd snapshot' in _management_cluster_cluster_gate.stdout"
+
+    # The Cluster API objects of every cluster mgmt-1 manages, as YAML.
+    # Before the pivot the bootstrap cluster holds them, and nothing depends on them yet.
+    - name: "management-cluster | cluster | directory of the Cluster API objects' copy"
+      ansible.builtin.file:
+        path: "{{ _copy }}"
+        state: directory
+        owner: root
+        group: root
+        mode: "0700"
+      when: k8s_lab_management_state == 'self_hosted'
+      delegate_to: "{{ inventory_hostname }}"
+      become: true
+      vars: &copy_vars
+        _copy: "{{ management_cluster_opt_root }}/backup/move-{{ ansible_facts['date_time']['iso8601_basic_short'] }}"
+        ansible_python_interpreter: "{{ ansible_facts['python']['executable'] }}"
+
+    - name: "management-cluster | cluster | copy the Cluster API objects"
+      ansible.builtin.command:
+        argv: ["{{ management_cluster_opt_root }}/bin/clusterctl", move, --kubeconfig, "{{ _management_cluster_kubeconfig_host }}",
+               --config, "{{ management_cluster_opt_root }}/etc/clusterctl/clusterctl.yaml",
+               --namespace, "{{ management_cluster_namespace }}", --to-directory, "{{ _copy }}"]
+      changed_when: true
+      when: k8s_lab_management_state == 'self_hosted'
+      delegate_to: "{{ inventory_hostname }}"
+      become: true
+      vars: *copy_vars
+
 - name: "management-cluster | cluster | ClusterClass release"
   kubernetes.core.helm:
     kubeconfig: "{{ management_cluster_kubeconfig }}"
@@ -8,13 +81,7 @@
     create_namespace: false
     wait: true
     timeout: "{{ management_cluster_class_timeout }}"
-    values:
-      cluster:
-        name: "{{ management_cluster_name }}"
-      capn:
-        infrastructureSecretName: "{{ management_cluster_infrastructure_secret_name }}"
-      externalNetwork:
-        ipv6Prefix: "{{ management_cluster_external_ipv6_prefix }}"
+    values: "{{ _management_cluster_class_values }}"
 
 # Returns once the chart's post-install hook has published the API server and
 # the control plane answers.
@@ -30,13 +97,15 @@
     values:
       cluster:
         name: "{{ management_cluster_name }}"
+        network: "{{ management_cluster_network }}"
       kubernetes:
         version: "{{ management_cluster_kubernetes_version }}"
       topology:
         controlPlane:
           replicas: "{{ management_cluster_controlplane_count | int }}"
-        workers:
-          replicas: "{{ management_cluster_worker_count | int }}"
+        workerGroups:
+          - name: default
+            replicas: "{{ management_cluster_worker_count | int }}"
       clusterNetwork:
         pods:
           cidrBlocks: "{{ management_cluster_pod_cidrs }}"

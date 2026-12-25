@@ -1,0 +1,24 @@
+---
+- name: "Verify | substrate-prepared | the substrate"
+  ansible.builtin.import_playbook: ../substrate/verify.yml
+
+- name: "Verify | substrate-prepared | what is the owner's"
+  hosts: all
+  gather_facts: false
+  become: true
+  tasks:
+    - name: "Verify | substrate-prepared | owner | before the roles ran"
+      ansible.builtin.slurp:
+        src: /var/lib/k8slab-owned.txt
+      register: _verify_owned_before
+
+    - name: "Verify | substrate-prepared | owner | now"
+      ansible.builtin.script:
+        cmd: files/owned.sh {{ lxd_bridge_name }}
+      register: _verify_owned
+      changed_when: false
+
+    - name: "Verify | substrate-prepared | owner | nothing of it changed"
+      ansible.builtin.assert:
+        that: _verify_owned.stdout | trim == _verify_owned_before.content | b64decode | trim
+        fail_msg: "before: {{ _verify_owned_before.content | b64decode }}; now: {{ _verify_owned.stdout }}"

@@ -1,5 +1,5 @@
-# k8s-lab developer targets. Only local workflows live here; deployments of a
-# real site belong in the consumer's own repository.
+# k8s-lab developer targets: checks, the test scenarios and the examples on the local
+# test host. A real site is deployed from a repository of its own; examples/ has the start of one.
 
 SHELL := /bin/bash
 .ONESHELL:
@@ -12,9 +12,15 @@ MOLECULE_DIR  := $(REPO_ROOT)/tests/molecule
 VAGRANT_DIR   := $(REPO_ROOT)/tests/vagrant/debian13
 ARTIFACTS_DIR := $(REPO_ROOT)/.artifacts
 HANDOFF       := $(ARTIFACTS_DIR)/handoff.json
-# The workload fixture: the cluster root, then the add-on root.
-WORKLOAD_DIR    := $(REPO_ROOT)/tests/fixtures/terraform/workload-clusters/lab-default
+# Test clusters: one pair of roots, the values of each cluster in clusters/<name>/, its
+# state in a workspace of that name.
+WORKLOAD        ?= lab-default
+WORKLOAD_DIR    := $(REPO_ROOT)/tests/fixtures/terraform/workload
+WORKLOAD_VALUES := $(WORKLOAD_DIR)/clusters/$(WORKLOAD)
 WORKLOAD_ROOTS  := $(WORKLOAD_DIR)/cluster $(WORKLOAD_DIR)/addons
+EXAMPLES        := $(notdir $(patsubst %/,%,$(wildcard $(REPO_ROOT)/examples/*/)))
+EXAMPLE_ROOTS   := $(patsubst %/main.tf,%,$(wildcard $(REPO_ROOT)/examples/*/terraform/clusters/*/*/main.tf))
+ALL_ROOTS       := $(WORKLOAD_ROOTS) $(EXAMPLE_ROOTS)
 
 ANSIBLE_COLLECTIONS_DIR := $(ANSIBLE_DIR)/collections
 export ANSIBLE_COLLECTIONS_PATH := $(ANSIBLE_COLLECTIONS_DIR)
@@ -36,14 +42,14 @@ SHELLCHECK     ?= shellcheck
 ACTIONLINT     ?= actionlint
 UV             ?= uv
 
-# VARS=alt-vars.yml runs a scenario with tests/playbooks/alt-vars.yml on top.
+# VARS=alt-vars.yml: other names, addresses and ports, for test-substrate and test-bootstrap.
 VARS ?=
 
 .DEFAULT_GOAL := help
 
 .PHONY: help
 help: ## Show this help
-	@awk 'BEGIN {FS = ":.*##"; printf "Targets:\n"} /^[a-zA-Z0-9_.-]+:.*##/ {printf "  \033[36m%-18s\033[0m %s\n", $$1, $$2}' $(MAKEFILE_LIST)
+	@awk 'BEGIN {FS = ":.*##"; printf "Targets:\n"} /^[a-zA-Z0-9_.-]+:.*##/ {printf "  \033[36m%-23s\033[0m %s\n", $$1, $$2}' $(MAKEFILE_LIST)
 
 # ---- Dependencies -----------------------------------------------------------
 
@@ -83,23 +89,29 @@ SITE_DIR     ?= $(REPO_ROOT)/.cache/site
 KUBERNETES_VERSION := $(shell sed -n 's/^k8s_lab_kubernetes_version: *"v\([^"]*\)"/\1/p' $(REPO_ROOT)/tests/playbooks/group_vars/all.yml)
 KUBECONFORM_K8S_SCHEMAS := https://raw.githubusercontent.com/yannh/kubernetes-json-schema/6ea44f54bb5cdedb2f61fba42c9b342e97959262/{{.NormalizedKubernetesVersion}}-standalone{{.StrictSuffix}}/{{.ResourceKind}}{{.KindSuffix}}.json
 KUBECONFORM_CRD_SCHEMAS := https://raw.githubusercontent.com/datreeio/CRDs-catalog/3e8a8916ca1b7af6464606c2c2f5869dbafa9653/{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json
-# CAPN publishes no JSON schemas; CRDs themselves have none in the default catalog.
-KUBECONFORM_SKIP := LXCClusterTemplate,LXCMachineTemplate,CustomResourceDefinition
+# CAPN publishes no JSON schemas; CRDs themselves have none in the default catalog;
+# the catalog's CephCluster is older than the pinned Rook.
+KUBECONFORM_SKIP := LXCClusterTemplate,LXCMachineTemplate,CustomResourceDefinition,CephCluster
 
-.PHONY: check
-check: ## Every static and render-time check; needs `make deps` first
+.PHONY: check check-ansible check-terraform check-charts check-docs
+check: check-ansible check-terraform check-charts check-docs ## Every static and render-time check; needs `make deps` first; `make -j4 -O check` runs its parts at once
+
+check-ansible: ## Part of check: YAML, roles, playbooks, scenarios, examples
 	@echo "== yamllint"
 	$(YAMLLINT) -c .yamllint .
 	@echo "== ansible-lint"
-	ANSIBLE_ROLES_PATH=$(ANSIBLE_DIR)/roles $(ANSIBLE_LINT) ansible/ tests/molecule/ tests/playbooks/
+	ANSIBLE_ROLES_PATH=$(ANSIBLE_DIR)/roles $(ANSIBLE_LINT) ansible/ tests/molecule/ tests/playbooks/ tests/examples/ examples/
 	@echo "== reference playbooks: syntax, variable contract"
 	ANSIBLE_ROLES_PATH=$(ANSIBLE_DIR)/roles $(ANSIBLE_PLAY) --syntax-check -i tests/inventory/hosts.yml \
 		tests/playbooks/substrate.yml tests/playbooks/management.yml
 	$(PYTHON) scripts/check_variable_contract.py
-	@echo "== generated reference pages (doc/reference)"
-	$(PYTHON) scripts/gen_reference.py --check
+	@echo "== examples: syntax, the versions and variables of this repository"
+	for e in $(EXAMPLES); do (cd examples/$$e/ansible && $(ANSIBLE_PLAY) --syntax-check playbooks/*.yml); done
+	$(PYTHON) scripts/check_examples.py
+
+check-terraform: ## Part of check: modules, the roots of the harness and the examples
 	@echo "== terraform fmt / validate / tflint / test; module READMEs"
-	for d in $(TF_MODULES) $(WORKLOAD_ROOTS); do
+	for d in $(TF_MODULES) $(ALL_ROOTS); do
 	  export TF_DATA_DIR=$(CHECK_CACHE)/terraform/$$(echo $${d#$(REPO_ROOT)/} | tr / _)
 	  $(TERRAFORM) -chdir=$$d fmt -check -recursive
 	  # A root's committed lock is enforced; a module has none and resolves the newest providers.
@@ -113,25 +125,41 @@ check: ## Every static and render-time check; needs `make deps` first
 	  $(TERRAFORM_DOCS) markdown table --lockfile=false --output-file README.md --output-check $$d \
 	    || { echo "regenerate: $(TERRAFORM_DOCS) markdown table --lockfile=false --output-file README.md $$d" >&2; exit 1; }
 	done
+
+check-charts: ## Part of check: charts, their Python, the upgrade gate's decisions
 	@echo "== helm lint / template / kubeconform"
 	mkdir -p $(CHECK_CACHE)/kubeconform
 	for c in $(REPO_ROOT)/charts/*/ $(REPO_ROOT)/tests/fixtures/charts/*/; do
 	  values=""; if [ -f $$c/ci/default-values.yaml ]; then values="-f $$c/ci/default-values.yaml"; fi
 	  $(HELM) lint $$c $$values
-	  $(HELM) template k8s-lab $$c $$values \
-	    | $(KUBECONFORM) -strict -summary -kubernetes-version $(KUBERNETES_VERSION) -cache $(CHECK_CACHE)/kubeconform \
+	  # A chart that does not support that version yet names its own.
+	  kube=$(KUBERNETES_VERSION); if [ -f $$c/ci/kube-version ]; then kube=$$(cat $$c/ci/kube-version); fi
+	  # Once more for every variant, ci/<name>.yaml on top of the default values.
+	  for variant in "" $$(ls $$c/ci/*.yaml 2>/dev/null | grep -v /default-values.yaml || true); do
+	  $(HELM) template k8s-lab $$c $$values $${variant:+-f $$variant} --kube-version $$kube \
+	    | $(KUBECONFORM) -strict -summary -kubernetes-version $$kube -cache $(CHECK_CACHE)/kubeconform \
 	        -schema-location '$(KUBECONFORM_K8S_SCHEMAS)' -schema-location '$(KUBECONFORM_CRD_SCHEMAS)' \
 	        -skip $(KUBECONFORM_SKIP)
+	  done
 	done
-	@echo "== Calico: the version cni-calico vendors is cni-calico-config's appVersion (Gate B waits for it)"
+	@echo "== Calico: the version cni-calico vendors is cni-calico-config's appVersion (its test waits for it)"
 	op=$$(sed -n '/^dependencies:/,$$s/^ *version: *"\{0,1\}\([^"]*\)"\{0,1\}$$/\1/p' charts/cni-calico/Chart.yaml)
 	app=$$(sed -n 's/^appVersion: *"\{0,1\}\([^"]*\)"\{0,1\}$$/\1/p' charts/cni-calico-config/Chart.yaml)
 	[ "$$op" = "$$app" ] \
 	  || { echo "cni-calico vendors tigera-operator '$$op', cni-calico-config has appVersion '$$app'" >&2; exit 1; }
-	@echo "== ClusterClass template names; the API-publication hook script"
+	@echo "== Rook: both wrapper charts vendor one release"
+	for c in rook-operator rook-cluster; do sed -n '/^dependencies:/,$$s/^ *version: *v/v/p' charts/$$c/Chart.yaml; done | sort -u | awk 'END { exit NR != 1 }' \
+	  || { echo "rook-operator and rook-cluster vendor different Rook releases" >&2; exit 1; }
+	@echo "== ClusterClass template names; Python scripts compile; the gate's and the health check's decisions"
 	tests/charts/class-names.sh $(HELM)
-	$(PYTHON) -I -c 'import sys; compile(open(sys.argv[1]).read(), sys.argv[1], "exec")' \
-	  charts/capi-workload-cluster/files/attach.py
+	for f in charts/*/files/*.py tests/fixtures/charts/*/files/*.py tools/*.py tests/molecule/*/files/*.py; do
+	  $(PYTHON) -I -c 'import sys; compile(open(sys.argv[1]).read(), sys.argv[1], "exec")' $$f
+	done
+	PYTHONDONTWRITEBYTECODE=1 $(PYTHON) -m unittest discover --start-directory tests/tools
+
+check-docs: ## Part of check: generated pages, shell, workflows, the site
+	@echo "== generated reference pages (doc/reference)"
+	$(PYTHON) scripts/gen_reference.py --check
 	@echo "== shellcheck; shell scripts are committed executable"
 	git ls-files -z --cached --others --exclude-standard '*.sh' \
 	  | while IFS= read -r -d '' f; do if [ -e "$$f" ]; then printf '%s\0' "$$f"; fi; done \
@@ -159,61 +187,110 @@ vm-destroy: ## Remove the local test VM, then everything `clean` removes
 	$(MAKE) -C $(VAGRANT_DIR) destroy
 	$(MAKE) clean
 
-.PHONY: test-substrate
-test-substrate: vm-up ## Substrate scenario: substrate.yml, idempotence, verify [VARS=alt-vars.yml]
-	$(MAKE) -C $(MOLECULE_DIR) substrate-test VARS=$(VARS)
+# One target per scenario of tests/molecule/. A scenario takes the test host as it is: one
+# that needs mgmt-1 uses the one it finds or creates it, and removes its own workload
+# clusters. `make vm-destroy` first for test-substrate-prepared and test-upgrade, which
+# need a host nothing ran on, and when changing between the two sizes.
+SCENARIOS    := substrate bootstrap management workload-lxc isolation day2 repair substrate-prepared upgrade
+SCENARIOS_VM := workload-vm routing ceph upgrade-ceph reboot
 
-.PHONY: test-bootstrap
-test-bootstrap: vm-up ## Bootstrap scenario: substrate + bootstrap cluster up to the CAPN identity [VARS=alt-vars.yml]
-	$(MAKE) -C $(MOLECULE_DIR) bootstrap-test VARS=$(VARS)
+# Virtual machines need a larger test host; `vm-up` takes the size when it creates it.
+$(SCENARIOS_VM:%=test-%): export K8SLAB_MEM_MB ?= 60416
+$(SCENARIOS_VM:%=test-%): export K8SLAB_VCPUS ?= 20
+$(SCENARIOS_VM:%=test-%): export K8SLAB_LXD_POOL_GB ?= 200
+$(SCENARIOS_VM:%=test-%): export K8SLAB_CEPH_DISKS ?= 4
 
-# alt-vars.yml covers the substrate and bootstrap scenarios only: the empty VARS
-# keeps one given on the command line or in the environment out of this run.
-.PHONY: test-e2e
-test-e2e: vm-up ## Full flow on the local VM: management.yml, workload via Terraform, idempotence, verify
-	$(MAKE) -C $(MOLECULE_DIR) e2e-local-test VARS=
+.PHONY: $(SCENARIOS:%=test-%) $(SCENARIOS_VM:%=test-%)
+test-substrate: ## Host and LXD from nothing, refusals [VARS=alt-vars.yml]
+test-substrate-prepared: ## The same on a host whose owner made LXD, the bridge and the volume
+test-bootstrap: ## The bootstrap cluster and its providers [VARS=alt-vars.yml]
+test-management: ## The whole management playbook twice; mgmt-1 from inside and outside
+test-workload-lxc: ## A workload cluster of containers with Calico
+test-isolation: ## Two workload clusters and mgmt-1: who reaches whom
+test-day2: ## Scaling, worker groups, host ports, another external prefix
+test-repair: ## An apply that broke off, a broken template, a dead node
+test-upgrade: ## A minor version under load: refusals, a workload cluster, mgmt-1
+test-workload-vm: ## A workload cluster of virtual machines with Cilium, then Calico (60 GiB host)
+test-routing: ## Direct routes and VXLAN, switched on live clusters (60 GiB host)
+test-ceph: ## Ceph on host disks, every storage node replaced (60 GiB host)
+test-upgrade-ceph: ## A minor version of a cluster with data on Ceph (60 GiB host)
+test-reboot: ## The host goes down with everything on it (60 GiB host)
+
+$(SCENARIOS:%=test-%) $(SCENARIOS_VM:%=test-%): vm-up
+	@case "$@:$(VARS)" in *:|test-substrate:alt-vars.yml|test-bootstrap:alt-vars.yml) ;; *) echo "ERROR: VARS=alt-vars.yml is for test-substrate and test-bootstrap" >&2; exit 1 ;; esac
+	$(MAKE) -C $(MOLECULE_DIR) $(@:test-%=%)-test VARS=$(VARS)
+
+.PHONY: test-all
+test-all: ## Every scenario on fresh test hosts, stops at the first failure (many hours)
+	@run() { $(MAKE) vm-destroy; for s in "$$@"; do $(MAKE) test-$$s; done; }
+	run substrate bootstrap management workload-lxc isolation day2 repair
+	run substrate-prepared
+	run "substrate VARS=alt-vars.yml" "bootstrap VARS=alt-vars.yml"
+	run upgrade
+	run $(SCENARIOS_VM)
 
 .PHONY: test-gha
-test-gha: ## The e2e scenario on a GitHub Actions runner (refuses to run anywhere else)
+test-gha: ## Scenarios management, workload-lxc, isolation and day2 on a GitHub Actions runner (refuses to run anywhere else)
 	@if [ "$${GITHUB_ACTIONS:-}" != "true" ]; then
-	  echo "ERROR: test-gha runs only in GitHub Actions; use test-e2e locally." >&2
+	  echo "ERROR: test-gha runs only in GitHub Actions; use the other test-* targets locally." >&2
 	  exit 1
 	fi
 	$(MAKE) -C $(MOLECULE_DIR) gha-test
 
-# ---- Workload cluster (Terraform fixture root on the running mgmt-1) -------
+# ---- Examples on the local test host ----------------------------------------
+# Not a test: the example's own Makefile, on a VM that plays its host.
+
+EXAMPLE ?= example-a
+.PHONY: example-up example-down
+example-up: ## Deploy examples/$(EXAMPLE) on a local test host of its size; again: must change nothing
+	$(MAKE) -C $(REPO_ROOT)/tests/examples up EXAMPLE=$(EXAMPLE)
+example-down: ## Destroy what example-up deployed, workload cluster first; the test host stays
+	$(MAKE) -C $(REPO_ROOT)/tests/examples down EXAMPLE=$(EXAMPLE)
+
+# ---- Workload cluster on the running mgmt-1 ---------------------------------
+
+TF_WORKLOAD = $(TERRAFORM) -chdir=$$d
 
 .PHONY: deploy-workload
-deploy-workload: ## Terraform apply of the workload fixture: the cluster root, then the add-on root
+deploy-workload: ## Terraform apply of the test cluster WORKLOAD=<name> (lab-default): the cluster root, then the add-on root
 	@test -f $(HANDOFF) \
-	  || { echo "ERROR: $(HANDOFF) missing; run the management playbook first (make test-e2e)" >&2; exit 1; }
+	  || { echo "ERROR: $(HANDOFF) missing; make mgmt-1 first (make test-management)" >&2; exit 1; }
+	test -d $(WORKLOAD_VALUES) || { echo "ERROR: no $(WORKLOAD_VALUES)" >&2; exit 1; }
 	for d in $(WORKLOAD_ROOTS); do
-	  $(TERRAFORM) -chdir=$$d init -input=false
-	  $(TERRAFORM) -chdir=$$d apply -auto-approve -input=false
+	  $(TF_WORKLOAD) init -input=false
+	  $(TF_WORKLOAD) workspace select -or-create $(WORKLOAD)
+	  $(TF_WORKLOAD) apply -auto-approve -input=false -var-file=$(WORKLOAD_VALUES)/$$(basename $$d).tfvars.json
 	done
 
 .PHONY: destroy-workload
-destroy-workload: ## Terraform destroy of the workload fixture (add-on root only while its API answers), then remove its state
-	addons=$(WORKLOAD_DIR)/addons
-	if [ -f $$addons/terraform.tfstate ]; then
-	  url=$$($(TERRAFORM) -chdir=$$addons output -raw api_server_url 2>/dev/null || true)
+destroy-workload: ## Terraform destroy of WORKLOAD=<name> (add-on root only while its API answers), then its state
+	@d=$(WORKLOAD_DIR)/addons
+	if [ -f $$d/terraform.tfstate.d/$(WORKLOAD)/terraform.tfstate ]; then
+	  $(TF_WORKLOAD) init -input=false >/dev/null
+	  $(TF_WORKLOAD) workspace select $(WORKLOAD)
+	  url=$$($(TF_WORKLOAD) output -raw api_server_url 2>/dev/null || true)
 	  # Any HTTP status, 401 included, means the API server answers; curl prints 000 otherwise.
 	  if [ -n "$$url" ] && [ "$$(curl -sk -o /dev/null -m 10 -w '%{http_code}' "$$url/livez" || true)" != 000 ]; then
-	    $(TERRAFORM) -chdir=$$addons init -input=false >/dev/null
-	    $(TERRAFORM) -chdir=$$addons destroy -auto-approve -input=false
+	    $(TF_WORKLOAD) destroy -auto-approve -input=false -var-file=$(WORKLOAD_VALUES)/addons.tfvars.json
 	  else
 	    echo "== the workload API ($${url:-not in the state}) does not answer: skipping the add-on root, its objects go with the cluster"
 	  fi
 	fi
-	cluster=$(WORKLOAD_DIR)/cluster
-	if [ -f $$cluster/terraform.tfstate ]; then
-	  $(TERRAFORM) -chdir=$$cluster init -input=false >/dev/null
-	  $(TERRAFORM) -chdir=$$cluster destroy -auto-approve -input=false
+	d=$(WORKLOAD_DIR)/cluster
+	if [ -f $$d/terraform.tfstate.d/$(WORKLOAD)/terraform.tfstate ]; then
+	  $(TF_WORKLOAD) init -input=false >/dev/null
+	  $(TF_WORKLOAD) workspace select $(WORKLOAD)
+	  $(TF_WORKLOAD) destroy -auto-approve -input=false -var-file=$(WORKLOAD_VALUES)/cluster.tfvars.json
 	else
-	  echo "== no Terraform state in $$cluster: nothing to destroy"
+	  echo "== no Terraform state of $(WORKLOAD) in $$d: nothing to destroy"
 	fi
-	for d in $(WORKLOAD_ROOTS); do rm -rf $$d/.terraform $$d/terraform.tfstate*; done
-	rm -f $(ARTIFACTS_DIR)/clusters/*.kubeconfig
+	for d in $(WORKLOAD_ROOTS); do
+	  if [ -d $$d/terraform.tfstate.d/$(WORKLOAD) ]; then
+	    $(TF_WORKLOAD) workspace select default
+	    $(TF_WORKLOAD) workspace delete -force $(WORKLOAD)
+	  fi
+	done
+	rm -f $(ARTIFACTS_DIR)/clusters/$(WORKLOAD).kubeconfig
 
 # ---- Cleanup and docs -------------------------------------------------------
 

@@ -3,7 +3,7 @@
   "title": "capi-cluster-class values",
   "type": "object",
   "additionalProperties": false,
-  "required": ["cluster", "capn", "externalNetwork", "controlPlane", "worker", "loadBalancer"],
+  "required": ["cluster", "capn", "nodeType", "storagePool", "network", "kubeProxy", "controlPlane", "workerGroups", "worker", "loadBalancer"],
   "properties": {
     "global": { "type": "object" },
     "cluster": {
@@ -22,23 +22,40 @@
         "infrastructureSecretName": { "type": "string", "minLength": 1 }
       }
     },
-    "externalNetwork": {
+    "nodeType": { "enum": ["container", "virtual-machine"] },
+    "storagePool": { "type": "string", "minLength": 1 },
+    "network": { "type": "string", "pattern": "^[a-z][-a-z0-9]{0,13}[a-z0-9]$" },
+    "kubeProxy": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["ipv6Prefix"],
-      "properties": {
-        "ipv6Prefix": { "type": "string", "pattern": "^[0-9a-fA-F:]*:[0-9a-fA-F:]*/([1-9]|[1-9][0-9]|1[01][0-9]|12[0-8])$" }
+      "required": ["enabled"],
+      "properties": { "enabled": { "type": "boolean" } }
+    },
+    "workerGroups": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["name", "flavor", "diskGiB"],
+        "properties": {
+          "name": { "type": "string", "maxLength": 20, "pattern": "^[a-z]([-a-z0-9]*[a-z0-9])?$" },
+          "flavor": { "$ref": "#/$defs/flavor" },
+          "diskGiB": { "$ref": "#/$defs/disk" },
+          "hostDisk": { "type": "string", "pattern": "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$" }
+        }
       }
     },
     "controlPlane": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["image", "flavor", "profilesExtra", "devicesExtra", "featureGates", "apiServerExtraArgs",
+      "required": ["image", "flavor", "diskGiB", "profilesExtra", "devicesExtra", "featureGates", "apiServerExtraArgs",
                    "controllerManagerExtraArgs", "schedulerExtraArgs", "kubeletExtraArgs", "preKubeadmCommands",
                    "postKubeadmCommands", "certificateValidityPeriodDays", "certificatesExpiryDays"],
       "properties": {
         "image": { "$ref": "#/$defs/image" },
-        "flavor": { "type": "string" },
+        "flavor": { "$ref": "#/$defs/flavor" },
+        "diskGiB": { "$ref": "#/$defs/disk" },
         "profilesExtra": { "$ref": "#/$defs/names" },
         "devicesExtra": { "$ref": "#/$defs/devices" },
         "featureGates": { "type": "object", "additionalProperties": { "type": "boolean" } },
@@ -55,11 +72,10 @@
     "worker": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["image", "flavor", "profilesExtra", "devicesExtra", "kubeletExtraArgs", "preKubeadmCommands",
+      "required": ["image", "profilesExtra", "devicesExtra", "kubeletExtraArgs", "preKubeadmCommands",
                    "postKubeadmCommands"],
       "properties": {
         "image": { "$ref": "#/$defs/image" },
-        "flavor": { "type": "string" },
         "profilesExtra": { "$ref": "#/$defs/names" },
         "devicesExtra": { "$ref": "#/$defs/devices" },
         "kubeletExtraArgs": { "$ref": "#/$defs/kubeletArgs" },
@@ -90,6 +106,8 @@
     }
   },
   "$defs": {
+    "flavor": { "type": "string", "pattern": "^c[1-9][0-9]*-m[1-9][0-9]*$" },
+    "disk": { "type": "integer", "minimum": 10 },
     "image": {
       "type": "object",
       "additionalProperties": false,
@@ -100,7 +118,7 @@
       }
     },
     "names": { "type": "array", "items": { "type": "string", "minLength": 1 } },
-    "devices": { "type": "array", "items": { "type": "string", "pattern": "^[^,]+,[^,]+=[^,]+(,[^,]+=[^,]+)*$" } },
+    "devices": { "type": "array", "items": { "type": "string", "pattern": "^[^,]+,[^,]+=[^,]+(,[^,]+=[^,]+)*$", "not": { "pattern": "^eth[01],|type=nic" } } },
     "commands": { "type": "array", "items": { "type": "string" } },
     "args": {
       "type": "array",

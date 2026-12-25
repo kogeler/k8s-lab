@@ -1,0 +1,27 @@
+---
+# Every record the client got confirmed (`_verify_client`, its state) is there.
+- name: "Verify | load | client | the store reads everything back"
+  ansible.builtin.uri:
+    url: "http://[{{ _verify_probe_base }}1]/verify"
+    return_content: true
+    timeout: 300
+  register: _verify_store
+  retries: 10
+  delay: 10
+  until: _verify_store is success
+  when: _storage
+
+- name: "Verify | load | client | every confirmed record is on the volume and in the bucket"
+  ansible.builtin.assert:
+    that:
+      - _seen.confirmed | length > 0
+      - _seen.confirmed | difference(_stored.volume) == []
+      - _seen.confirmed | difference(_stored.bucket) == []
+    fail_msg: >-
+      of {{ _seen.confirmed | length }} confirmed records, missing on the volume: {{ _seen.confirmed | difference(_stored.volume) }};
+      in the bucket: {{ _seen.confirmed | difference(_stored.bucket) }}
+    success_msg: "{{ _seen.confirmed | length }} confirmed records, none lost"
+  when: _storage
+  vars:
+    _seen: "{{ _verify_client.content | b64decode | from_json }}"
+    _stored: "{{ _verify_store.content | from_json }}"

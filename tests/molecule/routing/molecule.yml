@@ -1,0 +1,10 @@
+---
+# How Pods of different nodes reach each other: direct routes as created, then VXLAN and back on
+# live clusters, with Calico on containers, Cilium on virtual machines and on mgmt-1.
+scenario:
+  test_sequence:
+    - create
+    - prepare
+    - converge
+    - verify
+    - destroy

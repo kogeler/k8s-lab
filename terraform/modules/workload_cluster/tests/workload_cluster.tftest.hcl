@@ -1,19 +1,30 @@
 # Plan-mode tests with a mocked Helm provider: what the module hands the charts,
-# and which inputs it refuses.
+# what runs the upgrade gate, and which inputs it refuses.
 
 mock_provider "helm" {}
+mock_provider "external" {
+  mock_data "external" {
+    defaults = { result = { attempt = "20260101T000000000000Z" } }
+  }
+}
 
 variables {
-  cluster = {
-    name                       = "k8s-lab-test"
-    namespace                  = "capi-clusters"
+  management = {
+    lxd_host_address           = "192.0.2.10"
+    cluster_namespace          = "capi-clusters"
     infrastructure_secret_name = "incus-identity"
-    external_ipv6_prefix       = "2001:db8:42:100::/64"
-    kubernetes_version         = "v1.37.0"
-    control_plane_count        = 3
-    worker_count               = 2
-    pod_cidrs                  = ["10.244.0.0/16", "fd42:77:2::/56"]
-    service_cidrs              = ["10.96.0.0/16", "fd42:77:3::/112"]
+    mgmt_kubeconfig_path       = "/nonexistent/mgmt.kubeconfig"
+    storage_pool_name          = "capi-fast"
+    vm_supported               = true
+    cluster_networks           = { capi-one = { ipv4_address = "10.78.0.1/24", ipv6_address = "fd42:78:1::1/64" } }
+  }
+  backup_dir = "/nonexistent/backup"
+  cluster = {
+    name               = "k8s-lab-test"
+    kubernetes_version = "v1.37.0"
+    network            = "capi-one"
+    pod_cidrs          = ["10.244.0.0/16", "fd42:77:2::/56"]
+    service_cidrs      = ["10.96.0.0/16", "fd42:77:3::/112"]
   }
 }
 
@@ -34,7 +45,7 @@ run "hands_the_charts_their_values" {
   }
 
   variables {
-    cluster_class_values = { cluster = { name = "ignored" }, worker = { flavor = "c2-m4" } }
+    cluster_class_values = { cluster = { name = "ignored" }, worker = { profilesExtra = ["site"] } }
     api_proxy            = { port = 24000, infrastructureSecretName = "ignored" }
   }
 
@@ -54,30 +65,83 @@ run "hands_the_charts_their_values" {
   }
   assert {
     # Helm merges in order: the overrides first, the module's own values last.
-    condition = (yamldecode(helm_release.capi_cluster_class.values[0]).worker.flavor == "c2-m4"
+    condition = (yamldecode(helm_release.capi_cluster_class.values[0]).worker.profilesExtra == ["site"]
       && yamldecode(helm_release.capi_cluster_class.values[1]) == {
-        cluster         = { name = "k8s-lab-test" }
-        capn            = { infrastructureSecretName = "incus-identity" }
-        externalNetwork = { ipv6Prefix = "2001:db8:42:100::/64" }
+        cluster      = { name = "k8s-lab-test" }
+        capn         = { infrastructureSecretName = "incus-identity" }
+        nodeType     = "container"
+        storagePool  = "capi-fast"
+        network      = "capi-one"
+        kubeProxy    = { enabled = true }
+        controlPlane = { flavor = "c2-m4", diskGiB = 20 }
+        workerGroups = [{ name = "default", flavor = "c2-m4", diskGiB = 20 }]
     })
-    error_message = "class overrides come first, the cluster's name, identity and external network last"
+    error_message = "class overrides come first, the values the module owns last; sizes and groups have defaults"
   }
   assert {
     condition = yamldecode(helm_release.capi_workload_cluster.values[0]) == {
-      cluster        = { name = "k8s-lab-test", classRevision = 4 }
+      cluster        = { name = "k8s-lab-test", classRevision = 4, gate = "${local.change}.20260101T000000000000Z", nodeType = "container", cni = "calico", network = "capi-one", hostDiskGroups = 0 }
       kubernetes     = { version = "v1.37.0" }
-      topology       = { controlPlane = { replicas = 3 }, workers = { replicas = 2 } }
+      topology       = { controlPlane = { replicas = 3 }, workerGroups = [{ name = "default", replicas = 2 }] }
       clusterNetwork = { pods = { cidrBlocks = ["10.244.0.0/16", "fd42:77:2::/56"] }, services = { cidrBlocks = ["10.96.0.0/16", "fd42:77:3::/112"] } }
       apiProxy       = { port = 24000, infrastructureSecretName = "incus-identity" }
+      ingressProxy   = { ports = {} }
     }
     error_message = "the Cluster chart gets the cluster's values, the class release's revision and the API overrides, with the cluster's own identity Secret"
   }
+  assert {
+    condition     = terraform_data.upgrade_preflight.triggers_replace == { change = local.change, attempt = "20260101T000000000000Z" }
+    error_message = "the gate before follows the change and the attempt that brings it"
+  }
+}
+
+run "virtual_machines_with_host_disks_and_cilium" {
+  command = plan
+
+  variables {
+    cluster = {
+      name               = "k8s-lab-test"
+      kubernetes_version = "v1.36.4"
+      network            = "capi-one"
+      node_type          = "virtual-machine"
+      cni                = "cilium"
+      control_plane      = { memory_gib = 3 }
+      worker_groups = {
+        storage-a = { cpu = 4, memory_gib = 6, disk_gib = 30, host_disk = "ceph-a" }
+        storage-b = { cpu = 4, memory_gib = 6, disk_gib = 30, host_disk = "ceph-b" }
+      }
+      pod_cidrs     = ["10.244.0.0/16", "fd42:77:2::/56"]
+      service_cidrs = ["10.96.0.0/16", "fd42:77:3::/112"]
+    }
+  }
+
+  assert {
+    condition     = yamldecode(helm_release.capi_cluster_class.values[1]).kubeProxy.enabled == false
+    error_message = "Cilium replaces kube-proxy"
+  }
+  assert {
+    condition = (yamldecode(helm_release.capi_cluster_class.values[1]).workerGroups[0]
+    == { name = "storage-a", flavor = "c4-m6", diskGiB = 30, hostDisk = "ceph-a" })
+    error_message = "a group's size and host disk reach the class"
+  }
+  assert {
+    condition     = contains(local.gate_arguments, "--converge-timeout=120m")
+    error_message = "a rollout of storage nodes gets more time"
+  }
+}
+
+run "refuses_a_network_the_host_does_not_have" {
+  command = plan
+  variables {
+    cluster = merge(var.cluster, { network = "capi-int" })
+  }
+  expect_failures = [var.cluster]
 }
 
 run "refuses_an_even_control_plane" {
   command = plan
   variables {
-    cluster = merge(var.cluster, { control_plane_count = 2 })
+    cluster = merge(var.cluster, { control_plane = { count = 2 } })
   }
   expect_failures = [var.cluster]
 }
@@ -85,7 +149,15 @@ run "refuses_an_even_control_plane" {
 run "refuses_a_single_worker" {
   command = plan
   variables {
-    cluster = merge(var.cluster, { worker_count = 1 })
+    cluster = merge(var.cluster, { worker_groups = { default = { count = 1 } } })
+  }
+  expect_failures = [var.cluster]
+}
+
+run "refuses_a_group_name_kubernetes_rejects" {
+  command = plan
+  variables {
+    cluster = merge(var.cluster, { worker_groups = { Big = { count = 2 } } })
   }
   expect_failures = [var.cluster]
 }
@@ -114,10 +186,108 @@ run "refuses_a_version_without_a_patch" {
   expect_failures = [var.cluster]
 }
 
-run "refuses_an_ipv4_external_prefix" {
+run "refuses_cilium_on_containers" {
   command = plan
   variables {
-    cluster = merge(var.cluster, { external_ipv6_prefix = "192.0.2.0/24" })
+    cluster = merge(var.cluster, { cni = "cilium" })
+  }
+  expect_failures = [var.cluster]
+}
+
+run "refuses_a_host_disk_on_containers" {
+  command = plan
+  variables {
+    cluster = merge(var.cluster, { worker_groups = { a = { host_disk = "ceph-a" }, b = {} } })
+  }
+  expect_failures = [var.cluster]
+}
+
+run "refuses_two_machines_on_one_host_disk" {
+  command = plan
+  variables {
+    cluster = merge(var.cluster, { node_type = "virtual-machine", worker_groups = { a = { count = 2, host_disk = "ceph-a" } } })
+  }
+  expect_failures = [var.cluster]
+}
+
+run "refuses_a_host_disk_given_as_a_path" {
+  command = plan
+  variables {
+    cluster = merge(var.cluster, { node_type = "virtual-machine", worker_groups = { a = { host_disk = "/dev/vg1/a" }, b = {} } })
+  }
+  expect_failures = [var.cluster]
+}
+
+run "refuses_a_host_disk_named_twice" {
+  command = plan
+  variables {
+    cluster = merge(var.cluster, { node_type = "virtual-machine", worker_groups = { a = { host_disk = "ceph-a" }, b = { host_disk = "ceph-a" } } })
+  }
+  expect_failures = [var.cluster]
+}
+
+run "host_ports_into_the_cluster" {
+  command = plan
+  override_resource {
+    target          = helm_release.capi_cluster_class
+    override_during = plan
+    values          = { metadata = { revision = 1 } }
+  }
+  variables {
+    ingress_proxy = { listen_address = "192.0.2.10", target_address = "10.77.0.200", ports = { http = 80 }, proxy_protocol = true }
+  }
+  assert {
+    condition = (yamldecode(helm_release.capi_workload_cluster.values[0]).ingressProxy
+    == { listenAddress = "192.0.2.10", targetAddress = "10.77.0.200", proxyProtocol = true, ports = { http = 80 } })
+    error_message = "the Cluster chart gets the host ports"
+  }
+}
+
+run "refuses_a_host_port_out_of_range" {
+  command = plan
+  variables {
+    ingress_proxy = { listen_address = "192.0.2.10", target_address = "10.77.0.200", ports = { http = 70000 } }
+  }
+  expect_failures = [var.ingress_proxy]
+}
+
+run "refuses_virtual_machines_without_kvm" {
+  command = plan
+  variables {
+    management = merge(var.management, { vm_supported = false })
+    cluster    = merge(var.cluster, { node_type = "virtual-machine" })
+  }
+  expect_failures = [var.cluster]
+}
+
+run "refuses_a_host_port_twice" {
+  command = plan
+  variables {
+    ingress_proxy = { listen_address = "192.0.2.10", target_address = "10.77.0.200", ports = { a = 80, b = 80 } }
+  }
+  expect_failures = [var.ingress_proxy]
+}
+
+run "refuses_an_ipv6_host_address" {
+  command = plan
+  variables {
+    ingress_proxy = { listen_address = "2001:db8::1", target_address = "10.77.0.200", ports = { a = 80 } }
+  }
+  expect_failures = [var.ingress_proxy]
+}
+
+run "refuses_a_pod_network_outside_of_ula" {
+  command = plan
+  variables {
+    cluster = merge(var.cluster, { pod_cidrs = ["10.244.0.0/16", "2001:db8:1::/56"] })
+  }
+  expect_failures = [var.cluster]
+}
+
+run "refuses_an_unknown_node_type" {
+  command = plan
+  variables {
+    cluster = merge(var.cluster, { node_type = "microvm" })
   }
   expect_failures = [var.cluster]
 }

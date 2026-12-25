@@ -26,7 +26,8 @@ Vagrant.configure("2") do |config|
     libvirt.memory = Integer(ENV.fetch("K8SLAB_MEM_MB", "12288"))
     libvirt.cpus   = Integer(ENV.fetch("K8SLAB_VCPUS", "8"))
     # Domain and volume names start with it; the Makefile's destroy uses them.
-    libvirt.default_prefix = "k8slab_"
+    # K8SLAB_VM_PREFIX lets a second checkout run its own VM next to this one.
+    libvirt.default_prefix = ENV.fetch("K8SLAB_VM_PREFIX", "k8slab_")
 
     # Keep the default video device: without it Debian 13 hangs in early boot.
 
@@ -41,5 +42,11 @@ Vagrant.configure("2") do |config|
                     size: ENV.fetch("K8SLAB_LXD_POOL_GB", "40") + "G",
                     serial: "k8slab-lxdpool",
                     cache: "unsafe", discard: "unmap", detect_zeroes: "unmap"
+
+    # Disks for the storage nodes (Ceph), one each: virtio-k8slab-ceph-<n>.
+    Integer(ENV.fetch("K8SLAB_CEPH_DISKS", "0")).times do |n|
+      libvirt.storage :file, size: "30G", serial: "k8slab-ceph-#{n}",
+                      cache: "unsafe", discard: "unmap", detect_zeroes: "unmap"
+    end
   end
 end

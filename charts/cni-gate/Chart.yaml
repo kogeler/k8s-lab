@@ -1,0 +1,11 @@
+apiVersion: v2
+name: cni-gate
+description: |
+  Gate B as `helm test`: every node Ready, pods on two workers reachable over
+  IPv4 and IPv6, a NetworkPolicy enforced. The same check for every CNI, installed after it.
+type: application
+
+version: 3.0.0
+
+sources:
+  - https://github.com/kogeler/k8s-lab

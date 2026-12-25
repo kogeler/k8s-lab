@@ -1,0 +1,93 @@
+---
+# How the nodes of `_verify_nodes` reach each other and each other's Pods: eth0 only,
+# by routes or through the tunnel, as `_c.routing` says.
+- name: "Verify | paths | Calico uses each node's InternalIPs | {{ _c.name }}"
+  ansible.builtin.assert:
+    that:
+      - _calico | sort == _internal | sort
+    fail_msg: "{{ item.metadata.name }}: Calico {{ _calico }}, InternalIPs {{ _internal }}"
+    quiet: true
+  loop: "{{ _verify_nodes.resources }}"
+  when: _c.cni == 'calico'
+  loop_control:
+    label: "{{ item.metadata.name }}"
+  vars:
+    _internal: "{{ item.status.addresses | selectattr('type', 'eq', 'InternalIP') | map(attribute='address') | list }}"
+    _calico: >-
+      {{ [item.metadata.annotations['projectcalico.org/IPv4Address'], item.metadata.annotations['projectcalico.org/IPv6Address']]
+         | map('regex_replace', '/[0-9]+$', '') | list }}
+
+# With Cilium nothing of kube-proxy is left: it serves every Service.
+- name: "Verify | paths | kube-proxy | {{ _c.name }}"
+  kubernetes.core.k8s_info:
+    kubeconfig: "{{ _c.kubeconfig }}"
+    kind: Pod
+    namespace: kube-system
+    label_selectors: ["k8s-app=kube-proxy"]
+  register: _verify_kube_proxy
+  failed_when: (_verify_kube_proxy.resources | length > 0) != (_c.cni == 'calico')
+  delegate_to: localhost
+  vars:
+    ansible_python_interpreter: "{{ ansible_playbook_python }}"
+
+# Every VXLAN packet the kernel counts on the vxlan devices leaves through
+# their underlying route: no peer's address may lead to eth1.
+- name: "Verify | paths | the route to every other node of its cluster | {{ _c.name }}"
+  ansible.builtin.command:
+    argv: [/snap/bin/lxc, exec, --project, "{{ k8s_lab_project_name }}", "{{ item.metadata.name }}", --,
+           sh, -c, "for peer in {{ _peers | join(' ') }}; do ip route get $peer | head -1; done"]
+  register: _verify_paths_routes
+  changed_when: false
+  failed_when: _verify_paths_routes.rc != 0 or _verify_paths_routes.stdout is search(' dev eth1 ')
+  loop: "{{ _verify_nodes.resources }}"
+  loop_control:
+    label: "{{ item.metadata.name }}"
+  become: true
+  vars:
+    _peers: "{{ _verify_nodes.resources | map(attribute='status.addresses') | flatten | selectattr('type', 'eq', 'InternalIP') | map(attribute='address') | list }}"
+
+# `direct`: the route to a Pod is its node's address on eth0, and no tunnel
+# device exists; `tunnel`: it is the CNI's device.
+- name: "Verify | paths | the Pods | {{ _c.name }}"
+  kubernetes.core.k8s_info:
+    kubeconfig: "{{ _c.kubeconfig }}"
+    kind: Pod
+    field_selectors: ["status.phase=Running"]
+  register: _verify_paths_pods
+  no_log: true
+  delegate_to: localhost
+  vars:
+    ansible_python_interpreter: "{{ ansible_playbook_python }}"
+
+- name: "Verify | paths | how each node reaches the Pods of the others | {{ _c.name }}"
+  ansible.builtin.command:
+    argv: [/snap/bin/lxc, exec, --project, "{{ k8s_lab_project_name }}", "{{ item.metadata.name }}", --, sh, -c,
+           "{{ _script }}"]
+  register: _verify_paths_paths
+  changed_when: false
+  failed_when: _verify_paths_paths.rc != 0 or 'WRONG' in _verify_paths_paths.stdout or 'to ' not in _verify_paths_paths.stdout
+  loop: "{{ _verify_nodes.resources }}"
+  loop_control:
+    label: "{{ item.metadata.name }}"
+  become: true
+  vars:
+    _direct: "{{ _c.routing == 'direct' }}"
+    _pods: >-
+      {{ _verify_paths_pods.resources
+         | rejectattr('spec.hostNetwork', 'defined')
+         | selectattr('spec.nodeName', 'ne', item.metadata.name)
+         | selectattr('status.podIPs', 'defined') | list }}
+    # <address of a Pod>=<address of its node in the same family>
+    _targets: >-
+      {% for pod in _pods %}{% for ip in pod.status.podIPs %}{% for host in pod.status.hostIPs
+      %}{% if (':' in ip.ip) == (':' in host.ip) %}{{ ip.ip }}={{ host.ip }} {% endif %}{% endfor %}{% endfor %}{% endfor %}
+    _script: >-
+      for target in {{ _targets | trim }}; do
+      route=$(ip route get ${target%=*} | head -1);
+      case "$route" in {{ '*" via ${target#*=} dev eth0 "*' if _direct else '*" dev eth0 "*|*" dev eth1 "*' }})
+      {{ 'echo "to $route"' if _direct else 'echo "WRONG $route"' }} ;; *) {{ 'echo "WRONG $route"' if _direct else 'echo "to $route"' }} ;; esac;
+      done;
+      tunnels=$(ip -o link show type vxlan);
+      if [ {{ '-n' if _direct else '-z' }} "$tunnels" ]; then echo "WRONG tunnel devices: $tunnels"; fi;
+      small=$(ip -o link show type veth | grep '@if' | grep -vE ': (eth[01]|cilium)' | grep -v ' mtu 1500 ');
+      if [ {{ '-n "$small"' if _direct and not _any_mtu | default(false) else '1 = 2' }} ]; then echo "WRONG mtu of a Pod: $small"; fi

@@ -1,0 +1,25 @@
+cluster = {
+  name = "lab-a"
+  # An upgrade is another version here and `make cluster addons`, after mgmt-1's.
+  kubernetes_version = "v1.37.0"
+  # One of k8s_lab_cluster_networks, for this cluster alone.
+  network   = "lab-a"
+  node_type = "virtual-machine"
+  cni       = "calico"
+
+  # cpu and memory_gib are limits: a machine takes memory as it needs it and gives back what it frees.
+  control_plane = { count = 3, cpu = 2, memory_gib = 4, disk_gib = 20 }
+
+  # Four storage nodes, each with the volume of its own SSD (lxd_disk_sources of the playbook).
+  # A name stays with its disk: one group per disk.
+  worker_groups = {
+    storage-a = { count = 1, cpu = 4, memory_gib = 8, disk_gib = 40, host_disk = "ceph-a" }
+    storage-b = { count = 1, cpu = 4, memory_gib = 8, disk_gib = 40, host_disk = "ceph-b" }
+    storage-c = { count = 1, cpu = 4, memory_gib = 8, disk_gib = 40, host_disk = "ceph-c" }
+    storage-d = { count = 1, cpu = 4, memory_gib = 8, disk_gib = 40, host_disk = "ceph-d" }
+  }
+
+  # Inside the cluster only; nothing else on the host may use them.
+  pod_cidrs     = ["10.245.0.0/16", "fd42:91:2::/56"]
+  service_cidrs = ["10.96.0.0/16", "fd42:91:3::/112"]
+}

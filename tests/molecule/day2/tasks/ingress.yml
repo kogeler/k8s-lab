@@ -1,0 +1,57 @@
+---
+# Host ports into the cluster: off, on, a worker replaced, another port, off again. The
+# API's own device stays, and the port leads to a Service on an internal address.
+- name: "Verify | day2 | ingress | host ports into the cluster"
+  vars:
+    _internal: "{{ _c.network.ipv4_address | regex_replace('[0-9]+/.*$', '') }}"
+    _host: "{{ ansible_facts['default_ipv4']['address'] }}"
+    _instances_url: "http://localhost/1.0/instances?project={{ k8s_lab_project_name }}&recursion=1"
+    _devices: "{{ (_verify_ingress_instances.json.metadata | selectattr('name', 'match', '^' ~ _c.name ~ '-.*-lb$') | first).devices }}"
+  block:
+    - name: "Verify | day2 | ingress | an internal pool"
+      ansible.builtin.command:
+        argv: "{{ _addons_apply + ['-var=metallb=' ~ ({'pool': {'rangeV6': _c.range, 'internalRangeV4': _internal ~ '200-' ~ _internal ~ '209'}} | to_json)] }}"
+      environment: "{{ _c.env }}"
+      changed_when: true
+      delegate_to: localhost
+
+    - name: "Verify | day2 | ingress | a Service on an address of it"
+      kubernetes.core.helm:
+        kubeconfig: "{{ _c.kubeconfig }}"
+        name: k8s-lab-ingress-probe
+        chart_ref: "{{ harness_repo_root }}/tests/fixtures/charts/external-probe"
+        release_namespace: default
+        wait: true
+        timeout: 5m
+        values:
+          address: "{{ _internal }}200"
+          ports: [18080, 18081, 18443]
+      delegate_to: localhost
+      vars: &runner
+        ansible_python_interpreter: "{{ ansible_playbook_python }}"
+
+    - name: "Verify | day2 | ingress | a port opens"
+      ansible.builtin.include_tasks: ingress-setting.yml
+      vars:
+        _setting: {ports: {http: 18080}, proxy_protocol: false}
+
+    - name: "Verify | day2 | ingress | the way in survives the worker behind it"
+      ansible.builtin.include_tasks: ingress-worker.yml
+
+    - name: "Verify | day2 | ingress | each other setting"
+      ansible.builtin.include_tasks: ingress-setting.yml
+      loop:
+        - {ports: {http: 18081}, proxy_protocol: false}
+        - {ports: {http: 18081, tls: 18443}, proxy_protocol: true}
+        - {ports: {}, proxy_protocol: false}
+      loop_control: {loop_var: _setting}
+  always:
+    - name: "Verify | day2 | ingress | remove the probe"
+      kubernetes.core.helm:
+        kubeconfig: "{{ _c.kubeconfig }}"
+        name: k8s-lab-ingress-probe
+        release_namespace: default
+        state: absent
+        wait: true
+      delegate_to: localhost
+      vars: *runner

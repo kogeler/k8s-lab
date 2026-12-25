@@ -2,9 +2,9 @@
 # Declarative: each profile is replaced as a whole when it differs. LXD applies
 # device and live-updatable config changes to running instances itself; the
 # role never restarts one. Node changes otherwise arrive with new nodes.
-- name: "lxd | profiles | node and bootstrap profiles"
+- name: "lxd | profiles | node, bootstrap and network profiles"
   ansible.builtin.include_tasks: ensure.yml
-  loop: "{{ _lxd_profiles }}"
+  loop: "{{ _lxd_profiles + (_lxd_network_profiles | from_yaml) }}"
   loop_control:
     loop_var: _lxd_profile
     label: "{{ _lxd_profile.name }}"

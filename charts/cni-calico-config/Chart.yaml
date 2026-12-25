@@ -1,16 +1,19 @@
 apiVersion: v2
 name: cni-calico-config
 description: |
-  Calico configuration: the dual-stack Installation and the APIServer, and Gate B
-  as `helm test` (every node Ready; pods on two workers reachable over IPv4 and
-  IPv6). Installed after charts/cni-calico, whose operator creates the CRDs.
+  Calico configuration: the dual-stack Installation and the APIServer, and a
+  `helm test` that waits until every node runs this Calico version. Installed
+  after charts/cni-calico, whose operator creates the CRDs.
 type: application
 
-version: 2.0.0
+version: 3.0.0
 
-# The Calico release Gate B waits for: the tigera-operator version that
+# The Calico release the test waits for: the tigera-operator version that
 # charts/cni-calico vendors (`make check` compares them).
 appVersion: v3.33.1
+
+# What Calico tests this release against.
+kubeVersion: ">=1.35.0-0 <1.38.0-0"
 
 sources:
   - https://github.com/projectcalico/calico

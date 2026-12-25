@@ -1,11 +1,20 @@
 # Plan-mode tests with a mocked management cluster.
 
+mock_provider "external" {
+  mock_data "external" {
+    defaults = { result = { url = "https://192.0.2.10:24242" } }
+  }
+}
+
 mock_provider "kubernetes" {
   mock_data "kubernetes_resources" {
     defaults = {
       objects = [{
-        metadata = { generation = 3, annotations = { "k8s-lab.io/api-proxy-port" = "24242", "k8s-lab.io/class-revision" = "7" } }
-        spec     = { clusterNetwork = { pods = { cidrBlocks = ["10.244.0.0/16", "fd42:77:2::/56"] } } }
+        metadata = { generation = 3, annotations = {
+          "k8s-lab.io/api-proxy-port" = "24242", "k8s-lab.io/class-revision" = "7", "k8s-lab.io/cni" = "calico",
+          "k8s-lab.io/node-type"      = "container", "k8s-lab.io/host-disk-groups" = "0"
+        } }
+        spec = { clusterNetwork = { pods = { cidrBlocks = ["10.244.0.0/16", "fd42:77:2::/56"] } }, controlPlaneEndpoint = { host = "fd42:77:1::10", port = 6443 }, topology = { controlPlane = { replicas = 3 } } }
       }]
     }
   }
@@ -70,6 +79,14 @@ run "rewrites_the_kubeconfig_to_the_published_api" {
       client_key             = "KEY"
     }
     error_message = "the provider connection carries the decoded credentials"
+  }
+  assert {
+    condition     = data.external.api.query.url == "https://192.0.2.10:24242"
+    error_message = "the published address is checked before anything uses it"
+  }
+  assert {
+    condition     = output.cluster.cni == "calico" && output.cluster.control_plane_endpoint == { host = "fd42:77:1::10", port = 6443 }
+    error_message = "the CNI and the control-plane endpoint come from the Cluster"
   }
   assert {
     condition     = output.cluster.generation == [3, "7"] && output.cluster.pod_cidrs == ["10.244.0.0/16", "fd42:77:2::/56"]

@@ -1,0 +1,26 @@
+---
+# One logical volume per storage node (`lxd_disk_sources`), each in a volume group of
+# its own on a disk of the test VM: what the owner of a host prepares for Ceph.
+- name: "Prepare | ceph-disks | LVM"
+  ansible.builtin.apt:
+    name: lvm2
+    state: present
+    install_recommends: false
+
+- name: "Prepare | ceph-disks | volume groups and volumes"
+  ansible.builtin.shell: |
+    set -eu
+    disk=/dev/disk/by-id/virtio-k8slab-ceph-{{ _index }}
+    vgs {{ _vg }} >/dev/null 2>&1 && exit 0
+    wipefs -a "$disk"
+    vgcreate {{ _vg }} "$disk"
+    lvcreate --yes --wipesignatures y --extents 100%FREE --name {{ _lv }} {{ _vg }}
+    echo created
+  register: _ceph_disks
+  changed_when: "'created' in _ceph_disks.stdout"
+  loop: "{{ lxd_disk_sources.values() | list }}"
+  loop_control: {index_var: _index}
+  vars:
+    # /dev/<volume group>/<volume>
+    _vg: "{{ item.split('/')[2] }}"
+    _lv: "{{ item.split('/')[3] }}"

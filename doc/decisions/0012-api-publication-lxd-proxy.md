@@ -1,6 +1,6 @@
 # 0012. API servers are published through LXD proxy devices; the host firewall is out of scope
 
-Status: Accepted, 2026-11-16
+Status: Accepted, 2026-11-16, updated 2026-12-24
 
 ## Context
 
@@ -28,6 +28,13 @@ per-cluster task in Ansible would make every workload cluster need an Ansible ru
   the module's `api_proxy.listenAddress` for a workload cluster, `0.0.0.0` in the reference.
   Kubeconfigs pin `tls-server-name: kubernetes.default.svc`, so any address that reaches the
   port works.
+- The same hook brings optional devices `ingress-<name>` on the load balancer to the module
+  input `ingress_proxy`, off by default: a host port leads through the load balancer to an
+  address of the cluster's internal MetalLB range on `eth0`, for a host without usable external
+  IPv6. A proxy device on a virtual machine works only as NAT, on the load-balancer container
+  it is unrestricted and survives the replacement of every node. The hook replaces the
+  instance's definition with `If-Match` (a PATCH cannot remove a device) and never touches
+  `api-proxy`.
 - No role writes to the host's firewall. Who may connect is decided by the deployment's own
   firewall or a narrower listen address.
 

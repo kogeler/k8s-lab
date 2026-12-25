@@ -1,0 +1,36 @@
+{{- /*
+Storage nodes of several groups may drain at once, and Rook lets one OSD and one
+monitor go at a time. A node that has let go of its monitor and a node that has let
+go of its OSD would wait for each other for ever: monitors go last, on every node,
+so whoever got the OSD's turn gets the monitor's too.
+*/}}
+{{- $storage := false }}
+{{- range .Values.workerGroups }}{{ if .hostDisk }}{{ $storage = true }}{{ end }}{{ end }}
+{{- if $storage }}
+apiVersion: cluster.x-k8s.io/v1beta2
+kind: MachineDrainRule
+metadata:
+  name: {{ .Values.cluster.name }}-ceph-monitors
+  namespace: {{ .Release.Namespace }}
+  labels:
+    helm.sh/chart: {{ printf "%s-%s" .Chart.Name .Chart.Version }}
+    app.kubernetes.io/name: {{ .Chart.Name }}
+    app.kubernetes.io/instance: {{ .Release.Name }}
+    app.kubernetes.io/managed-by: {{ .Release.Service }}
+    app.kubernetes.io/part-of: cluster-api
+spec:
+  drain:
+    behavior: Drain
+    order: 10
+  machines:
+    - clusterSelector:
+        matchLabels:
+          cluster.x-k8s.io/cluster-name: {{ .Values.cluster.name | quote }}
+  pods:
+    - selector:
+        matchLabels:
+          app: rook-ceph-mon
+      namespaceSelector:
+        matchLabels:
+          kubernetes.io/metadata.name: rook-ceph
+{{- end }}

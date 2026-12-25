@@ -1,0 +1,14 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["webAddress", "storeAddress", "storage", "image", "webImage"],
+  "properties": {
+    "global": { "type": "object" },
+    "webAddress": { "type": "string", "pattern": "^[0-9a-fA-F:]*:[0-9a-fA-F:]*$" },
+    "storeAddress": { "type": "string", "pattern": "^([0-9a-fA-F:]*:[0-9a-fA-F:]*)?$" },
+    "storage": { "type": "boolean" },
+    "image": { "type": "string", "minLength": 1 },
+    "webImage": { "type": "string", "minLength": 1 }
+  }
+}

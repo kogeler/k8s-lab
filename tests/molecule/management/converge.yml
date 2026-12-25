@@ -1,0 +1,42 @@
+---
+- name: "Converge | management | the reference playbook"
+  ansible.builtin.import_playbook: ../../playbooks/management.yml
+
+# What a re-run must not change: every node instance's creation time and every
+# Machine's UID. Written once; later runs leave the file alone.
+- name: "Converge | management | record the first run"
+  hosts: all
+  gather_facts: false
+  become: true
+  tasks:
+    - name: "Converge | management | record | instances in the LXD project"
+      ansible.builtin.uri:
+        url: "http://localhost/1.0/instances?project={{ k8s_lab_project_name }}&recursion=1"
+        unix_socket: /var/snap/lxd/common/lxd/unix.socket
+        return_content: true
+      register: _converge_record_instances
+
+    - name: "Converge | management | record | Machines on mgmt-1"
+      kubernetes.core.k8s_info:
+        kubeconfig: "{{ k8s_lab_artifacts_dir }}/mgmt.kubeconfig"
+        api_version: cluster.x-k8s.io/v1beta2
+        kind: Machine
+        namespace: "{{ k8s_lab_cluster_namespace }}"
+      register: _converge_record_machines
+      delegate_to: localhost
+      become: false
+      vars:
+        ansible_python_interpreter: "{{ ansible_playbook_python }}"
+
+    - name: "Converge | management | record | write once"
+      ansible.builtin.copy:
+        dest: "{{ k8s_lab_artifacts_dir }}/first-run.json"
+        content: >-
+          {{ {'instances': _converge_record_instances.json.metadata
+                           | items2dict(key_name='name', value_name='created_at'),
+              'machines': _converge_record_machines.resources | map(attribute='metadata')
+                          | items2dict(key_name='name', value_name='uid')} | to_nice_json }}
+        force: false
+        mode: "0600"
+      delegate_to: localhost
+      become: false

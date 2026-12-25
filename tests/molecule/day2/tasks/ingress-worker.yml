@@ -1,0 +1,53 @@
+---
+# The worker that runs the probe goes, as in every upgrade: the Pod moves, another
+# node answers for the internal address, the open host port leads there.
+- name: "Verify | day2 | ingress | the probe's Pod"
+  kubernetes.core.k8s_info:
+    kubeconfig: "{{ _c.kubeconfig }}"
+    kind: Pod
+    namespace: default
+    label_selectors: ["app.kubernetes.io/instance=k8s-lab-ingress-probe"]
+  register: _verify_ingress_pod
+  delegate_to: localhost
+  vars: &runner
+    ansible_python_interpreter: "{{ ansible_playbook_python }}"
+
+- name: "Verify | day2 | ingress | the machines"
+  kubernetes.core.k8s_info: &machines
+    kubeconfig: "{{ _mgmt_kubeconfig }}"
+    api_version: cluster.x-k8s.io/v1beta2
+    kind: Machine
+    namespace: "{{ _capi_namespace }}"
+    label_selectors: ["cluster.x-k8s.io/cluster-name={{ _c.name }}"]
+  register: _verify_ingress_machines
+  delegate_to: localhost
+  vars: *runner
+
+- name: "Verify | day2 | ingress | remove the machine under it"
+  ansible.builtin.command:
+    argv: [kubectl, --kubeconfig, "{{ _mgmt_kubeconfig }}", --namespace, "{{ _capi_namespace }}", delete, machines.cluster.x-k8s.io, "{{ _machine }}", --timeout=15m]
+  changed_when: true
+  delegate_to: localhost
+  vars:
+    _node: "{{ _verify_ingress_pod.resources[0].spec.nodeName }}"
+    _machine: "{{ _verify_ingress_machines.resources | selectattr('status.nodeRef.name', 'eq', _node) | map(attribute='metadata.name') | first }}"
+
+- name: "Verify | day2 | ingress | the host port answers again"
+  ansible.builtin.uri:
+    url: "http://{{ _host }}:18080/hostname"
+    return_content: true
+  register: _verify_ingress
+  retries: 60
+  delay: 5
+  until: _verify_ingress is success and _verify_ingress.content is search('^k8s-lab-ingress-probe-') and _verify_ingress.content is not search(_verify_ingress_pod.resources[0].metadata.name)
+
+- name: "Verify | day2 | ingress | another machine took its place"
+  kubernetes.core.k8s_info: *machines
+  register: _verify_ingress_after
+  retries: 60
+  delay: 10
+  until: >-
+    _verify_ingress_after.resources | selectattr('status.nodeRef', 'defined') | list | length == _c.nodes
+    and _verify_ingress_after.resources | map(attribute='status.phase') | unique | list == ['Running']
+  delegate_to: localhost
+  vars: *runner

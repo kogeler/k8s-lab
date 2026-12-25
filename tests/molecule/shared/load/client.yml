@@ -1,0 +1,39 @@
+---
+# Interruptions are measured, not judged; a confirmed record that is gone is a failure.
+- name: "Verify | load | client | its state"
+  ansible.builtin.slurp:
+    src: "{{ _state_file }}"
+  register: _verify_client
+  become: true
+
+- name: "Verify | load | client | longest interruptions"
+  ansible.builtin.debug:
+    msg: "{{ _seen.requests }} requests; longest gap between two answers, in seconds: {{ _seen.gaps }}; failed requests: {{ _seen.failures }}"
+  vars:
+    _seen: "{{ _verify_client.content | b64decode | from_json }}"
+
+# A client that died loses no record.
+- name: "Verify | load | client | it still runs"
+  ansible.builtin.command:
+    argv: [systemctl, is-active, k8slab-upgrade-client]
+  changed_when: false
+
+- name: "Verify | load | client | it went on asking, and every target answered again"
+  ansible.builtin.assert:
+    that:
+      - _seen.requests > _before.requests
+      - _seen.answered | dict2items | map(attribute='value') | min > _before.answered | dict2items | map(attribute='value') | max
+      - not _storage or _seen.confirmed | length > _before.confirmed | length
+    fail_msg: "before: {{ _before.requests }} requests, answered {{ _before.answered }}; now {{ _seen.requests }}, {{ _seen.answered }}"
+    quiet: true
+  vars:
+    _seen: "{{ _verify_client.content | b64decode | from_json }}"
+    _before: "{{ _verify_client_before.content | b64decode | from_json }}"
+
+- name: "Verify | load | client | its state, for the next comparison"
+  ansible.builtin.set_fact:
+    _verify_client_before: "{{ _verify_client }}"
+
+- name: "Verify | load | client | its records"
+  ansible.builtin.include_tasks: store.yml
+  when: _storage

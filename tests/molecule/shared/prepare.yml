@@ -8,11 +8,11 @@
   gather_facts: true
   become: true
   vars:
-    # The uplink the playbook bridges to the external network is the router's
-    # link; the peer end, outside the bridge, is the router.
-    _ext6_ra_uplink: "{{ lxd_uplink_interface }}"
-    _ext6_ra_peer: "{{ lxd_uplink_interface }}-peer"
-    _ext6_prefix: "{{ management_cluster_external_ipv6_prefix }}"
+    # The port of the external bridge is the router's link; the peer end,
+    # outside the bridge, is the router.
+    _ext6_ra_uplink: "{{ harness_ext6_uplink }}"
+    _ext6_ra_peer: "{{ harness_ext6_uplink }}-peer"
+    _ext6_prefix: "{{ harness_ext6_prefix }}"
   tasks:
     - name: "Prepare | harness | Kubernetes Python client for the verify tasks"
       ansible.builtin.apt:
@@ -27,6 +27,10 @@
 
     - name: "Prepare | harness | IPv6 client off the external link"
       ansible.builtin.include_tasks: tasks/offlink-client.yml
+
+    - name: "Prepare | harness | Ceph disks"
+      ansible.builtin.include_tasks: tasks/ceph-disks.yml
+      when: lxd_disk_sources | length > 0
 
     - name: "Prepare | harness | pool disk"
       ansible.builtin.include_tasks: tasks/prepare-clean-disk.yml

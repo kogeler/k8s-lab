@@ -7,6 +7,15 @@
     state: directory
     mode: "0700"
 
+# LXD offers virtual machines when the host has KVM.
+- name: "management-cluster | handoff | read what LXD can run"
+  ansible.builtin.uri:
+    url: http://localhost/1.0
+    unix_socket: "{{ _management_cluster_lxd_socket }}"
+  register: _management_cluster_handoff_lxd
+  delegate_to: "{{ inventory_hostname }}"
+  become: true
+
 - name: "management-cluster | handoff | handoff.json"
   ansible.builtin.copy:
     content: "{{ _handoff | to_nice_json(indent=2, sort_keys=True) }}"
@@ -18,4 +27,6 @@
       cluster_namespace: "{{ management_cluster_namespace }}"
       infrastructure_secret_name: "{{ management_cluster_infrastructure_secret_name }}"
       mgmt_kubeconfig_path: "{{ _management_cluster_kubeconfig_runner }}"
-      external_ipv6_prefix: "{{ management_cluster_external_ipv6_prefix }}"
+      storage_pool_name: "{{ management_cluster_storage_pool }}"
+      cluster_networks: "{{ management_cluster_workload_networks }}"
+      vm_supported: "{{ 'qemu' in _management_cluster_handoff_lxd.json.metadata.environment.driver }}"

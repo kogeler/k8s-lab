@@ -2,6 +2,37 @@
 _management_cluster_charts_dir: "{{ role_path }}/../../../charts"
 _management_cluster_calico_namespace: "tigera-operator"
 _management_cluster_metallb_namespace: "metallb-system"
+_management_cluster_cni_gate_namespace: "cni-gate"
+_management_cluster_doctor_namespace: "cluster-doctor"
+# Values of the release <name>-class.
+_management_cluster_class_values:
+  cluster:
+    name: "{{ management_cluster_name }}"
+  capn:
+    infrastructureSecretName: "{{ management_cluster_infrastructure_secret_name }}"
+  storagePool: "{{ management_cluster_storage_pool }}"
+  network: "{{ management_cluster_network }}"
+  controlPlane:
+    flavor: "{{ management_cluster_controlplane_flavor }}"
+  workerGroups:
+    - name: default
+      flavor: "{{ management_cluster_worker_flavor }}"
+      diskGiB: 20
+# The gate around upgrades, shared with terraform/modules/workload_cluster.
+_management_cluster_upgrade_tool: "{{ role_path }}/../../../tools/cluster_upgrade.py"
+_management_cluster_upgrade_arguments:
+  - --cluster={{ management_cluster_name }}
+  - --namespace={{ management_cluster_namespace }}
+  - --mgmt-kubeconfig={{ management_cluster_kubeconfig }}
+  - --api-host={{ management_cluster_api_host }}
+  - --target-version={{ management_cluster_kubernetes_version }}
+  - --network={{ management_cluster_network }}
+  - --pod-cidrs={{ management_cluster_pod_cidrs | join(',') }}
+  - --service-cidrs={{ management_cluster_service_cidrs | join(',') }}
+  - --worker-groups=default
+  - --backup-dir={{ management_cluster_backup_dir }}
+  - --converge-timeout={{ management_cluster_cluster_test_timeout }}
+  - --test-timeout={{ management_cluster_gates_timeout }}
 _management_cluster_lxd_socket: "/var/snap/lxd/common/lxd/unix.socket"
 # The kubeconfigs of mgmt-1 and of the bootstrap cluster, on the host and on the
 # runner: the same paths roles bootstrap and clusterctl use, so not inputs.

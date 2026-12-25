@@ -1,0 +1,166 @@
+---
+# The pool of `_c.name` answers from outside the cluster: the probe chart
+# (tests/fixtures/charts/external-probe) asks for the last address of that
+# cluster's pool; the host fetches it over the external link, and the client off
+# the link fetches it through the harness router, which takes the reply only
+# from the external link. The probe's NodePort answers on both addresses of a
+# node; the node's own ports answer on the internal one only. The pools are disjoint, so an answer
+# comes from that cluster. `_ext6_nodes` starts the nodes' addresses in the
+# external prefix (after a change the withdrawn ones linger, deprecated).
+- name: "Verify | external | {{ _c.name }}"
+  vars:
+    _address: "{{ _c.range.split('-') | last }}"
+    _fetch: "import sys, urllib.request as u; print(u.urlopen(sys.argv[1], timeout=10).read().decode())"
+  block:
+    - name: "Verify | external | install the probe | {{ _c.name }}"
+      kubernetes.core.helm:
+        kubeconfig: "{{ _c.kubeconfig }}"
+        name: k8s-lab-external-probe
+        chart_ref: "{{ harness_repo_root }}/tests/fixtures/charts/external-probe"
+        release_namespace: default
+        wait: true
+        timeout: 5m
+        values:
+          address: "{{ _address }}"
+      delegate_to: localhost
+      vars:
+        ansible_python_interpreter: "{{ ansible_playbook_python }}"
+
+    - name: "Verify | external | GET /hostname from the host | {{ _c.name }}"
+      ansible.builtin.uri:
+        url: "http://[{{ _address }}]/hostname"
+        return_content: true
+        timeout: 10
+      register: _verify_external
+      retries: 24
+      delay: 5
+      until: _verify_external.status == 200
+
+    - name: "Verify | external | the probe answered | {{ _c.name }}"
+      ansible.builtin.assert:
+        that: _verify_external.content is search('^k8s-lab-external-probe-')
+        fail_msg: "http://[{{ _address }}]/hostname answered {{ _verify_external.content }}"
+        quiet: true
+
+    - name: "Verify | external | GET /hostname from the client off the external link | {{ _c.name }}"
+      ansible.builtin.command:
+        argv: [ip, netns, exec, k8slab-offlink, python3, -c, "{{ _fetch }}", "http://[{{ _address }}]/hostname"]
+      register: _verify_offlink
+      changed_when: false
+      retries: 12
+      delay: 5
+      until: _verify_offlink.rc == 0 and _verify_offlink.stdout is search('^k8s-lab-external-probe-')
+      become: true
+
+    - name: "Verify | nodeport | the probe's Service and Pod | {{ _c.name }}"
+      kubernetes.core.k8s_info:
+        kubeconfig: "{{ _c.kubeconfig }}"
+        kind: "{{ item }}"
+        namespace: default
+        label_selectors: "{{ [] if item == 'Service' else ['app.kubernetes.io/instance=k8s-lab-external-probe'] }}"
+        name: "{{ 'k8s-lab-external-probe' if item == 'Service' else omit }}"
+      loop: [Service, Pod]
+      register: _verify_probe_objects
+      delegate_to: localhost
+      vars:
+        ansible_python_interpreter: "{{ ansible_playbook_python }}"
+
+    - name: "Verify | nodeport | addresses of the Pod's node in LXD | {{ _c.name }}"
+      ansible.builtin.uri:
+        url: "http://localhost/1.0/instances/{{ _verify_probe_objects.results[1].resources[0].spec.nodeName }}/state?project={{ k8s_lab_project_name }}"
+        unix_socket: /var/snap/lxd/common/lxd/unix.socket
+      register: _verify_probe_node
+      become: true
+
+    - name: "Verify | nodeport | answers on the node's external address | {{ _c.name }}"
+      ansible.builtin.uri:
+        url: "http://[{{ _eth1 }}]:{{ _port }}/hostname"
+        return_content: true
+        timeout: 10
+      register: _verify_nodeport
+      retries: 6
+      delay: 5
+      until: _verify_nodeport.status == 200 and _verify_nodeport.content is search('^k8s-lab-external-probe-')
+      vars: &nodeport_vars
+        _port: "{{ _verify_probe_objects.results[0].resources[0].spec.ports[0].nodePort }}"
+        _global: "{{ _verify_probe_node.json.metadata.network }}"
+        _eth1: "{{ _global.eth1.addresses | map(attribute='address') | select('match', _ext6_nodes) | first }}"
+        _eth0: "{{ _global.eth0.addresses | selectattr('family', 'eq', 'inet6') | selectattr('scope', 'eq', 'global') | map(attribute='address') | first }}"
+
+    # Its answer has to leave through eth1 too: the router takes no other.
+    - name: "Verify | nodeport | answers the client off the external link | {{ _c.name }}"
+      ansible.builtin.command:
+        argv: [ip, netns, exec, k8slab-offlink, python3, -c, "{{ _fetch }}", "http://[{{ _eth1 }}]:{{ _port }}/hostname"]
+      register: _verify_nodeport_offlink
+      changed_when: false
+      retries: 6
+      delay: 5
+      until: _verify_nodeport_offlink.rc == 0 and _verify_nodeport_offlink.stdout is search('^k8s-lab-external-probe-')
+      become: true
+      vars: *nodeport_vars
+
+    - name: "Verify | nodeport | answers on the node's internal address | {{ _c.name }}"
+      ansible.builtin.uri:
+        url: "http://[{{ _eth0 }}]:{{ _port }}/hostname"
+        return_content: true
+        timeout: 10
+      register: _verify_nodeport_internal
+      retries: 6
+      delay: 5
+      until: _verify_nodeport_internal.status == 200 and _verify_nodeport_internal.content is search('^k8s-lab-external-probe-')
+      vars: *nodeport_vars
+
+    # A control-plane node: the API server, the kubelet and etcd's peers all
+    # listen there. From the external link and from behind the router.
+    - name: "Verify | eth1 | a control-plane node | {{ _c.name }}"
+      kubernetes.core.k8s_info:
+        kubeconfig: "{{ _c.kubeconfig }}"
+        kind: Node
+        label_selectors: ["node-role.kubernetes.io/control-plane"]
+      register: _verify_guard_nodes
+      delegate_to: localhost
+      vars:
+        ansible_python_interpreter: "{{ ansible_playbook_python }}"
+
+    - name: "Verify | eth1 | its addresses in LXD | {{ _c.name }}"
+      ansible.builtin.uri:
+        url: "http://localhost/1.0/instances/{{ _verify_guard_nodes.resources[0].metadata.name }}/state?project={{ k8s_lab_project_name }}"
+        unix_socket: /var/snap/lxd/common/lxd/unix.socket
+      register: _verify_probe_node
+      become: true
+
+    - name: "Verify | eth1 | its own ports answer on eth0 and are closed on eth1 | {{ _c.name }}"
+      ansible.builtin.command:
+        argv: [python3, -c, "{{ _connect }}", "{{ _eth0 }}", "{{ _eth1 }}", "6443", "10250"]
+      register: _verify_guard
+      changed_when: false
+      failed_when: >-
+        _verify_guard.stdout | from_json != {'eth0': [true, true], 'eth1': [false, false], 'offlink': [false, false]}
+      become: true
+      vars:
+        _global: "{{ _verify_probe_node.json.metadata.network }}"
+        _eth1: "{{ _global.eth1.addresses | map(attribute='address') | select('match', _ext6_nodes) | first }}"
+        _eth0: "{{ _global.eth0.addresses | selectattr('family', 'eq', 'inet6') | selectattr('scope', 'eq', 'global') | map(attribute='address') | first }}"
+        _connect: |-
+          import json, subprocess, sys
+          eth0, eth1, ports = sys.argv[1], sys.argv[2], sys.argv[3:]
+          code = "import socket, sys; socket.create_connection((sys.argv[1], int(sys.argv[2])), 4)"
+          def opens(address, port, prefix=()):
+              return subprocess.run([*prefix, "python3", "-c", code, address, port], stderr=subprocess.DEVNULL).returncode == 0
+          offlink = ("ip", "netns", "exec", "k8slab-offlink")
+          print(json.dumps({
+              "eth0": [opens(eth0, p) for p in ports],
+              "eth1": [opens(eth1, p) for p in ports],
+              "offlink": [opens(eth1, p, offlink) for p in ports],
+          }))
+  always:
+    - name: "Verify | external | remove the probe | {{ _c.name }}"
+      kubernetes.core.helm:
+        kubeconfig: "{{ _c.kubeconfig }}"
+        name: k8s-lab-external-probe
+        release_namespace: default
+        state: absent
+        wait: true
+      delegate_to: localhost
+      vars:
+        ansible_python_interpreter: "{{ ansible_playbook_python }}"

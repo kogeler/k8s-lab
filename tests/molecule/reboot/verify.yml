@@ -1,0 +1,27 @@
+---
+- name: "Verify | reboot | lab-ceph"
+  hosts: all
+  gather_facts: true
+  become: false
+  vars_files: [../shared/vars.yml]
+  tasks:
+    - name: "Verify | reboot | describe"
+      ansible.builtin.include_tasks: ../shared/tasks/describe.yml
+      vars:
+        _name: lab-ceph
+
+    - name: "Verify | reboot | an application and its client"
+      ansible.builtin.include_tasks: ../shared/load/probe.yml
+
+    - name: "Verify | reboot | the host"
+      ansible.builtin.include_tasks: tasks/reboot.yml
+
+    - name: "Verify | reboot | destroy"
+      ansible.builtin.include_tasks: ../shared/tasks/destroy.yml
+      loop: [lab-ceph]
+      loop_control: {loop_var: _name}
+
+    - name: "Verify | reboot | empty its volumes for the next scenario"
+      ansible.builtin.include_tasks:
+        file: ../shared/tasks/wipe-ceph-disks.yml
+        apply: {become: true}

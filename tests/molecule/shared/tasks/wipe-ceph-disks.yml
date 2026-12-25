@@ -1,0 +1,8 @@
+---
+- name: "Workload | ceph | empty volumes"
+  ansible.builtin.shell: |
+    set -eu
+    wipefs -a {{ item }}
+    dd if=/dev/zero of={{ item }} bs=1M count=100 oflag=direct status=none
+  changed_when: true
+  loop: "{{ lxd_disk_sources.values() | list }}"

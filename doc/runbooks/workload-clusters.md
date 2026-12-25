@@ -2,8 +2,8 @@
 
 Each workload cluster is a pair of Terraform roots — the cluster
 (`terraform/modules/workload_cluster`), then its add-ons
-(`terraform/modules/workload_addons`). Adding one is a new pair; nothing runs
-on the Ansible side unless it lives in a namespace of its own.
+(`terraform/modules/workload_addons`). Adding one is a new pair, on a network the
+playbook has made for it; the same run makes a namespace of its own, if it wants one.
 
 ## When to use
 
@@ -19,10 +19,9 @@ needed.
   if two names land on the same port, give one an explicit port through the
   module input `api_proxy = { port = … }`).
 - A VIP range on the external network that no other cluster uses.
-- Pod and Service CIDRs: they may repeat across clusters (nothing routes
-  between their Pod networks — on the harness all three clusters use the
-  same), but must not overlap the internal node network or the external
-  prefix.
+- Pod CIDRs of its own (the host tracks the connections of all clusters in one
+  table), the IPv6 ones in `fc00::/7`, none overlapping an internal network or the
+  external prefix. Service CIDRs may repeat. Neither changes on a live cluster.
 - Its namespace holds the CAPN identity Secret: `k8s_lab_cluster_namespace`,
   or one added through [capn-identity.md](capn-identity.md).
 
@@ -43,16 +42,35 @@ needed.
    `handoff.json` (and at its `mgmt.kubeconfig` through `mgmt_kubeconfig_path`
    when Terraform runs on another machine than Ansible), and gives each root
    its own state backend ([deploy.md](../deploy.md#a-workload-cluster)).
-2. Set its values. `lab-two/cluster/terraform.tfvars`:
+2. Give it a network of its own: an entry in `k8s_lab_cluster_networks` that no
+   cluster uses yet, then the playbook (it creates the bridge and updates the
+   handoff; nothing else changes):
+
+   ```yaml
+   k8s_lab_cluster_networks:
+     capi-default: {ipv4_address: "10.78.0.1/24", ipv6_address: "fd42:78:1::1/64"}
+     capi-two: {ipv4_address: "10.80.0.1/24", ipv6_address: "fd42:80:1::1/64"}
+   ```
+
+   Spare entries save this step for later clusters.
+3. Set its values. `lab-two/cluster/terraform.tfvars`:
 
    ```hcl
-   name                = "lab-two"
-   kubernetes_version  = "v1.37.0"
-   control_plane_count = 1
-   worker_count        = 2
-   pod_cidrs           = ["10.244.0.0/16", "fd42:77:2::/56"]
-   service_cidrs       = ["10.96.0.0/16", "fd42:77:3::/112"]
+   cluster = {
+     name               = "lab-two"
+     kubernetes_version = "v1.37.0"
+     network            = "capi-two"
+     control_plane      = { count = 1 }
+     worker_groups      = { default = { count = 2 } }
+     pod_cidrs          = ["10.247.0.0/16", "fd42:80:2::/56"]
+     service_cidrs      = ["10.96.0.0/16", "fd42:77:3::/112"]
+   }
    ```
+
+   Nodes are containers with Calico unless it says `node_type =
+   "virtual-machine"` and, with those, `cni = "cilium"`: both are fixed for the
+   cluster's life, as is `network`. Ceph needs storage groups and `ceph = { enabled = true }` in the
+   add-on root ([ceph.md](ceph.md)).
 
    `lab-two/addons/terraform.tfvars`:
 
@@ -63,9 +81,13 @@ needed.
    }
    ```
 
+   Pods of different nodes reach each other through plain routes; `pod_routing =
+   "tunnel"` here uses VXLAN instead. Give each cluster `pod_cidrs` of its own:
+   the host tracks the connections of all clusters in one table.
+
    In another namespace, add it to both files: `namespace = "k8s-lab-two"`
    (unset, the roots take the handoff's `cluster_namespace`).
-3. Apply the cluster root, then the add-on root:
+4. Apply the cluster root, then the add-on root:
 
    ```bash
    terraform -chdir=lab-two/cluster init
@@ -74,11 +96,42 @@ needed.
    terraform -chdir=lab-two/addons apply
    ```
 
-4. Its kubeconfig ([kubeconfig.md](kubeconfig.md)):
+5. Its kubeconfig ([kubeconfig.md](kubeconfig.md)):
 
    ```bash
    (umask 077; terraform -chdir=lab-two/addons output -raw kubeconfig > lab-two.kubeconfig)
    ```
+
+## Host ports into a cluster
+
+For clients that have no way to the external network, ports of the host can lead
+to an ingress controller in the cluster, through its load-balancer instance:
+
+1. In the add-on root, an internal range of the cluster's own, outside of
+   LXD's DHCP range (of the cluster's network; by default `.2`–`.199`, else its `ipv4_dhcp_ranges`):
+
+   ```hcl
+   metallb = {
+     pool = { rangeV6 = "…", internalRangeV4 = "10.78.0.200-10.78.0.209" }
+   }
+   ```
+
+2. The ingress controller's Service (type LoadBalancer, IPv4) asks for one
+   address of it: annotation `metallb.io/loadBalancerIPs: "10.78.0.200"`.
+3. In the cluster root, the ports. With `proxy_protocol` the controller must
+   expect the PROXY header and then sees the client's address:
+
+   ```hcl
+   ingress_proxy = {
+     listen_address = "192.0.2.10"     # of the host
+     target_address = "10.78.0.200"
+     ports          = { http = 80, https = 443 }
+     proxy_protocol = true
+   }
+   ```
+
+Changing or removing `ingress_proxy` and applying the cluster root changes the
+ports at once; no node is replaced. A host port that is in use fails the apply.
 
 ## Steps — remove
 
@@ -102,7 +155,7 @@ kubectl --kubeconfig lab-two.kubeconfig get nodes
 lxc list --project $PROJECT                     # host
 ```
 
-Added: the Cluster `Available`, its nodes `Ready`, both gates passed in the
+Added: the Cluster `Available`, its nodes `Ready`, every gate passed in the
 add-on apply. Removed: no Cluster, no instance named after it, no Helm release
 of it on `mgmt-1` (`helm list -A --kubeconfig $MGMT`).
 

@@ -1,6 +1,6 @@
 ---
-# The whole flow on a GitHub Actions runner: `make test-gha` runs the gha
-# Molecule scenario, which is e2e-local with the runner itself as the test host
+# Scenarios management, workload-lxc, isolation and day2 on a GitHub Actions runner:
+# `make test-gha` runs the gha Molecule scenario, with the runner itself as the test host
 # (a loop device for the pool, the router advertisement source on a veth pair).
 #
 # Runs on pull requests that can change end-to-end behaviour, on main, nightly
@@ -18,6 +18,7 @@ on:
       - "terraform/**"
       - "tests/**"
       - "scripts/**"
+      - "tools/**"
       - ".config/molecule/**"
       - "Makefile"
       - "pyproject.toml"

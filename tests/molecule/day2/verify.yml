@@ -1,0 +1,43 @@
+---
+- name: "Verify | day2 | lab-small"
+  hosts: all
+  # The host address, which role inputs and the port checks take from facts.
+  gather_facts: true
+  become: false
+  vars_files: [../shared/vars.yml]
+  handlers:
+    # Of the harness's tasks that tasks/prefix.yml runs again.
+    - name: "Prepare | harness | reload systemd-networkd"
+      ansible.builtin.command:
+        argv: [networkctl, reload]
+      changed_when: true
+      become: true
+  tasks:
+    - name: "Verify | day2 | describe"
+      ansible.builtin.include_tasks: ../shared/tasks/describe.yml
+      vars:
+        _name: lab-small
+
+    - name: "Verify | day2 | workers up by one, then back"
+      ansible.builtin.include_tasks: tasks/scale.yml
+      loop: ["{{ _c.workers + 1 }}", "{{ _c.workers }}"]
+      loop_control: {loop_var: _workers}
+
+    - name: "Verify | day2 | a worker group comes and goes"
+      ansible.builtin.include_tasks: tasks/groups.yml
+
+    - name: "Verify | day2 | host ports into the cluster"
+      ansible.builtin.include_tasks: tasks/ingress.yml
+
+    # An external network whose provider hands out a new prefix, and the old one again.
+    - name: "Verify | day2 | another external prefix"
+      ansible.builtin.include_tasks: tasks/prefix.yml
+      loop:
+        - {from: "{{ harness_ext6_prefix }}", to: "2001:db8:44:100::/64"}
+        - {from: "2001:db8:44:100::/64", to: "{{ harness_ext6_prefix }}"}
+      loop_control: {loop_var: _change, label: "{{ _change.to }}"}
+
+    - name: "Verify | day2 | destroy"
+      ansible.builtin.include_tasks: ../shared/tasks/destroy.yml
+      loop: [lab-small]
+      loop_control: {loop_var: _name}

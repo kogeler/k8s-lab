@@ -1,0 +1,6 @@
+# The test Pods.
+tests:
+  # Python 3 standard library only.
+  image: "python:3.14.10-alpine3.24@sha256:5862d971d1f0ae26b258cefa4e893556b1d3aba81bd2ff30888704ad378bab67"
+  # How long a finding may take to settle, in seconds; Ceph alone gets 20 minutes.
+  timeoutSeconds: 600

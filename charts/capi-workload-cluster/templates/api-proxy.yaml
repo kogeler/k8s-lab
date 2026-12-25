@@ -1,7 +1,8 @@
 {{- /*
 API publication (files/attach.py): after every install and upgrade a hook Job
 adds an LXD proxy device to the load-balancer instance (host port -> its local
-6443) and waits until the API server answers. The device goes away with the
+6443), brings the devices of ingressProxy to what the values say, and waits
+until the API server answers. The device goes away with the
 instance, so nothing runs on uninstall. The ServiceAccount, its read access to
 the one kubeconfig Secret and the script are ordinary release objects.
 */}}
@@ -108,6 +109,8 @@ spec:
               value: {{ printf "%s-kubeconfig" .Values.cluster.name | quote }}
             - name: PROXY_LISTEN
               value: {{ include "capi-workload-cluster.apiProxyListen" . | quote }}
+            - name: INGRESS_PROXY
+              value: {{ .Values.ingressProxy | toJson | quote }}
             - name: TIMEOUT_LOADBALANCER
               value: {{ $timeouts.loadBalancer | quote }}
             - name: TIMEOUT_KUBECONFIG

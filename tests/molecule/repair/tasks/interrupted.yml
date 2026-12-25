@@ -1,0 +1,25 @@
+---
+# An apply that breaks off after the gate passed and before a release changed: the
+# next one asks the gate again, however much later it comes.
+- name: "Verify | repair | the gate passes, the class release fails"
+  ansible.builtin.command:
+    argv: "{{ _cluster_apply + [_unusable] }}"
+  environment: "{{ _c.env }}"
+  register: _verify_interrupted
+  changed_when: true
+  failed_when: >-
+    _verify_interrupted.rc == 0
+    or _verify_interrupted.stdout is not search('upgrade_preflight: Creation complete')
+  delegate_to: localhost
+  vars: &unusable
+    _unusable: "-var=cluster_class_values={{ {'worker': {'image': {'ref': ''}}} | to_json }}"
+
+- name: "Verify | repair | the next plan has the gate in it again"
+  ansible.builtin.command:
+    argv: "{{ ['terraform', '-chdir=' ~ _roots ~ '/cluster', 'plan'] + _c.args.cluster + [_unusable] }}"
+  environment: "{{ _c.env }}"
+  register: _verify_interrupted_plan
+  changed_when: false
+  failed_when: _verify_interrupted_plan.stdout is not search('upgrade_preflight must be replaced')
+  delegate_to: localhost
+  vars: *unusable

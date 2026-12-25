@@ -8,14 +8,19 @@ tested, and what "done" means for a change.
 ```text
 ansible/roles/          host, lxd, bootstrap, clusterctl, capn_identity, management_cluster
 ansible/requirements*.yml   direct collections / the exact lock
-charts/                 capi-cluster-class, capi-workload-cluster, cni-calico, cni-calico-config, metallb, metallb-config
+charts/                 capi-cluster-class, capi-workload-cluster; cni-calico, cni-calico-config, cni-cilium, cni-gate;
+                        metallb, metallb-config; rook-operator, rook-cluster; cluster-doctor
+tools/                  cluster_upgrade.py, the upgrade gate both owners run
 terraform/modules/      workload_cluster, workload_addons (+ modules/access)
 tests/playbooks/        the reference playbooks and their group_vars/all.yml, alt-vars.yml
-tests/molecule/         scenarios substrate, bootstrap, e2e-local, gha (CI only); shared prepare
+tests/molecule/         one directory per scenario (below); shared/: preparation, test clusters, checks of one cluster, load
 tests/inventory/        the test host
 tests/vagrant/debian13/ the test VM
-tests/fixtures/         the Terraform roots of lab-default; the external-probe chart
+tests/fixtures/         the Terraform roots and values of the test clusters; the external-probe and upgrade-probe charts
+tests/examples/         an example of examples/ on the test VM (not a test)
+examples/               deployment repositories in the small, run by their own Makefile
 tests/charts/           chart checks run by make check
+tests/tools/            unit tests of the upgrade gate, the health check and Ceph's daemon-follower, run by make check
 scripts/                variable-contract check, reference generator, CI diagnostics, docs hook
 doc/                    this site: architecture, deploy, runbooks, decisions, generated reference
 pyproject.toml, uv.lock the runner's Python tools
@@ -66,21 +71,23 @@ providers live in each module's `tests/`.
 
 **Everywhere.** English, American spelling, one-line comments that say why.
 Terms: management cluster (`mgmt-1`), workload cluster, bootstrap cluster /
-bootstrap instance, runner, host, Gate A, Gate B. No Kubernetes object is
+bootstrap instance, runner, host, Gate A, Gate B, Gate C, upgrade gate, worker group, storage node. No Kubernetes object is
 applied as a raw manifest.
 
 ## Checks
 
 `make check` (after `make deps`) runs every static and render check; CI runs
-the same target on every push and pull request:
+the same target on every push and pull request. `make -j4 -O check` runs its four parts at once:
 
 | Check | What |
 |---|---|
 | YAML, Ansible | yamllint; ansible-lint over roles, playbooks and scenarios; syntax check of the reference playbooks |
 | Variable contract | `scripts/check_variable_contract.py`: every `k8s_lab_*` variable set, read and described; generated tables current |
+| Examples | `scripts/check_examples.py`: an example sets every common variable, with the versions, tools and collections of this repository; its roots and playbooks as those of the harness |
 | Reference pages | `scripts/gen_reference.py --check`: `doc/reference/` matches the code |
 | Terraform | fmt, validate, tflint, `terraform test`, `terraform-docs --output-check` for the three modules; the fixture roots' lock files read-only |
-| Helm | `helm lint`, `helm template` → `kubeconform -strict` (Kubernetes 1.37 and the CRD catalog); the class chart's template names; Calico's version in lockstep across its two charts |
+| Helm | `helm lint`, `helm template` → `kubeconform -strict` (Kubernetes 1.37 and the CRD catalog); every `ci/` variant of a chart; the class chart's template names; Calico's and Rook's versions in lockstep across their two charts |
+| Tools | unit tests in `tests/tools/` |
 | Shell, workflows | shellcheck, actionlint |
 | Docs | `scripts/check_docs.py` (every make target, file and variable a page names exists); `mkdocs build --strict` |
 
@@ -89,28 +96,56 @@ the same target on every push and pull request:
 The scenarios run against one Debian 13 VM (`tests/vagrant/debian13/`,
 Vagrant + libvirt): 12 GiB, 8 vCPUs (`K8SLAB_MEM_MB`, `K8SLAB_VCPUS`), and a
 raw 40 GiB pool disk (`K8SLAB_LXD_POOL_GB`) the guest names
-`/dev/disk/by-id/virtio-k8slab-lxdpool`. `make
+`/dev/disk/by-id/virtio-k8slab-lxdpool`. The scenarios with virtual machines
+create it with 60 GiB, 20 vCPUs, a 200 GiB pool and four 30 GiB disks for Ceph, a volume
+group and a logical volume on each (`K8SLAB_CEPH_DISKS`); these sizes are taken when the VM is created.
+`K8SLAB_VM_PREFIX` names the VM, for a second checkout with a VM of its own. `make
 vm-up` starts it and writes the SSH configuration the inventory uses;
 `make vm-destroy` removes it and the runner-side state; `make vm-reboot`
 reboots it.
 
-| Scenario | Converge | Verify |
-|---|---|---|
-| `substrate` | `tests/playbooks/substrate.yml` | kernel state, binaries, LXD and every object role `lxd` creates |
-| `bootstrap` | the substrate, then `management.yml`'s roles up to the CAPN identity | the bootstrap instance, k3s, the providers at their pins, the identity against LXD |
-| `e2e-local` | `tests/playbooks/management.yml`, then the fixture's cluster and add-on roots | clean plans; external reachability of each cluster's VIPs from the host and from a client behind the router; NodePort on `eth1` only; every node's addresses and routes; the pivot and re-run safety; secrets hygiene; a scale up and down; the destroy |
-| `gha` | the `e2e-local` converge on a GitHub Actions runner | the `e2e-local` verify — **CI only** |
+Each scenario checks one thing:
 
-Every scenario runs `create → prepare → converge → idempotence → verify →
-destroy`; the second converge must change nothing. `create` and `destroy` only
-record state: the VM lives outside Molecule.
+| Scenario | What it shows | Test host |
+|---|---|---|
+| `substrate` | kernel state, binaries, LXD and every object role `lxd` creates; what its preflight refuses | 12 GiB, new |
+| `substrate-prepared` | the same on a host whose owner made LXD, the bridge and the pool's volume; nothing of the owner's changes | 12 GiB, new |
+| `bootstrap` | the bootstrap instance, k3s, the providers at their pins, the identity against LXD | 12 GiB |
+| `management` | `tests/playbooks/management.yml` twice: `mgmt-1` from inside and outside, the pivot, re-run safety, secrets hygiene | 12 GiB |
+| `workload-lxc` | containers with Calico, 3 + 2: clean plans, addresses and routes, VIPs and NodePorts from the host and from a client behind the router, closed ports, a neighbour that reaches no Pod; its removal | 12 GiB |
+| `workload-vm` | the same for virtual machines, with Cilium and then with Calico; memory that goes back to the host | 60 GiB |
+| `routing` | direct routes and VXLAN between nodes, switched on live clusters | 60 GiB |
+| `isolation` | two workload clusters, `mgmt-1` and the host: who reaches whom | 12 GiB |
+| `day2` | workers up and down, a worker group more and less, host ports into the cluster and a worker replaced behind them, another external prefix and back | 12 GiB |
+| `ceph` | volumes and buckets under load while every storage node is replaced; the disks after the cluster is gone | 60 GiB |
+| `upgrade` | one minor version under load: what the gate refuses, a workload cluster, `mgmt-1`; no object lost or re-created | 12 GiB, new |
+| `upgrade-ceph` | the same with virtual machines and data on Ceph: no confirmed record lost | 60 GiB |
+| `repair` | an apply that broke off, a wrong template corrected, a dead worker replaced | 12 GiB |
+| `reboot` | the host reboots under a cluster with data on Ceph: no machine replaced, no record lost | 60 GiB |
+| `gha` | `management`, `workload-lxc`, `isolation` and `day2` on a GitHub Actions runner | **CI only** |
+
+A scenario runs `create → prepare → converge → idempotence → verify → destroy`; the second
+converge must change nothing. Those about a change leave `idempotence` out. `create` and
+`destroy` only record state: the VM lives outside Molecule. A scenario that needs `mgmt-1` takes
+the one the test host has, or creates it, and removes its own workload clusters: scenarios of one
+size run one after the other on one VM. "New" ones need a VM nothing ran on
+(`make vm-destroy`).
+
+The test clusters are in `tests/fixtures/terraform/workload/`: one pair of roots, the values of
+each cluster in `clusters/<name>/`, its state in a Terraform workspace of that name.
 
 ```bash
-make test-substrate                         # also test-bootstrap, test-e2e
-make test-substrate VARS=alt-vars.yml       # every name, address, port and path changed; on a fresh VM
-make -C tests/molecule e2e-local-converge   # one action: <scenario>-<action>
+make test-day2                              # one scenario: test-<scenario>
+make test-substrate VARS=alt-vars.yml       # every name, address, port and path changed; also test-bootstrap; a new VM
+make test-all                               # every scenario, on new VMs where needed; many hours
+make deploy-workload WORKLOAD=lab-small     # one of the test clusters, to look at; destroy-workload
+make -C tests/molecule day2-converge        # one action: <scenario>-<action>
 make -C tests/molecule reset                # forget Molecule's state
+make example-up                             # examples/example-a on a VM of 76 GiB; example-down
 ```
+
+`make example-up` is not a test: it runs the example's own `Makefile` against a test VM that
+`tests/examples/` prepares as the owner of a host would. No scenario and no CI job uses `examples/`.
 
 `tests/molecule/shared/prepare.yml` gives the VM what a real host has: a
 router on the external network (a veth into `br-ext6`, radvd advertising the
@@ -122,8 +157,7 @@ signature-free pool disk.
 The `gha` scenario changes the machine it runs on (Docker stopped, swap off, a
 loop device for the pool) and refuses to run outside GitHub Actions: `make
 test-gha` and every `gha-*` target check `GITHUB_ACTIONS`, every playbook of
-the scenario asserts it. Run `make test-e2e` locally; both share converge and
-verify.
+the scenario asserts it. Its playbooks are those of the scenarios it runs: use these locally.
 
 ## CI
 
@@ -141,10 +175,12 @@ from `uv.lock`, `ansible/requirements.lock.yml` and `.tool-versions`.
 A change is done when:
 
 1. `make check` passes on the whole repository;
-2. a change to a role ran its scenario with idempotence (`make test-substrate`
-   or `make test-bootstrap`); a change to roles, playbooks, charts, modules or
-   the harness ran `make test-e2e` on a fresh VM (`make vm-destroy` first) —
-   in this workspace, with the recap quoted in the pull request;
+2. the scenarios of what changed passed in this workspace, with the recap quoted in the pull
+   request: a role, its scenario (`make test-substrate`, `make test-substrate-prepared`,
+   `make test-bootstrap`); roles, playbooks, charts, modules or the harness, `make vm-destroy`, then
+   `make test-management`, `make test-workload-lxc`, `make test-isolation` and `make test-day2`; node templates, the upgrade
+   gate or an add-on, also `make test-upgrade` and `make test-repair`; virtual machines, Cilium or
+   Ceph, the scenarios of the large VM. A release: `make test-all`;
 3. the docs of what changed say what is true now: role README, the
    [architecture](architecture.md), a runbook if an operation changed, a
    [troubleshooting](troubleshooting.md) recipe for a failure found on the way;

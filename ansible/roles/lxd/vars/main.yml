@@ -1,7 +1,13 @@
 ---
 _lxd_socket: /var/snap/lxd/common/lxd/unix.socket
 
-_lxd_listener_address: "{{ lxd_network_ipv4_address | split('/') | first }}:{{ lxd_listener_port }}"
+# Image registries, which a restricted project needs for CAPN's images.
+_lxd_minimum_version: "6.10"
+
+# Nodes of lxd_disk_sources (tasks/disks.yml); charts/capi-cluster-class names it too.
+_lxd_disks_directory: /dev/k8s-lab
+_lxd_disks_script: /usr/local/sbin/k8s-lab-disks
+_lxd_disks_unit: /etc/systemd/system/k8s-lab-disks.service
 
 # CAPN pulls node and load-balancer images from its own image server; a
 # restricted project may only use registries it names (LXD >= 6.10).
@@ -28,10 +34,11 @@ _lxd_project:
     restricted.containers.lowlevel: "allow"            # raw.lxc, linux.kernel_modules
     restricted.containers.interception: "allow"        # mknod and setxattr interception
     restricted.devices.disk: "allow"                   # pool root disks, and host paths below
-    restricted.devices.disk.paths: "/boot"             # kernel config for kubeadm's preflight
+    restricted.devices.disk.paths: "{{ (['/boot'] + ([_lxd_disks_directory] if lxd_disk_sources else [])) | join(',') }}"  # /boot: kernel config for kubeadm's preflight
     restricted.devices.nic: "allow"
     restricted.devices.unix-char: "allow"              # /dev/kmsg
     restricted.devices.proxy: "allow"                  # published API servers
+    restricted.virtual-machines.lowlevel: "allow"      # raw.qemu.conf of the profiles capi-vm-*
     restricted.registries: "builtin,capn"
 
 # user_subvol_rm_allowed: the unprivileged nodes delete their own subvolumes.
@@ -43,18 +50,60 @@ _lxd_pool:
     source: "{{ lxd_storage_source }}"
     btrfs.mount_options: "user_subvol_rm_allowed"
 
-_lxd_network:
-  name: "{{ lxd_network_name }}"
-  type: bridge
-  description: "k8s-lab internal managed bridge (dual-stack, NAT, DHCPv4, RAv6)"
-  config:
-    ipv4.address: "{{ lxd_network_ipv4_address }}"
-    ipv6.address: "{{ lxd_network_ipv6_address }}"
-    ipv4.nat: "true"
-    ipv6.nat: "true"
-    ipv4.dhcp: "true"
-    ipv6.dhcp: "true"
-    ipv4.dhcp.expiry: "{{ lxd_network_dhcp_expiry }}"
+# Every internal network: the management cluster's, then one per workload cluster.
+# The same bridge for all; `security.acls` names the ACL below.
+_lxd_networks: >-
+  {{ [{'name': lxd_network_name, 'ipv4': lxd_network_ipv4_address, 'ipv6': lxd_network_ipv6_address,
+       'ranges': lxd_network_ipv4_dhcp_ranges, 'cluster': false}]
+     + (_lxd_cluster_networks | from_yaml) }}
+_lxd_cluster_networks: |-
+  {% for name, network in lxd_cluster_networks.items() %}
+  {% set prefix = network.ipv4_address | regex_replace('[0-9]+/.*$', '') %}
+  - {name: "{{ name }}", ipv4: "{{ network.ipv4_address }}", ipv6: "{{ network.ipv6_address }}", cluster: true,
+     ranges: "{{ network.ipv4_dhcp_ranges | default(prefix ~ '2-' ~ prefix ~ '199') }}"}
+  {% endfor %}
+  {{ '' if lxd_cluster_networks else '[]' }}
+_lxd_network_config:
+  ipv4.nat: "true"
+  ipv6.nat: "true"
+  ipv4.dhcp: "true"
+  ipv6.dhcp: "true"
+  ipv4.dhcp.expiry: "{{ lxd_network_dhcp_expiry }}"
+  # What no rule of the ACL allows.
+  security.acls.default.ingress.action: reject
+  security.acls.default.egress.action: allow
+# The ACL of a network. LXD applies it where the bridge meets the host, never
+# between two instances on it. Into every network: the host itself. Into a
+# workload cluster's: also the management cluster, to the API server (Cluster
+# API). Out of a workload cluster's: not to an address of the host, where LXD's API, the
+# published API servers and sshd listen; DNS and DHCP pass before these rules. Of the
+# link-local addresses only the bridge's: with br_netfilter these rules also see what
+# two nodes send each other, their neighbour discovery included. The
+# addresses are those of the last run: the host's firewall covers one that
+# changes (doc/deploy.md).
+_lxd_acl:
+  config: {}
+  description: "k8s-lab: isolation of the network {{ _lxd_item.name }}"
+  ingress: "{{ ([_lxd_acl_from_management] if _lxd_item.cluster else []) + [_lxd_acl_from_host] }}"
+  egress: "{{ [_lxd_acl_to_host] if _lxd_item.cluster else [] }}"
+_lxd_acl_from_management:
+  action: allow
+  state: enabled
+  protocol: tcp
+  destination_port: "6443"
+  source: "{{ _lxd_network_management.stdout }}"
+_lxd_acl_from_host:
+  action: allow
+  state: enabled
+  source: "{{ [_lxd_item.ipv4, _lxd_item.ipv6] | map('split', '/') | map('first') | join(',') }}"
+_lxd_link_local: "{{ _lxd_acls_link_local.stdout | from_json }}"
+_lxd_acl_to_host:
+  action: reject
+  state: enabled
+  destination: >-
+    {{ (([_lxd_link_local[_lxd_item.name]] if _lxd_item.name in _lxd_link_local else []) + _lxd_network_host.stdout | from_json
+        + (_lxd_networks | map(attribute='ipv4') | list + _lxd_networks | map(attribute='ipv6') | list) | map('split', '/') | map('first') | list)
+       | unique | sort | join(',') }}
 
 # Unprivileged with nesting for the nodes' containerd; AppArmor off for
 # /dev/kmsg and netlink. nf_tables and vxlan: kube-proxy and Calico.
@@ -73,6 +122,10 @@ _lxd_node_profile_body: &lxd_node_profile_body
   config:
     <<: *lxd_node_security
     linux.kernel_modules: "br_netfilter,ip_vs,nf_conntrack,nf_tables,overlay,vxlan"
+    # eth1 stays without an address until the node configures it (systemd-networkd
+    # takes the advertisements itself): CAPN gives the load balancer the first
+    # address a new control-plane node has, and eth1 serves no API.
+    linux.sysctl.net.ipv6.conf.eth1.accept_ra: "0"
   devices:
     kmsg: *lxd_kmsg
     host-boot: {type: disk, source: /boot, path: /boot, readonly: "true"}
@@ -80,12 +133,13 @@ _lxd_node_profile_body: &lxd_node_profile_body
 
 # The node templates and the bootstrap instance reference these names.
 _lxd_profiles:
+  # No network: an instance that names none of the profiles capi-net-<network>
+  # is on none.
   - name: capi-base
-    description: "k8s-lab base profile — root disk on the primary pool + internal nic."
+    description: "k8s-lab base profile — root disk on the primary pool."
     config: {}
     devices:
       root: {type: disk, path: /, pool: "{{ lxd_storage_pool_name }}"}
-      eth0: {type: nic, nictype: bridged, parent: "{{ lxd_network_name }}", name: eth0}
   - name: capi-bootstrap
     description: "k8s-lab bootstrap container — unprivileged + nesting for inner k3s."
     config:
@@ -99,3 +153,35 @@ _lxd_profiles:
   - name: capi-worker
     description: "k8s-lab CAPI worker — CAPN unprivileged kubeadm baseline + external nic."
     <<: *lxd_node_profile_body
+  # Virtual machines: their own kernel, so nothing of the container's. The agent
+  # names the interfaces like the devices, before cloud-init runs its commands;
+  # the image's own network configuration names another interface.
+  - name: capi-vm-controlplane
+    description: "k8s-lab CAPI control-plane as a virtual machine — external nic."
+    <<: &lxd_vm_profile_body
+      config:
+        agent.nic_config: "true"
+        # Memory the guest frees goes back to the host; without it a virtual machine
+        # keeps for good what it has touched once. LXD has no key of its own for it.
+        raw.qemu.conf: |-
+          [device "qemu_balloon"]
+          free-page-reporting = "on"
+        cloud-init.network-config: |
+          version: 2
+          ethernets:
+            eth0:
+              dhcp4: true
+              accept-ra: true
+      devices:
+        eth1: {type: nic, nictype: bridged, parent: "{{ lxd_bridge_name }}", name: eth1}
+  - name: capi-vm-worker
+    description: "k8s-lab CAPI worker as a virtual machine — external nic."
+    <<: *lxd_vm_profile_body
+# One per internal network: the instance's eth0 is on it.
+_lxd_network_profiles: |-
+  {% for network in _lxd_networks %}
+  - name: "capi-net-{{ network.name }}"
+    description: "k8s-lab internal network {{ network.name }}"
+    config: {}
+    devices: {eth0: {type: nic, nictype: bridged, parent: "{{ network.name }}", name: eth0}}
+  {% endfor %}

@@ -2,5 +2,5 @@
 - name: "Converge | gha | refuse outside GitHub Actions"
   ansible.builtin.import_playbook: ci-only.yml
 
-- name: "Converge | gha | the e2e-local converge"
-  ansible.builtin.import_playbook: ../e2e-local/converge.yml
+- name: "Converge | gha | management"
+  ansible.builtin.import_playbook: ../management/converge.yml

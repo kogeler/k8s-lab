@@ -1,6 +1,6 @@
 # 0003. LXD comes from the snap on a pinned channel, with its automatic refreshes held
 
-Status: Accepted, 2026-11-16
+Status: Accepted, 2026-11-16, updated 2026-12-24
 
 ## Context
 
@@ -22,8 +22,16 @@ on the host as well.
   is the upgrade, and it is one way.
 - The roles use the snap's socket and LXD's own API, including its image registries: the
   restricted project allows the built-in registries and one named `capn` for CAPN's image
-  server. LXD listens on the internal network's gateway address only
-  (`core.https_address`, port `lxd_listener_port`).
+  server.
+- A host whose owner runs LXD keeps it: with `lxd_flow_control_snap` and
+  `lxd_flow_control_bridge` off, the role touches neither the snap, its channel and hold, nor
+  the bridge and networkd. The role's preflight checks what it is given: an LXD release that
+  works with CAPN's images, the bridge, internal subnets no route of the host overlaps.
+- LXD's API listens on every address of the host. `core.https_address` holds one value, CAPN
+  needs the internal gateway address, and an address the owner already uses must go on
+  answering, so the role widens a single address and keeps its port. The host's firewall
+  decides who reaches the port; LXD admits only trusted client certificates, and CAPN's is
+  restricted to one project. The CAPN identity names the gateway address and that port.
 
 ## Consequences
 
@@ -33,6 +41,9 @@ on the host as well.
 - A channel change cannot be undone except by restoring the host
   ([backup-restore.md](../runbooks/backup-restore.md)), and it was not exercised: no newer
   stable track exists yet.
+- LXD 6.10.2 and 6.10.3 create no container from CAPN's images (canonical/lxd#19692: overlay
+  whiteouts taken for device nodes); the preflight refuses them. Until `6/stable` has 6.10.4,
+  the reference values take `6/candidate`.
 - Incus and distribution packages of LXD are not supported: the roles depend on the snap's
   paths and on LXD-only features. Only the `6` track is supported; the roles wait for its
   asynchronous operations and declare its image registries.

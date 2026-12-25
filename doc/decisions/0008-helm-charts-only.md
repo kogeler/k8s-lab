@@ -13,7 +13,7 @@ ship as Helm charts already, and both owners (Ansible and Terraform) can drive H
 
 - Every Kubernetes object this repository creates comes from a chart under
   [`charts/`](../../charts/): the ClusterClass and its templates, the Cluster and its API
-  hook, Calico, MetalLB, their configuration and the gates. Ansible installs them with
+  hook, the CNI, MetalLB, Rook, their configuration, the gates and the health check. Ansible installs them with
   `kubernetes.core.helm` (`mgmt-1`), Terraform with `helm_release` (workload clusters).
 - Upstream components are wrapped, not copied: `cni-calico` and `metallb` depend on the
   upstream chart at an exact version (`Chart.lock` committed) and set only what differs.

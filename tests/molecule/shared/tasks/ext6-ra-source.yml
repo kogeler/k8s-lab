@@ -3,7 +3,8 @@
 # reaches a provider router that advertises the external IPv6 prefix; the
 # harness has none, so a veth pair stands in: the end named by the playbook's
 # uplink input is enslaved to the external bridge by the roles, and radvd on
-# the peer end advertises the external prefix (`_ext6_prefix`) through it. The
+# the peer end advertises the external prefix (`_ext6_prefix`) through it, and
+# withdraws `_ext6_withdrawn` when one is given (a prefix change). The
 # bridge itself stays address-free, as on a real host.
 - name: "Prepare | ext6-ra | install radvd"
   # A fresh box has no package lists yet.
@@ -70,6 +71,15 @@
           AdvAutonomous on;
           AdvRouterAddr off;
         };
+      {% if _ext6_withdrawn | default('') %}
+        prefix {{ _ext6_withdrawn }}
+        {
+          AdvOnLink on;
+          AdvAutonomous on;
+          AdvValidLifetime 0;
+          AdvPreferredLifetime 0;
+        };
+      {% endif %}
       };
   register: _ext6_ra_radvd
 

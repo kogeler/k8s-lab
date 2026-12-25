@@ -1,0 +1,16 @@
+---
+# Every cluster to `_routing` while it runs, then what its nodes and Pods use.
+- name: "Verify | routing | the workload clusters | {{ _routing }}"
+  ansible.builtin.include_tasks: ../../shared/tasks/apply.yml
+  loop: [lab-small, lab-vm]
+  loop_control: {loop_var: _name}
+
+- name: "Verify | routing | mgmt-1's role | {{ _routing }}"
+  ansible.builtin.include_tasks: ../../shared/tasks/management-role.yml
+  vars:
+    management_cluster_pod_routing: "{{ _routing }}"
+
+- name: "Verify | routing | the nodes' paths | {{ _routing }}"
+  ansible.builtin.include_tasks: paths.yml
+  loop: [lab-small, lab-vm, "{{ k8s_lab_management_cluster_name }}"]
+  loop_control: {loop_var: _name}

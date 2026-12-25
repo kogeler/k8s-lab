@@ -11,5 +11,5 @@
       ansible.builtin.assert:
         that: lookup('ansible.builtin.env', 'GITHUB_ACTIONS') == 'true'
         fail_msg: >-
-          The gha scenario runs only in GitHub Actions; use e2e-local on the
-          local VM (make test-e2e).
+          The gha scenario runs only in GitHub Actions; use make test-management on the
+          local VM.

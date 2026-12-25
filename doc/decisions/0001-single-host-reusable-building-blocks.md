@@ -1,6 +1,6 @@
 # 0001. One host, reusable building blocks; deployments live in a consumer repository
 
-Status: Accepted, 2026-11-16
+Status: Accepted, 2026-11-16, updated 2026-12-25
 
 ## Context
 
@@ -15,7 +15,7 @@ next to reusable code and turns every change into a deployment.
   holds the only OS gate ([`preflight.yml`](../../ansible/roles/host/tasks/preflight.yml)).
   The local harness runs Debian 13, CI runs Ubuntu 26.04.
 - This repository ships building blocks only: six Ansible roles
-  ([`ansible/roles/`](../../ansible/roles/)), six Helm charts ([`charts/`](../../charts/)), two
+  ([`ansible/roles/`](../../ansible/roles/)), the Helm charts ([`charts/`](../../charts/)), two
   Terraform modules ([`terraform/modules/`](../../terraform/modules/)), the reference playbooks
   ([`tests/playbooks/`](../../tests/playbooks/)) and the test harness.
 - A deployment lives in a consumer repository: its inventory, `group_vars`, secrets, its
@@ -24,7 +24,10 @@ next to reusable code and turns every change into a deployment.
   a checkout for the roles (a git submodule) and a git module source for Terraform. Each
   is the whole repository, and the role `management_cluster` and the modules install the
   charts from the copy they come with, not from a chart repository.
-- The only Terraform roots here are the test consumer under
+- [`examples/`](../../examples/example-a/README.md) holds deployment repositories in the small, complete
+  and runnable on the test host, with addresses from the ranges for documentation. They are the start
+  of a consumer repository; a real site's values never come back into them.
+- The other Terraform roots here are the test consumer under
   [`tests/fixtures/terraform/`](../../tests/fixtures/terraform/). Runtime output
   (kubeconfigs, `handoff.json`) goes to `.artifacts/`, which is not committed.
 

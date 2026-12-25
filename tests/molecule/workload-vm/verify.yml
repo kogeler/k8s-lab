@@ -1,0 +1,38 @@
+---
+- name: "Verify | workload-vm | lab-vm"
+  hosts: all
+  gather_facts: false
+  become: false
+  vars_files: [../shared/vars.yml]
+  tasks:
+    - name: "Verify | workload-vm | the cluster with Cilium"
+      ansible.builtin.include_tasks: ../shared/verify/cluster.yml
+      vars:
+        _name: lab-vm
+
+    - name: "Verify | workload-vm | memory goes back to the host"
+      ansible.builtin.include_tasks: tasks/memory.yml
+
+    - name: "Verify | workload-vm | destroy"
+      ansible.builtin.include_tasks: ../shared/tasks/destroy.yml
+      loop: [lab-vm]
+      loop_control: {loop_var: _name}
+
+    # The same machines with the other CNI: a new cluster, since a live one keeps its CNI.
+    - name: "Verify | workload-vm | with Calico"
+      ansible.builtin.include_tasks: ../shared/tasks/apply.yml
+      vars:
+        _name: lab-vm
+        harness_overrides: &calico {lab-vm: {cluster: {cni: calico}}}
+
+    - name: "Verify | workload-vm | the cluster with Calico"
+      ansible.builtin.include_tasks: ../shared/verify/cluster.yml
+      vars:
+        _name: lab-vm
+        harness_overrides: *calico
+
+    - name: "Verify | workload-vm | remove it"
+      ansible.builtin.include_tasks: ../shared/tasks/destroy.yml
+      vars:
+        _name: lab-vm
+        harness_overrides: *calico

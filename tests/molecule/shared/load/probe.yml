@@ -1,0 +1,74 @@
+---
+- name: "Verify | load | probe | the cluster's pool"
+  kubernetes.core.k8s_info:
+    kubeconfig: "{{ _c.kubeconfig }}"
+    api_version: metallb.io/v1beta1
+    kind: IPAddressPool
+    namespace: metallb-system
+    name: metallb-config-v6
+  register: _verify_pool
+  delegate_to: localhost
+  vars:
+    ansible_python_interpreter: "{{ ansible_playbook_python }}"
+
+- name: "Verify | load | probe | two addresses of it"
+  ansible.builtin.set_fact:
+    _verify_probe_base: "{{ _verify_pool.resources[0].spec.addresses[0].split('-') | last | regex_replace('ff$', 'f') }}"
+
+- name: "Verify | load | probe | install"
+  kubernetes.core.helm:
+    kubeconfig: "{{ _c.kubeconfig }}"
+    name: k8s-lab-upgrade-probe
+    chart_ref: "{{ harness_repo_root }}/tests/fixtures/charts/upgrade-probe"
+    release_namespace: k8s-lab-upgrade
+    create_namespace: true
+    wait: true
+    timeout: 10m
+    values:
+      webAddress: "{{ _verify_probe_base }}0"
+      storeAddress: "{{ _verify_probe_base }}1"
+      storage: "{{ _storage }}"
+  delegate_to: localhost
+  vars:
+    ansible_python_interpreter: "{{ ansible_playbook_python }}"
+
+- name: "Verify | load | probe | the client's program"
+  ansible.builtin.copy:
+    src: "{{ harness_repo_root }}/tests/molecule/shared/files/client.py"
+    dest: /usr/local/lib/k8slab-upgrade-client.py
+    mode: "0644"
+  become: true
+
+- name: "Verify | load | probe | stop an earlier client"
+  ansible.builtin.command:
+    argv: [systemctl, stop, k8slab-upgrade-client]
+  changed_when: false
+  failed_when: false
+  become: true
+
+# On the test host, outside of the cluster: requests cross the external link and
+# the published API port.
+- name: "Verify | load | probe | start the client"
+  ansible.builtin.command:
+    argv: "{{ ['systemd-run', '--unit=k8slab-upgrade-client', '--collect', 'python3', '-u', '/usr/local/lib/k8slab-upgrade-client.py', _state_file,
+               'http://[' ~ _verify_probe_base ~ '0]/', _api ~ '/readyz']
+              + (['http://[' ~ _verify_probe_base ~ '1]'] if _storage else []) }}"
+  changed_when: true
+  become: true
+  vars:
+    _api: "{{ (lookup('ansible.builtin.file', _c.kubeconfig) | from_yaml).clusters[0].cluster.server }}"
+
+- name: "Verify | load | probe | every target answers"
+  ansible.builtin.slurp:
+    src: "{{ _state_file }}"
+  register: _verify_client
+  retries: 30
+  delay: 4
+  until: >-
+    _verify_client is success
+    and (_verify_client.content | b64decode | from_json).gaps | length == (3 if _storage else 2)
+  become: true
+
+- name: "Verify | load | probe | the client's state before anything changes"
+  ansible.builtin.set_fact:
+    _verify_client_before: "{{ _verify_client }}"

@@ -1,0 +1,26 @@
+apiVersion: v2
+name: cni-cilium
+description: |
+  Cilium for a workload cluster on virtual machines: dual-stack, routes
+  between the nodes on eth0 (VXLAN on request), in place of kube-proxy; a `helm test` that waits until every
+  node runs this version. MetalLB announces the VIPs.
+type: application
+
+version: 3.0.0
+
+# The Cilium release pinned through the dependency.
+appVersion: "1.20.6"
+
+# The Kubernetes versions this Cilium release is tested with
+# (Documentation/network/kubernetes/compatibility.rst of its tag). The upgrade
+# gate refuses a version outside of it.
+kubeVersion: ">=1.33.0-0 <1.37.0-0"
+
+dependencies:
+  - name: cilium
+    version: 1.20.6
+    repository: https://helm.cilium.io/
+
+sources:
+  - https://github.com/cilium/cilium
+  - https://docs.cilium.io/en/stable/

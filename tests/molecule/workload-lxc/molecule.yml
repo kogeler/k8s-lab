@@ -1,0 +1,4 @@
+---
+# A workload cluster of containers with Calico through its two Terraform roots, 3 control-plane
+# machines and 2 workers; a second apply that must change nothing; what it shows from inside
+# and outside; its removal.

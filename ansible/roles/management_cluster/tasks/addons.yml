@@ -39,6 +39,7 @@
       calico:
         pods:
           cidrBlocks: "{{ management_cluster_pod_cidrs }}"
+        routing: "{{ management_cluster_pod_routing }}"
 
 # Nodes stay NotReady until calico-node runs on them; MetalLB's speakers would
 # not schedule before that. At least the expected count: during a rollout the
@@ -60,6 +61,16 @@
          | map('first')
          | map(attribute='status')
          | unique | list) == ['True']
+
+# Gate B: only a test, run by the gates.
+- name: "management-cluster | addons | Gate B release"
+  kubernetes.core.helm:
+    kubeconfig: "{{ _management_cluster_kubeconfig_runner }}"
+    name: cni-gate
+    chart_ref: "{{ _management_cluster_charts_dir }}/cni-gate"
+    release_namespace: "{{ _management_cluster_cni_gate_namespace }}"
+    create_namespace: true
+    timeout: "{{ management_cluster_addons_timeout }}"
 
 - name: "management-cluster | addons | MetalLB release"
   kubernetes.core.helm:
@@ -111,3 +122,13 @@
     values:
       pool:
         rangeV6: "{{ management_cluster_metallb_vip_range_v6 }}"
+
+# The health check the upgrade gate runs: only tests.
+- name: "management-cluster | addons | cluster-doctor release"
+  kubernetes.core.helm:
+    kubeconfig: "{{ _management_cluster_kubeconfig_runner }}"
+    name: cluster-doctor
+    chart_ref: "{{ _management_cluster_charts_dir }}/cluster-doctor"
+    release_namespace: "{{ _management_cluster_doctor_namespace }}"
+    create_namespace: true
+    timeout: "{{ management_cluster_addons_timeout }}"

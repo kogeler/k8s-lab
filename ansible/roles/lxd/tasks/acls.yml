@@ -1,0 +1,43 @@
+---
+- name: "lxd | network | the bridges' hardware addresses"
+  ansible.builtin.uri:
+    url: "http://localhost/1.0/networks/{{ item.name }}/state"
+    unix_socket: "{{ _lxd_socket }}"
+    status_code: [200, 404]
+  loop: "{{ _lxd_networks }}"
+  loop_control:
+    label: "{{ item.name }}"
+  register: _lxd_acls_state
+
+# From the hardware address: a bridge without a port has no link-local address yet.
+- name: "lxd | network | the bridges' link-local addresses"
+  ansible.builtin.command:
+    argv: [python3, -c, "{{ _link_locals }}", "{{ _names | zip(_macs) | list | to_json }}"]
+  register: _lxd_acls_link_local
+  changed_when: false
+  vars:
+    _existing: "{{ _lxd_acls_state.results | selectattr('status', 'eq', 200) | list }}"
+    _names: "{{ _existing | map(attribute='item.name') | list }}"
+    _macs: "{{ _existing | map(attribute='json.metadata.hwaddr') | list }}"
+    _link_locals: |-
+      import ipaddress, json, sys
+      found = {}
+      for name, mac in json.loads(sys.argv[1]):
+          b = bytes.fromhex(mac.replace(":", ""))
+          found[name] = str(ipaddress.IPv6Address(b"\xfe\x80" + bytes(6) + bytes([b[0] ^ 2]) + b[1:3] + b"\xff\xfe" + b[3:]))
+      print(json.dumps(found))
+
+- name: "lxd | network | the ACL of each network"
+  ansible.builtin.include_tasks: ensure.yml
+  loop: "{{ _lxd_networks }}"
+  loop_control:
+    loop_var: _lxd_item
+    label: "{{ _lxd_item.name }}"
+  vars:
+    _lxd_ensure:
+      label: network ACLs
+      path: /1.0/network-acls
+      name: "{{ _lxd_item.name }}"
+      create: "{{ _lxd_acl | combine({'name': _lxd_item.name}) }}"
+      body: "{{ _lxd_acl }}"
+      method: PUT

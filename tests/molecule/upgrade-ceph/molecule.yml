@@ -1,0 +1,10 @@
+---
+# A minor version of a cluster of virtual machines with Cilium and data on Ceph, under a client
+# that writes a record a second: none may be lost.
+scenario:
+  test_sequence:
+    - create
+    - prepare
+    - converge
+    - verify
+    - destroy

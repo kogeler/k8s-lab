@@ -1,0 +1,9 @@
+---
+# The host goes down with everything on it: mgmt-1, virtual machines, data on Ceph.
+scenario:
+  test_sequence:
+    - create
+    - prepare
+    - converge
+    - verify
+    - destroy

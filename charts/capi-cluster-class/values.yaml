@@ -4,8 +4,8 @@
 # <cluster>-<kind>-<8 hex of the sha256 of its spec>: changing a value that
 # reaches a template gives that template a new name, the ClusterClass points at
 # it, Cluster API rolls the affected machines, and Helm removes the old
-# template. What the unprivileged LXC substrate requires (container instances,
-# the capi-* profiles, the kubelet flags, dual-stack node addresses) is in the
+# template. What the nodes require (unprivileged containers, the capi-* profiles,
+# the kubelet flags, dual-stack node addresses, the rules on eth1) is in the
 # templates and cannot be switched off here.
 
 # The cluster this class serves (required); also the ClusterClass name.
@@ -16,20 +16,35 @@ cluster:
 capn:
   infrastructureSecretName: ""
 
-# The external IPv6 network the nodes' eth1 is on (required): NodePorts answer
-# only there. Its router's advertisements give eth1 its address and routes.
-externalNetwork:
-  ipv6Prefix: ""
+# What every node of the cluster is: `container` (an unprivileged LXC system
+# container) or `virtual-machine` (LXD's QEMU/KVM). The load balancer is always
+# a container. Not changed on a live cluster.
+nodeType: container
+
+# The LXD pool of the nodes' root disks (virtual machines: their disk's size is
+# set on it).
+storagePool: "capi-fast"
+
+# The internal LXD network of every node and of the load balancer, their eth0
+# (required): the profile capi-net-<network> of role lxd. One cluster per
+# network. Not changed on a live cluster.
+network: ""
+
+# false for a CNI that replaces kube-proxy (Cilium). Only `kubeadm init` reads it.
+kubeProxy:
+  enabled: true
 
 controlPlane:
   # CAPN replaces VERSION with the machine's Kubernetes version.
   image:
     ref: "capi:kubeadm/VERSION"
     fingerprint: ""
-  # LXD instance flavor (CPU and memory preset); empty = LXD's default.
-  flavor: ""
+  # CPU and memory: `c<CPUs>-m<GiB>`. Without a limit a container sees the whole host.
+  flavor: "c2-m4"
+  # Root disk of a virtual machine, in GiB.
+  diskGiB: 20
   # LXD profiles after capi-base and capi-controlplane, and device overrides
-  # ("<name>,<key>=<value>,...").
+  # ("<name>,<key>=<value>,..."; not the network devices eth0 and eth1).
   profilesExtra: []
   devicesExtra: []
   # kubeadm ClusterConfiguration and kubelet extras: lists of {name, value}.
@@ -49,11 +64,17 @@ controlPlane:
   certificateValidityPeriodDays: 1095
   certificatesExpiryDays: 60
 
+# Worker groups: machines of one size, one MachineDeployment each. `hostDisk` (a
+# virtual machine's) names a block device of the host (lxd_disk_sources of role
+# lxd) that the group's single machine gets as its disk `ceph`.
+workerGroups:
+  - {name: default, flavor: "c2-m4", diskGiB: 20}
+
+# What all worker groups share.
 worker:
   image:
     ref: "capi:kubeadm/VERSION"
     fingerprint: ""
-  flavor: ""
   # After capi-base and capi-worker.
   profilesExtra: []
   devicesExtra: []

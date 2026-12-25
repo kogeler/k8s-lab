@@ -3,6 +3,10 @@ pool:
   # external network is IPv6 only; a range rather than a prefix keeps the
   # prefix's subnet-router address (`<prefix>::`) out of the pool.
   rangeV6: ""
+  # IPv4 addresses on the internal network (`<first>-<last>`, outside of LXD's
+  # DHCP ranges) for Services that ask for one by annotation, announced on eth0:
+  # the target of host ports that lead into the cluster. Empty = none.
+  internalRangeV4: ""
 
 l2:
   # Only workers announce, on eth1 (the network contract); `extraNodeSelectors`

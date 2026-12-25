@@ -1,0 +1,116 @@
+---
+- name: "Verify | upgrade | mgmt-1 is a version behind"
+  hosts: all
+  gather_facts: false
+  become: false
+  vars_files: [../shared/vars.yml]
+  tasks:
+    - name: "Verify | upgrade | its nodes"
+      kubernetes.core.k8s_info: {kubeconfig: "{{ _mgmt_kubeconfig }}", kind: Node}
+      register: _verify_old
+      failed_when: _verify_old.resources | map(attribute='status.nodeInfo.kubeletVersion') | unique | list != ['v1.36.4']
+      delegate_to: localhost
+      vars:
+        ansible_python_interpreter: "{{ ansible_playbook_python }}"
+
+- name: "Verify | upgrade | the workload cluster under load"
+  hosts: all
+  gather_facts: true
+  become: false
+  vars_files: [../shared/vars.yml]
+  vars: {_from: "v1.36.4"}
+  tasks:
+    - name: "Verify | upgrade | describe"
+      ansible.builtin.include_tasks: ../shared/tasks/describe.yml
+      vars:
+        _name: lab-default
+
+    - name: "Verify | upgrade | an application and its client"
+      ansible.builtin.include_tasks: ../shared/load/probe.yml
+
+    - name: "Verify | upgrade | refusals"
+      ansible.builtin.include_tasks: tasks/refusals.yml
+
+    - name: "Verify | upgrade | the workload cluster"
+      ansible.builtin.include_tasks: tasks/workload.yml
+
+# The reference playbook with the new version, as an operator upgrades mgmt-1.
+- name: "Verify | upgrade | mgmt-1's objects before"
+  hosts: all
+  gather_facts: false
+  become: false
+  vars_files: [../shared/vars.yml]
+  vars: {_target: "v1.37.0"}
+  tasks:
+    - name: "Verify | upgrade | mgmt-1 | inventory before"
+      ansible.builtin.command:
+        argv: [python3, "{{ harness_repo_root }}/tests/molecule/shared/files/inventory.py", "{{ k8s_lab_artifacts_dir }}/mgmt.kubeconfig"]
+      register: _verify_mgmt_before
+      changed_when: false
+      delegate_to: localhost
+
+    - name: "Verify | upgrade | mgmt-1 | the target version"
+      ansible.builtin.set_fact:
+        k8s_lab_kubernetes_version: "{{ _target }}"
+
+- name: "Verify | upgrade | the reference playbook"
+  ansible.builtin.import_playbook: ../../playbooks/management.yml
+
+- name: "Verify | upgrade | mgmt-1's objects after"
+  hosts: all
+  gather_facts: false
+  become: false
+  vars_files: [../shared/vars.yml]
+  vars: {_target: "v1.37.0"}
+  tasks:
+    - name: "Verify | upgrade | mgmt-1 | inventory after"
+      ansible.builtin.command:
+        argv: [python3, "{{ harness_repo_root }}/tests/molecule/shared/files/inventory.py", "{{ k8s_lab_artifacts_dir }}/mgmt.kubeconfig"]
+      register: _verify_mgmt_after
+      changed_when: false
+      delegate_to: localhost
+
+    - name: "Verify | upgrade | mgmt-1 | nodes"
+      kubernetes.core.k8s_info:
+        kubeconfig: "{{ k8s_lab_artifacts_dir }}/mgmt.kubeconfig"
+        kind: Node
+      register: _verify_mgmt_nodes
+      delegate_to: localhost
+      vars:
+        ansible_python_interpreter: "{{ ansible_playbook_python }}"
+
+    - name: "Verify | upgrade | mgmt-1 | the new version, no object lost or re-created"
+      ansible.builtin.assert:
+        that:
+          - _versions == [_target]
+          - _lost == []
+        fail_msg: "kubelets {{ _versions }}; lost or re-created: {{ _lost }}"
+      vars:
+        _versions: "{{ _verify_mgmt_nodes.resources | map(attribute='status.nodeInfo.kubeletVersion') | unique }}"
+        _lost: "{{ (_verify_mgmt_before.stdout | from_json).items() | list | difference((_verify_mgmt_after.stdout | from_json).items() | list) }}"
+
+    - name: "Verify | upgrade | etcd snapshots of both clusters and the copy of the Cluster API objects"
+      ansible.builtin.find:
+        paths: "{{ item.path }}"
+        patterns: "{{ item.pattern }}"
+        recurse: true
+      register: _verify_backups
+      failed_when: _verify_backups.matched == 0
+      loop:
+        - {path: "{{ k8s_lab_artifacts_dir }}/backup/{{ k8s_lab_management_cluster_name }}", pattern: "etcd.db", host: localhost}
+        - {path: "{{ k8s_lab_artifacts_dir }}/backup/{{ _c.name }}", pattern: "etcd.db", host: localhost}
+        - {path: "{{ k8s_lab_opt_root }}/backup", pattern: "*.yaml", host: "{{ inventory_hostname }}"}
+      loop_control: {label: "{{ item.path }}"}
+      delegate_to: "{{ item.host }}"
+      become: "{{ item.host != 'localhost' }}"
+
+- name: "Verify | upgrade | clean up"
+  hosts: all
+  gather_facts: false
+  become: false
+  vars_files: [../shared/vars.yml]
+  tasks:
+    - name: "Verify | upgrade | destroy"
+      ansible.builtin.include_tasks: ../shared/tasks/destroy.yml
+      loop: [lab-default]
+      loop_control: {loop_var: _name}

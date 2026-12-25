@@ -1,0 +1,10 @@
+---
+# What the gate lets through on a cluster that is not in order, and what heals by itself: an apply
+# that broke off, a template no machine starts from, a dead worker.
+scenario:
+  test_sequence:
+    - create
+    - prepare
+    - converge
+    - verify
+    - destroy

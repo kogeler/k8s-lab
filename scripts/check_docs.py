@@ -26,11 +26,11 @@ PAGES = [*sorted(p for p in (ROOT / "doc").rglob("*.md") if not p.is_symlink()),
                                     "CHANGELOG.md", "ROADMAP.md", "llms.txt",
                                     ".github/PULL_REQUEST_TEMPLATE.md"])]
 ROLES = sorted(p.name for p in (ROOT / "ansible" / "roles").iterdir())
-TOP = ("ansible/", "charts/", "terraform/", "tests/", "scripts/", "doc/", ".github/", ".config/")
+TOP = ("ansible/", "charts/", "terraform/", "tests/", "examples/", "scripts/", "tools/", "doc/", ".github/", ".config/")
 FILES = {"Makefile", "mkdocs.yml", "pyproject.toml", "uv.lock", ".tool-versions", "CHANGELOG.md",
          "ROADMAP.md", "llms.txt", ".gitignore", ".yamllint", ".ansible-lint", ".tflint.hcl"}
 # Role-prefixed words that are not inputs: Ansible's directory, a key of handoff.json.
-NOT_INPUTS = {"host_vars", "lxd_host_address"}
+NOT_INPUTS = {"host_disk", "host_disk_groups", "host_vars", "lxd_host_address"}
 CODE = re.compile(r"```.*?```|`[^`\n]+`", re.S)
 
 
@@ -57,7 +57,8 @@ def declared() -> set[str]:
 
 def main() -> int:
     make = {"": targets(ROOT / "Makefile"), "tests/molecule": molecule_targets(),
-            "tests/vagrant/debian13": targets(ROOT / "tests/vagrant/debian13/Makefile")}
+            "tests/vagrant/debian13": targets(ROOT / "tests/vagrant/debian13/Makefile"),
+            "tests/examples": targets(ROOT / "tests/examples/Makefile")}
     inputs = declared()
     role_word = re.compile(r"^(?:k8s_lab|" + "|".join(ROLES) + r")_[a-z0-9_]+$")
     errors: list[str] = []

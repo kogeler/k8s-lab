@@ -1,0 +1,5 @@
+---
+- name: "Converge | routing | clusters"
+  ansible.builtin.import_playbook: ../shared/workloads.yml
+  vars:
+    harness_clusters: [lab-small, lab-vm]

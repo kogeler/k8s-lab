@@ -1,0 +1,48 @@
+---
+# A second worker group through the cluster root and away again: the machines of
+# the others are not touched, a rename in one step is refused.
+- name: "Verify | day2 | groups | the machines before"
+  kubernetes.core.k8s_info: &machines
+    kubeconfig: "{{ _mgmt_kubeconfig }}"
+    api_version: cluster.x-k8s.io/v1beta2
+    kind: Machine
+    namespace: "{{ _capi_namespace }}"
+    label_selectors: ["cluster.x-k8s.io/cluster-name={{ _c.name }}"]
+  register: _verify_groups_before
+  delegate_to: localhost
+  vars: &runner
+    ansible_python_interpreter: "{{ ansible_playbook_python }}"
+
+- name: "Verify | day2 | groups | {{ item.what }}"
+  ansible.builtin.command:
+    argv: "{{ _cluster_apply + ['-var=cluster=' ~ (_c.cluster | combine({'worker_groups': item.groups}) | to_json)] }}"
+  environment: "{{ _c.env }}"
+  register: _verify_groups_apply
+  changed_when: _verify_groups_apply.rc == 0
+  failed_when: >-
+    (_verify_groups_apply.rc == 0) != (item.refused is not defined)
+    or (_verify_groups_apply.stdout ~ _verify_groups_apply.stderr) is not search(item.refused | default(''))
+  loop:
+    - {what: "a group comes", groups: "{{ _c.groups | combine({'extra': _extra}) }}"}
+    - {what: "a rename in one step is refused", groups: "{{ _c.groups | combine({'renamed': _extra}) }}", refused: "add the new ones first"}
+    - {what: "the group goes", groups: "{{ _c.groups }}"}
+  loop_control: {label: "{{ item.what }}"}
+  delegate_to: localhost
+  vars:
+    _extra: {count: 1, cpu: 2, memory_gib: 2}
+
+- name: "Verify | day2 | groups | the machines after"
+  kubernetes.core.k8s_info: *machines
+  register: _verify_groups_after
+  retries: 30
+  delay: 10
+  until: _verify_groups_after.resources | length == _verify_groups_before.resources | length
+  delegate_to: localhost
+  vars: *runner
+
+- name: "Verify | day2 | groups | the others are the same machines"
+  ansible.builtin.assert:
+    that: _uids_after | sort == _uids_before | sort
+  vars:
+    _uids_before: "{{ _verify_groups_before.resources | map(attribute='metadata.uid') | list }}"
+    _uids_after: "{{ _verify_groups_after.resources | map(attribute='metadata.uid') | list }}"

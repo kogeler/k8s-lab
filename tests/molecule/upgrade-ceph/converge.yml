@@ -1,0 +1,6 @@
+---
+- name: "Converge | upgrade-ceph | a cluster to upgrade"
+  ansible.builtin.import_playbook: ../shared/workloads.yml
+  vars:
+    harness_clusters: [lab-ceph]
+    harness_overrides: {lab-ceph: {cluster: {kubernetes_version: "v1.35.5"}}}

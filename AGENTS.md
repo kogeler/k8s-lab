@@ -7,9 +7,10 @@ pages own the details.
 ## The project
 
 `k8s-lab` ships building blocks for Kubernetes on one Debian or Ubuntu host:
-six Ansible roles, six Helm charts, Terraform modules, reference playbooks and
-a Molecule + Vagrant + libvirt harness. Nodes are unprivileged LXC system
-containers (LXD); Cluster API with CAPN manages them. A transient k3s
+six Ansible roles, Helm charts, Terraform modules, the upgrade gate, reference
+playbooks, an example deployment and a Molecule + Vagrant + libvirt harness. Nodes are unprivileged LXC
+system containers or, in a workload cluster that asks for them, virtual machines
+(LXD); Cluster API with CAPN manages them. A transient k3s
 bootstrap cluster creates `mgmt-1`, which takes over through a mandatory pivot
 and then manages itself; workload clusters are created through two Terraform
 roots each (the cluster, then its add-ons). Deployments — inventories,
@@ -22,7 +23,7 @@ secrets, variables, state backends — live in their own repositories.
 | Model, flow, ownership, network, checks, limitations | [doc/architecture.md](doc/architecture.md) |
 | Why it is built this way | [doc/decisions/](doc/decisions/README.md) |
 | Local harness, conventions, CI, definition of done | [doc/development.md](doc/development.md) |
-| Real-host deployment | [doc/deploy.md](doc/deploy.md) |
+| Real-host deployment | [doc/deploy.md](doc/deploy.md), [examples/example-a](examples/example-a/README.md) |
 | Common variables | [doc/variable-contract.md](doc/variable-contract.md) |
 | Day-2 procedures | [doc/runbooks/](doc/runbooks/README.md) |
 | Failure modes | [doc/troubleshooting.md](doc/troubleshooting.md) |
@@ -33,16 +34,23 @@ The code is the truth for what is implemented; the decision records for why.
 
 ## Rules that do not bend
 
+- No scenario describes somebody's machine, and no real value enters `examples/`.
 - No real inventories, host variables, secrets, tfvars, production Terraform
   roots or deployment playbooks in this repository. The reference playbooks in
   `tests/playbooks/` are what deployments derive theirs from.
-- Unprivileged containers only — for nodes and the bootstrap instance. No
-  privileged option, fallback or toggle.
+- A container is unprivileged — nodes, load balancers, the bootstrap instance. No
+  privileged option, fallback or toggle. Virtual machines are the other node
+  type of a workload cluster; `mgmt-1` is always containers with Calico.
+- An upgrade without the gate does not happen: `tools/cluster_upgrade.py` runs
+  before and after every change of a version or node template, for `mgmt-1` and
+  for workload clusters. No input, flag or variable skips it. A cluster that does
+  not pass is repaired first ([runbook](doc/runbooks/repair-cluster.md)).
+- No upgrade loses confirmed data. Interruptions are measured, not judged.
 - One flow: host → LXD → bootstrap cluster → providers → `mgmt-1` → checks →
   pivot → bootstrap removed → workload clusters. The pivot is not optional.
 - One owner per cluster: Ansible owns the host, LXD, the bootstrap cluster and
-  `mgmt-1` for its whole life; Terraform owns workload clusters. No operation
-  needs both tools.
+  `mgmt-1` for its whole life; Terraform owns workload clusters. No operation on a
+  cluster needs both tools; its network and disks of the host are made before it.
 - Every Kubernetes object the project creates is in a chart under `charts/`. No
   `kubectl apply -f`, no `kubernetes_manifest`, no `kubernetes.core.k8s` with
   `state: present` for project objects. Two exceptions: the Cluster API
@@ -51,10 +59,16 @@ The code is the truth for what is implemented; the decision records for why.
   must not land in a Helm release record. Reads are fine.
 - Templates of a ClusterClass are named after a hash of their spec; a change is
   a new template and a rollout, never an edit in place.
-- Network: `eth0` internal, dual-stack, the only default route; `eth1` external
-  IPv6; replies to what arrives on `eth1` leave through `eth1` by marks in each
-  node's own namespace; NodePorts only on the external prefix. The roles never
-  write the host's firewall.
+- Every cluster has an internal LXD network of its own, isolated by an ACL no input
+  switches off: `mgmt-1` reaches a workload cluster's TCP 6443, nothing else passes
+  between clusters or from one to the host.
+- Network: `eth0` internal, dual-stack, the only default route, the only way
+  between nodes; `eth1` external IPv6 for VIPs and NodePorts, every other port
+  closed on it; replies to what arrives on `eth1` leave through `eth1`; the rules
+  live in each node's own namespace. No template names the external prefix. The
+  roles never write the host's firewall.
+- A host its owner has prepared (LXD, bridge, volumes) stays the owner's: the
+  roles check it and change nothing of it but a listener that is too narrow.
 - Every role guards itself: on a live, pivoted host it decides from the state
   whether it has work and never re-creates, restarts or re-addresses.
 - Common variables (`k8s_lab_*`) are read only as role-input defaults; a change
@@ -70,15 +84,14 @@ The code is the truth for what is implemented; the decision records for why.
   `make deploy-workload`, `make destroy-workload`, `make vm-reboot`,
   `make vm-destroy`, `make clean`. `vm-destroy` and the `destroy-*` targets
   remove running infrastructure: only when the task needs it.
-- Long runs go to a log you follow: `make test-e2e > .cache/e2e.log 2>&1 &`.
+- Long runs go to a log you follow: `make test-day2 > .cache/day2.log 2>&1 &`.
   Watch the clusters too (machines, controller logs), not only the output.
 - **Never run the `gha` scenario outside GitHub Actions**: not `make test-gha`,
   not `make -C tests/molecule gha-<action>`. It changes the machine it runs on;
-  use `make test-e2e`.
+  use the other `test-*` targets.
 - A test passed only if it ran in this workspace; quote its recap.
 - Done means the [definition of done](doc/development.md#done): `make check`, the
-  affected scenario with idempotence, `make test-e2e` on a fresh VM for roles,
-  playbooks, charts, modules or the harness, docs updated, generated pages
+  scenarios of what changed, docs updated, generated pages
   regenerated, a `CHANGELOG.md` entry.
 - Do not commit `.artifacts/`, `ansible/collections/`, `.vagrant/`, Molecule or
   Terraform state, or kubeconfigs.

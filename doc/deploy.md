@@ -9,32 +9,71 @@ provides the roles, charts and modules it uses, pinned to a release.
 
 - x86_64, Debian 13 or newer, or Ubuntu 22.04 or newer (role `host` checks
   both), reachable over SSH by a user with sudo; swap off.
-- Memory for every node of every cluster: about 1 GiB per control-plane
-  machine and per worker at rest, more under load. `mgmt-1` (1 + 2) and one
-  workload cluster (3 + 2) fit in 12 GiB with little room; 32 GiB is
-  comfortable.
-- A dedicated block device for the LXD pool, given as `/dev/disk/by-id/…`:
-  nothing mounted from it, no filesystem signature (`wipefs -a` it once). LXD
-  formats it with btrfs. Every node's root disk lives on it: the local lab's
-  40 GiB hold `mgmt-1` and one workload cluster.
+- Memory for every node of every cluster. A container uses what it needs, about
+  1 GiB at rest, up to its limit (4 GiB by default); so does a virtual machine, which gives
+  memory it frees back to the host within seconds (QEMU's free page reporting), though its page
+  cache counts as used. Plan for the sum of the limits under load. `mgmt-1` (1 + 2) and one workload cluster of containers (3 + 2)
+  fit in 16 GiB; a cluster of virtual machines with Ceph wants 60 GiB.
+- For virtual machines: `/dev/kvm`.
+- A dedicated block device for the LXD pool, a disk given as
+  `/dev/disk/by-id/…` or a logical volume: nothing mounted from it, no filesystem
+  signature (`wipefs -a` it once). LXD formats it with btrfs. Every node's root
+  disk lives on it: the local lab's 40 GiB hold `mgmt-1` and one workload
+  cluster of containers.
+- For Ceph: three or more block devices, one per storage node, each on a disk of its
+  own ([ceph.md](runbooks/ceph.md)).
 - An uplink interface to the external network, other than the interface of
   the default route: it becomes a port of the bridge `br-ext6` and loses its
   own addresses. Role `lxd` enables systemd-networkd and hands it the uplink:
-  take the uplink out of ifupdown, NetworkManager or netplan first.
+  take the uplink out of ifupdown, NetworkManager or netplan first. Or a bridge
+  you made yourself ([below](#a-host-that-is-already-set-up)).
 - On that network, a router that advertises an IPv6 prefix (the external
   prefix) and reserved ranges in it for every cluster's MetalLB VIPs.
 - IPv4 and IPv6 of the host's own on its default-route interface: the nodes'
   egress leaves through it, NAT'ed by LXD. Role `host` enables IPv6
   forwarding, which makes the kernel ignore router advertisements: an IPv6
-  default route learned from them needs `accept_ra=2` on that interface, or
-  a static route.
+  default route learned from them needs `IPv6AcceptRA=yes` in the interface's
+  systemd-networkd file, `accept_ra=2`, or a static route.
+- Subnets no route of the host overlaps: `10.77.0.0/24` and `fd42:77:1::/64`
+  for `mgmt-1`, or others in `k8s_lab_internal_ipv4_address` and
+  `lxd_network_ipv6_address`, and a pair for each workload cluster in
+  `k8s_lab_cluster_networks`
+  (role `lxd` refuses an overlap).
 - Outbound HTTPS, without a proxy, to the snap store, `dl.k8s.io`,
   `github.com`, `images.lxd.canonical.com`, `images.linuxcontainers.org` and
   the image registries the nodes pull from (`registry.k8s.io`, `quay.io`,
   `docker.io`).
 - A host firewall, if any, that leaves LXD's table alone and accepts the
-  forwarded traffic of `capi-int` and `br-ext6`
-  ([architecture](architecture.md#network)).
+  forwarded traffic of every internal bridge and `br-ext6` by interface name (Pod addresses
+  cross the internal bridges as well as the nodes')
+  ([architecture](architecture.md#network)). Role `host` loads `br_netfilter`:
+  from then on the frames of **every** bridge of the host pass its forward
+  chains, those of bridges that have nothing to do with the lab included.
+- That firewall admits only trusted addresses to LXD's API port: it listens on
+  every address of the host (`8443`, or the port your listener already had).
+- From the workload clusters' bridges (`k8s_lab_cluster_networks`) it lets into the host only
+  DNS (53) and DHCP (67, 547) and ICMPv6. The ACLs of role `lxd` close the addresses the host
+  has when the playbook runs; the firewall also covers one that comes later.
+- The external segment is shared by all clusters: router advertisements and neighbour
+  discovery on it reach every node.
+
+### A host that is already set up
+
+With LXD and the external bridge in place, the roles leave both alone:
+
+| Input | Value |
+|---|---|
+| `lxd_flow_control_snap`, `lxd_flow_control_bridge` | `false` |
+| `lxd_bridge_name` | your bridge: no address of the host on it, `MulticastSnooping=no`, the external network behind one of its ports |
+| `lxd_storage_source` | the pool's device, e.g. a logical volume `/dev/<vg>/<lv>` |
+| `lxd_disk_sources` | the devices for Ceph, if any: `{ceph-a: /dev/<vg>/<lv>, …}`; a worker group names one as its `host_disk` |
+
+LXD must be 6.10.4 or later: 6.10.2 and 6.10.3 create no node from CAPN's images,
+and the role refuses them. The snap's channel, its refreshes and the systemd-networkd
+files stay yours. Of the daemon's settings the role changes one: a listener on a
+single address becomes one on every address, on the same port. Before you refresh
+the snap, run `make test-substrate-prepared` with the same release (the scenario's
+`harness_owner_lxd_channel`).
 
 ## The runner
 
@@ -44,26 +83,34 @@ the Kubernetes Python client at the versions in [`uv.lock`](../uv.lock), and
 the collections at the versions in
 [`ansible/requirements.lock.yml`](../ansible/requirements.lock.yml)
 (`ansible-galaxy collection install --no-deps -r ansible/requirements.lock.yml -p <dir>`).
-The runner reaches the host by SSH, the published API servers on
-`k8s_lab_lxd_host_address`, and the Helm chart repositories of Calico and
-MetalLB.
+It also needs `bash`, `python3` and `openssl` (the upgrade gate). The runner reaches
+the host by SSH, the published API servers on `k8s_lab_lxd_host_address`,
+`images.linuxcontainers.org` (the gate asks whether CAPN has an image) and the Helm
+chart repositories: `docs.tigera.io`, `metallb.github.io`, `helm.cilium.io`,
+`charts.rook.io`, `ceph.github.io`.
 
 ## The consumer repository
 
+[`examples/example-a`](../examples/example-a/README.md) is one, complete: `mgmt-1` in containers, a
+workload cluster of virtual machines with Calico and Ceph on four SSDs. Copy the directory and
+follow its README: which values are the host's, and which lines take the roles, charts and modules
+from a release of this repository instead of the checkout the example is in.
+
 ```text
-consumer/
-├── ansible.cfg                  roles_path = <checkout>/ansible/roles
-│                                collections_path = <dir>
-├── inventory/hosts.yml          the host, in a group the playbook targets
-├── playbooks/management.yml     derived from tests/playbooks/management.yml
-├── playbooks/group_vars/all.yml every k8s_lab_* variable and the required role inputs
-└── clusters/<name>/{cluster,addons}/   two Terraform roots per workload cluster
+example-a/
+├── Makefile                     deps, check, host, cluster, addons, destroy
+├── ansible/ansible.cfg          roles_path = <checkout>/ansible/roles
+├── ansible/collections/requirements.yml
+├── ansible/inventory/hosts.yml  the host, in a group the playbook targets
+├── ansible/inventory/group_vars/all.yml   every k8s_lab_* variable and the required role inputs
+├── ansible/playbooks/management.yml       derived from tests/playbooks/management.yml
+├── terraform/clusters/<name>/{cluster,addons}/   two Terraform roots per workload cluster
+└── credentials/                 kubeconfigs, handoff.json, etcd snapshots; not in Git
 ```
 
-`<checkout>` is a full clone of this repository at a release tag, for example
-a git submodule: role `management_cluster` installs the charts from its
-`charts/`. The Terraform roots take the modules from a git source at the same
-tag (below). `<dir>` is where the collections were installed.
+`<checkout>` is a full clone of this repository at a release tag: role `management_cluster`
+installs the charts from its `charts/`. The Terraform roots take the modules from a git source at
+the same tag.
 
 **The playbook** is the reference playbook with its own `hosts:`. It is safe to
 run any number of times: every role decides from the live state whether it
@@ -77,13 +124,12 @@ here in full on the documentation site:
 ```
 
 **The variables.** Every common variable is required and is described in the
-[variable contract](variable-contract.md); four role inputs have no default:
-`lxd_uplink_interface`, `lxd_storage_source`,
-`management_cluster_external_ipv6_prefix` and
+[variable contract](variable-contract.md); three role inputs describe the host:
+`lxd_uplink_interface`, `lxd_storage_source` and
 `management_cluster_metallb_vip_range_v6`. The reference values below are the
 local lab's, in
 [`tests/playbooks/group_vars/all.yml`](../tests/playbooks/group_vars/all.yml):
-replace the four role inputs (they describe the lab's VM) and the last
+replace the three role inputs (they describe the lab's VM) and the last
 section's two values (`k8s_lab_lxd_host_address`, `k8s_lab_artifacts_dir`).
 
 ```yaml
@@ -109,7 +155,7 @@ ansible-playbook -i inventory/hosts.yml playbooks/management.yml
 ```
 
 The first run takes 10–20 minutes. Its last plays check the result: the
-convergence check, Gate B and Gate A on `mgmt-1`. Afterwards the runner holds
+convergence check, `mgmt-1`'s health, Gate B and Gate A. Afterwards the runner holds
 `<k8s_lab_artifacts_dir>/mgmt.kubeconfig` and `handoff.json`, both mode 0600.
 
 ```bash
@@ -118,35 +164,66 @@ kubectl --kubeconfig <k8s_lab_artifacts_dir>/mgmt.kubeconfig get clusters -A
 
 ## A workload cluster
 
-Each workload cluster is a pair of Terraform roots, copied from
-[`tests/fixtures/terraform/workload-clusters/lab-default`](../tests/fixtures/terraform/workload-clusters/lab-default/)
-— `cluster/` (the class and Cluster releases on `mgmt-1`) and `addons/`
-(Calico, MetalLB and the checks, on the new cluster). In the copy:
+Each workload cluster is a pair of Terraform roots like those of
+[`lab-a` in the example](../examples/example-a/README.md): `cluster/` (the class and Cluster releases
+on `mgmt-1`) and `addons/` (the CNI, MetalLB, Ceph and the checks, on the new cluster). In a copy:
 
 - point each `source` at this repository's modules at a release tag
   (`git::https://github.com/kogeler/k8s-lab.git//terraform/modules/workload_cluster?ref=<tag>`);
-- add a state backend to each root: the add-on root's state holds the
+- decide on a state backend for each root: the add-on root's state holds the
   cluster's admin kubeconfig;
-- set `handoff_path` in each `terraform.tfvars` to the runner's
-  `<k8s_lab_artifacts_dir>/handoff.json` (the default only fits the
-  fixture's place in this repository);
-- to run Terraform on another machine, copy `handoff.json` and
-  `mgmt.kubeconfig` there and set `mgmt_kubeconfig_path` next to
-  `handoff_path` in each `terraform.tfvars`: the handoff holds the path on
-  the machine that ran Ansible;
+- to run Terraform on another machine, copy `handoff.json` and `mgmt.kubeconfig` there; the path in
+  the handoff is the one on the machine that ran Ansible, so the roots name the kubeconfig themselves;
+- `backup_dir` of the module is a directory on the machine that runs
+  Terraform for the etcd snapshots taken before upgrades. They hold every Secret of
+  the cluster;
 - set the cluster's values in each `terraform.tfvars`: the name, the
-  Kubernetes version, the counts, the CIDRs, and a VIP range of its own; and
-  `namespace` in both, for a cluster outside `k8s_lab_cluster_namespace` (a
+  Kubernetes version, its `network` (one of `k8s_lab_cluster_networks` that no
+  other cluster uses), the node type and CNI, the sizes and worker groups, the
+  CIDRs, and a VIP range of its own. A cluster outside `k8s_lab_cluster_namespace` has another
+  `cluster_namespace` in `management` and in `namespace` of module `access` (a
   namespace with a CAPN identity, [capn-identity.md](runbooks/capn-identity.md)).
 
 ```bash
-terraform -chdir=clusters/<name>/cluster init && terraform -chdir=clusters/<name>/cluster apply
-terraform -chdir=clusters/<name>/addons init && terraform -chdir=clusters/<name>/addons apply
+terraform -chdir=terraform/clusters/<name>/cluster init && terraform -chdir=terraform/clusters/<name>/cluster apply
+terraform -chdir=terraform/clusters/<name>/addons init && terraform -chdir=terraform/clusters/<name>/addons apply
 ```
 
-The add-on apply returns when the cluster has converged and both gates have
+For example, virtual machines with Cilium and three storage nodes:
+
+```hcl
+# cluster/terraform.tfvars
+cluster = {
+  name               = "lab"
+  kubernetes_version = "v1.36.4"
+  network            = "capi-lab"
+  node_type          = "virtual-machine"
+  cni                = "cilium"
+  control_plane      = { count = 3, cpu = 2, memory_gib = 4, disk_gib = 20 }
+  worker_groups = {
+    storage-a = { cpu = 6, memory_gib = 16, disk_gib = 60, host_disk = "ceph-a" }
+    storage-b = { cpu = 6, memory_gib = 16, disk_gib = 60, host_disk = "ceph-b" }
+    storage-c = { cpu = 6, memory_gib = 16, disk_gib = 60, host_disk = "ceph-c" }
+  }
+  pod_cidrs     = ["10.245.0.0/16", "fd42:78:2::/56"]
+  service_cidrs = ["10.96.0.0/16", "fd42:77:3::/112"]
+}
+
+# addons/terraform.tfvars
+name    = "lab"
+metallb = { pool = { rangeV6 = "<first>-<last>" } }
+ceph    = { enabled = true }
+```
+
+Without external IPv6 for its clients, a cluster can be reached through ports of
+the host: `ingress_proxy` in the cluster root (listen address, ports, an internal
+target address) and `metallb.pool.internalRangeV4` in the add-on root, for a
+Service that asks for that address
+([workload-clusters.md](runbooks/workload-clusters.md#host-ports-into-a-cluster)).
+
+The add-on apply returns when the cluster has converged and every gate has
 passed. Its kubeconfig:
-`terraform -chdir=clusters/<name>/addons output -raw kubeconfig`.
+`terraform -chdir=terraform/clusters/<name>/addons output -raw kubeconfig`.
 
 The module interfaces are in the [Terraform reference](reference/terraform.md);
 every input of the roles in the [role reference](reference/roles.md).

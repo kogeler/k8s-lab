@@ -59,8 +59,8 @@
   ansible.builtin.assert:
     that:
       - _data.project | b64decode == k8s_lab_project_name
-      - _data.server | b64decode == 'https://' ~ _https_address
-      - _https_address | regex_replace(':[0-9]+$', '') in _internal_addresses
+      - _data.server | b64decode == 'https://' ~ _gateway ~ ':' ~ (_https_address | split(':') | last)
+      - _gateway in _internal_addresses
       - _data['server-crt'] | b64decode | trim == _server.environment.certificate | trim
       - _trust.type == 'client' and _trust.restricted
       - _trust.projects == [k8s_lab_project_name]
@@ -71,5 +71,6 @@
     _data: "{{ _verify_bootstrap_secret.resources[0].data }}"
     _server: "{{ _verify_bootstrap_lxd.results[0].json.metadata }}"
     _trust: "{{ _verify_bootstrap_lxd.results[1].json.metadata }}"
+    _gateway: "{{ k8s_lab_internal_ipv4_address | split('/') | first }}"
     _https_address: "{{ _server.config['core.https_address'] | default('') }}"
     _internal_addresses: "{{ _verify_bootstrap_lxd.results[2].json.metadata.addresses | map(attribute='address') | list }}"

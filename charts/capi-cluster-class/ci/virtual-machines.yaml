@@ -1,0 +1,5 @@
+nodeType: virtual-machine
+kubeProxy: {enabled: false}
+workerGroups:
+  - {name: general, flavor: "c4-m4", diskGiB: 30}
+  - {name: storage-a, flavor: "c4-m6", diskGiB: 30, hostDisk: "ceph-0"}

@@ -1,0 +1,60 @@
+---
+# A neighbour on the external link that routes a Pod's or a Service's internal
+# address to a node gets no answer: eth1 is for VIPs and NodePorts. The Pod answers
+# its own cluster, so a refusal is not the Pod's.
+- name: "Verify | eth1 | CoreDNS and its Service | {{ _c.name }}"
+  kubernetes.core.k8s_info:
+    kubeconfig: "{{ _c.kubeconfig }}"
+    kind: "{{ item }}"
+    namespace: kube-system
+    label_selectors: ["k8s-app=kube-dns"]
+  loop: [Pod, Service]
+  register: _verify_neighbour_dns
+  delegate_to: localhost
+  vars:
+    ansible_python_interpreter: "{{ ansible_playbook_python }}"
+
+- name: "Verify | eth1 | the node of the Pod | {{ _c.name }}"
+  ansible.builtin.uri:
+    url: "http://localhost/1.0/instances/{{ _verify_neighbour_dns.results[0].resources[0].spec.nodeName }}/state?project={{ k8s_lab_project_name }}"
+    unix_socket: /var/snap/lxd/common/lxd/unix.socket
+  register: _verify_neighbour_node
+  become: true
+
+- name: "Verify | eth1 | a neighbour reaches neither | {{ _c.name }}"
+  ansible.builtin.command:
+    argv: [python3, -c, "{{ _probe_script }}", "{{ _link_local }}", "{{ _node }}", "{{ k8s_lab_project_name }}", "{{ _pod }}", "{{ _service }}"]
+  register: _verify_neighbour
+  changed_when: false
+  failed_when: >-
+    _verify_neighbour.rc != 0
+    or _verify_neighbour.stdout | from_json != {'inside': [true, true], 'neighbour': [false, false]}
+  become: true
+  vars:
+    _node: "{{ _verify_neighbour_dns.results[0].resources[0].spec.nodeName }}"
+    _pod: "{{ _verify_neighbour_dns.results[0].resources[0].status.podIPs | map(attribute='ip') | select('search', ':') | first }}"
+    _service: >-
+      {{ _verify_neighbour_dns.results[1].resources[0].spec.clusterIPs | select('search', ':') | first | default(_pod) }}
+    _link_local: "{{ _verify_neighbour_node.json.metadata.network.eth1.addresses | selectattr('scope', 'eq', 'link') | map(attribute='address') | first }}"
+    _probe_script: |-
+      import json, socket, subprocess, sys
+      gateway, node, project, *targets = sys.argv[1:]
+      def opens(address):
+          try:
+              socket.create_connection((address, 53), 4).close()
+              return True
+          except OSError:
+              return False
+      def inside(address):
+          return subprocess.run(["/snap/bin/lxc", "exec", "--project", project, node, "--", "timeout", "4", "bash", "-c",
+                                 f"exec 3<>/dev/tcp/{address}/53"], stdin=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode == 0
+      result = {"inside": [inside(a) for a in targets], "neighbour": []}
+      for address in targets:
+          route = ["ip", "-6", "route"]
+          way = [f"{address}/128", "via", gateway, "dev", "ext6-ra-peer"]
+          subprocess.run([*route, "replace", *way], check=True)
+          try:
+              result["neighbour"].append(opens(address))
+          finally:
+              subprocess.run([*route, "del", *way], check=True)
+      print(json.dumps(result))

@@ -1,0 +1,12 @@
+apiVersion: v2
+name: cluster-doctor
+description: |
+  The health check of a cluster's platform, as `helm test` Pods: `check` looks,
+  `record` also notes which workloads are ready, `compare` requires them again
+  after an upgrade. Installed in every cluster; the upgrade gate runs them.
+type: application
+
+version: 3.0.0
+
+sources:
+  - https://github.com/kogeler/k8s-lab

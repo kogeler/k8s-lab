@@ -1,9 +1,11 @@
 {{- $v4 := index .Values.calico.pods.cidrBlocks 0 -}}
 {{- $v6 := index .Values.calico.pods.cidrBlocks 1 -}}
+{{- $encapsulation := ternary "None" "VXLAN" (eq .Values.calico.routing "direct") -}}
 # The operator reconciles only `default`. On this substrate: no BGP; the nftables
 # dataplane (kube-proxy runs in nftables mode, charts/capi-cluster-class; eBPF
-# needs privileges an unprivileged container does not have); VXLAN, the only
-# encapsulation Calico has for IPv6; outgoing NAT on both families, since the
+# needs privileges an unprivileged container does not have); Felix sets a route
+# to every other node's Pods, or VXLAN, the only encapsulation Calico has for
+# IPv6; outgoing NAT on both families, since the
 # internal network has no route back to the pod CIDRs (Cluster API on mgmt-1
 # reaches workload API servers that way).
 #
@@ -24,12 +26,20 @@ spec:
       type: Calico
   calicoNetwork:
     bgp: Disabled
+    # Only pools without encapsulation follow it.
+    clusterRoutingMode: Felix
     linuxDataplane: Nftables
+    # The kubelet's addresses, all on eth0: node to node never leaves the
+    # internal network.
+    nodeAddressAutodetectionV4:
+      kubernetes: NodeInternalIP
+    nodeAddressAutodetectionV6:
+      kubernetes: NodeInternalIP
     ipPools:
       - name: default-ipv4-ippool
         cidr: {{ $v4 | quote }}
         blockSize: 26
-        encapsulation: VXLAN
+        encapsulation: {{ $encapsulation }}
         natOutgoing: Enabled
         nodeSelector: all()
         allowedUses: [Workload, Tunnel]
@@ -39,12 +49,20 @@ spec:
       - name: default-ipv6-ippool
         cidr: {{ $v6 | quote }}
         blockSize: 122
-        encapsulation: VXLAN
+        encapsulation: {{ $encapsulation }}
         natOutgoing: Enabled
         nodeSelector: all()
         allowedUses: [Workload, Tunnel]
         assignmentMode: Automatic
         disableBGPExport: false
         disableNewAllocations: false
+  # calico-node starts anew when the routing changes: one that runs through the change
+  # takes a VXLAN address for IPv4 alone (Calico 3.33.1), and Pods lose IPv6 between nodes.
+  calicoNodeDaemonSet:
+    spec:
+      template:
+        metadata:
+          annotations:
+            k8s-lab.io/pod-routing: {{ .Values.calico.routing }}
   # Two replicas each of calico-kube-controllers and the API server.
   controlPlaneReplicas: 2

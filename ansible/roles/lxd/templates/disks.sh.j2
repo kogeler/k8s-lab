@@ -1,0 +1,24 @@
+#!/bin/sh
+# Managed by the k8s-lab lxd role: device nodes of the disks nodes may get, and
+# nothing else, in {{ _lxd_disks_directory }}.
+set -u
+dir={{ _lxd_disks_directory }}
+mkdir -p "$dir" && chmod 0755 "$dir" || exit 1
+rc=0
+node() {
+  real=$(readlink -f "$2")
+  if [ ! -b "$real" ]; then echo "k8s-lab: $1: $2 is no block device" >&2; rc=1; return; fi
+  rm -f "$dir/$1"
+  # stat prints the numbers in hexadecimal.
+  mknod -m 0660 "$dir/$1" b "0x$(stat -c %t "$real")" "0x$(stat -c %T "$real")" || rc=1
+}
+for old in "$dir"/*; do
+  case "${old##*/}" in
+    {{ lxd_disk_sources | list | join(' | ') }}) ;;
+    *) rm -f "$old" ;;
+  esac
+done
+{% for name, path in lxd_disk_sources.items() %}
+node {{ name | quote }} {{ path | quote }}
+{% endfor %}
+exit $rc

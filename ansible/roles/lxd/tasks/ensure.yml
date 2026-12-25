@@ -7,7 +7,7 @@
 #   body      the body sent when the object exists and differs
 #   method    PATCH: compares body.description and the body.config keys,
 #                    keys this role does not set are left alone;
-#             PUT:   replaces description, config and devices, compared whole.
+#             PUT:   replaces the object; every key of the body is compared whole.
 # (No key may be named like a dict method: `x.update` is the method in Jinja.)
 - name: "lxd | ensure | {{ _lxd_ensure.label }}"
   vars:
@@ -18,7 +18,7 @@
     _differs: >-
       {{ _body.description | default(_live.description) != _live.description
          or (_lxd_ensure.method == 'PUT'
-             and (_body.config != _live.config or _body.devices != _live.devices))
+             and _body | dict2items | difference(_live | dict2items) | length > 0)
          or (_lxd_ensure.method == 'PATCH'
              and _body.config | default({}) | dict2items | difference(_live.config | dict2items) | length > 0) }}
   block:

@@ -47,4 +47,4 @@ deletes the instance, both kubeconfigs and the staging directory.
 ## Tested by
 
 `tests/molecule/bootstrap` (`verify/instance.yml`, `verify/runner.yml`) and
-`tests/molecule/e2e-local` (the removal, and the re-run on a pivoted host).
+`tests/molecule/management` (the removal, and the re-run on a pivoted host).

@@ -2,14 +2,17 @@ apiVersion: v2
 name: cni-calico
 description: |
   The Calico tigera-operator. It creates the Calico and operator.tigera.io CRDs
-  itself (`manageCRDs`, the upstream default); the Installation, the APIServer
-  and Gate B are in charts/cni-calico-config, installed after this release.
+  itself (`manageCRDs`, the upstream default); the Installation and
+  the APIServer are in charts/cni-calico-config, installed after this release.
 type: application
 
-version: 2.0.0
+version: 3.0.0
 
 # The Calico release pinned through the tigera-operator dependency.
 appVersion: v3.33.1
+
+# What Calico tests this release against.
+kubeVersion: ">=1.35.0-0 <1.38.0-0"
 
 dependencies:
   - name: tigera-operator

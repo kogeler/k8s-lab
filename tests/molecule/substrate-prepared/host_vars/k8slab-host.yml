@@ -1,0 +1,11 @@
+---
+# A host its owner has prepared: LXD, the external bridge, a volume for the pool. The
+# roles install and create none of them.
+lxd_flow_control_snap: false
+lxd_flow_control_bridge: false
+lxd_bridge_name: "br-owner6"
+lxd_storage_source: "/dev/k8slab/lxdpool"
+
+# What tasks/owner.yml prepares: LXD from another channel, listening on one address.
+harness_owner_lxd_channel: "latest/candidate"
+harness_owner_lxd_port: 9443

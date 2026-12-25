@@ -1,0 +1,16 @@
+---
+# The test VM as the host of examples/example-a: extra vars over the example's inventory.
+ansible_host: host
+ansible_user: vagrant
+ansible_ssh_common_args: "-F {{ harness_repo_root }}/tests/vagrant/debian13/.vagrant/ssh-config"
+k8s_lab_lxd_host_address: "{{ ansible_facts['default_ipv4']['address'] }}"
+
+# What prepare.yml plays: the router of the external network, the owner of the host.
+harness_ext6_uplink: "ext6-ra"
+harness_ext6_prefix: "2001:db8:42:100::/64"
+harness_offlink_ipv6_prefix: "2001:db8:43:200::/64"
+harness_offlink_router: "2001:db8:43:200::1"
+harness_offlink_client: "2001:db8:43:200::2"
+harness_pool_disk: "/dev/disk/by-id/virtio-k8slab-lxdpool"
+harness_owner_lxd_channel: "6/candidate"
+harness_owner_lxd_port: 8443

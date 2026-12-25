@@ -1,18 +1,26 @@
 ---
-# Required, no default: lxd_uplink_interface, lxd_storage_source.
+# Required, no default: lxd_storage_source.
+lxd_uplink_interface: ""                             # required while the role creates the bridge (lxd_flow_control_bridge)
 lxd_snap_channel: "6/stable"                         # changing it upgrades LXD in place, one way
 lxd_bridge_name: "br-ext6"                           # host bridge of the external network (node eth1)
 lxd_bridge_mtu: 1500
 lxd_project_name: "{{ k8s_lab_project_name }}"
-lxd_storage_pool_name: "capi-fast"                   # btrfs pool of every node's root disk
-lxd_network_name: "capi-int"                         # LXD bridge of the internal node network (node eth0)
-lxd_network_ipv4_address: "10.77.0.1/24"             # gateway address and prefix of the internal network
+lxd_storage_pool_name: "{{ k8s_lab_storage_pool_name }}"  # btrfs pool of every node's root disk
+lxd_disk_sources: {}                                 # <name>: <block device> of the host, disks virtual-machine nodes may get (Ceph)
+lxd_network_name: "{{ k8s_lab_internal_network_name }}"  # LXD bridge of the management cluster's nodes (node eth0)
+lxd_network_ipv4_address: "{{ k8s_lab_internal_ipv4_address }}"  # its gateway address and prefix
 lxd_network_ipv6_address: "fd42:77:1::1/64"
+# Addresses LXD leases; the rest of the subnet is free for internal MetalLB ranges. The default fits a /24.
+lxd_network_ipv4_dhcp_ranges: "{{ lxd_network_ipv4_address | regex_replace('[0-9]+/.*$', '2') }}-{{ lxd_network_ipv4_address | regex_replace('[0-9]+/.*$', '199') }}"
+# One bridge per workload cluster, closed to all other clusters; the API server alone answers the management cluster.
+lxd_cluster_networks: "{{ k8s_lab_cluster_networks }}"
 lxd_network_dhcp_expiry: "168h"                      # node and load-balancer leases survive a long host outage
-lxd_listener_port: 8443                              # LXD API on the internal gateway address, for CAPN
+lxd_listener_port: 8443                              # LXD API port when the daemon has no listener yet
 lxd_enabled: true
 lxd_flow_control_snap: true
 lxd_flow_control_bridge: true
+lxd_flow_control_preflight: true
+lxd_flow_control_disks: true
 lxd_flow_control_registry: true
 lxd_flow_control_project: true
 lxd_flow_control_storage: true

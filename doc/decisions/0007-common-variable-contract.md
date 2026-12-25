@@ -21,10 +21,10 @@ deployment's variables needs one list that is true.
   (`lxd_project_name: "{{ k8s_lab_project_name }}"`), and declares it as required in
   `meta/argument_specs.yml`.
 - Apart from the version pins, kept together on purpose, a value with one reader is a role
-  input (the internal network's addresses, the bootstrap API port). Inputs without a sensible
+  input (the internal network's IPv6 address, the bootstrap API port). Inputs without a sensible
   default are required:
-  `lxd_uplink_interface`, `lxd_storage_source`, `management_cluster_external_ipv6_prefix`,
-  `management_cluster_metallb_vip_range_v6`.
+  `lxd_storage_source`, `management_cluster_metallb_vip_range_v6` (and
+  `lxd_uplink_interface` while the role creates the external bridge).
 - Facts roles publish for each other carry the prefix too: `k8s_lab_management_state` and the
   host and runner paths of the managing API's kubeconfig.
 - [variable-contract.md](../variable-contract.md) lists all of it; its tables are generated
@@ -36,7 +36,7 @@ deployment's variables needs one list that is true.
 ## Consequences
 
 - One page answers "what must a deployment set", one search answers "who reads it".
-- Seventeen common variables and four required inputs have no default: a missing one fails at
+- The common variables and four required inputs have no default: a missing one fails at
   role start, by name. A deployment can still give one role a different view through that
   role's input.
 - A variable change is one change across the role, the reference file and the contract page,

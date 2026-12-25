@@ -102,8 +102,10 @@ nav:
   - Runbooks:
       - runbooks/README.md
       - Upgrade Kubernetes: runbooks/upgrade-kubernetes.md
+      - runbooks/repair-cluster.md
+      - runbooks/ceph.md
       - Upgrade Cluster API and CAPN: runbooks/upgrade-providers.md
-      - Upgrade Calico or MetalLB: runbooks/upgrade-addons.md
+      - Upgrade an add-on: runbooks/upgrade-addons.md
       - Scale: runbooks/scale.md
       - Change the node template: runbooks/change-node-template.md
       - Change the external prefix: runbooks/change-external-prefix.md
@@ -135,6 +137,9 @@ nav:
       - decisions/0014-acceptance-gates-as-helm-tests.md
       - decisions/0015-pinned-verified-dependencies.md
       - decisions/0016-test-strategy.md
+      - decisions/0017-mandatory-upgrade-gate.md
+      - decisions/0018-ceph-on-host-disks.md
+      - decisions/0019-one-network-per-cluster.md
   - Reference:
       - Roles: reference/roles.md
       - Terraform modules: reference/terraform.md

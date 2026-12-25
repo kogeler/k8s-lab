@@ -24,10 +24,10 @@ used by the test harness with the reference playbooks
 [`tests/playbooks/substrate.yml`](https://github.com/kogeler/k8s-lab/blob/main/tests/playbooks/substrate.yml)
 and
 [`tests/playbooks/management.yml`](https://github.com/kogeler/k8s-lab/blob/main/tests/playbooks/management.yml).
-Copy it and replace the values of its last two blocks: the four role inputs
-without a default, which describe the test VM's disk, uplink and external
-network, and the two harness-only values. A kept external prefix is not
-caught by any gate: Gate A runs inside the cluster.
+Copy it and replace the values of its last two blocks: the role inputs that
+describe the test VM's disk, uplink and external network, and the two
+harness-only values. A kept VIP range is not caught by any gate: Gate A runs
+inside the cluster.
 
 `make check` fails when a common variable is set in the reference file but no
 role reads it, is read by a role but not set there, or is missing from this
@@ -56,6 +56,10 @@ checkout; a deployment sets its real value.
 | `k8s_lab_bootstrap_instance_name` | str | `capi-bootstrap-0` | LXD instance of the bootstrap cluster. | `bootstrap_instance_name`, `management_cluster_bootstrap_instance` |
 | `k8s_lab_cluster_namespace` | str | `capi-clusters` | Namespace of the Cluster API objects and the CAPN identity Secret. | `capn_identity_namespaces`, `clusterctl_cluster_namespace`, `management_cluster_namespace` |
 | `k8s_lab_infrastructure_secret_name` | str | `incus-identity` | Name of the CAPN identity Secret. | `capn_identity_secret_name`, `management_cluster_infrastructure_secret_name` |
+| `k8s_lab_storage_pool_name` | str | `capi-fast` | LXD pool of the nodes' root disks. | `lxd_storage_pool_name`, `management_cluster_storage_pool` |
+| `k8s_lab_internal_network_name` | str | `capi-int` | LXD bridge of the management cluster's nodes and of the bootstrap instance (their eth0). | `bootstrap_network`, `lxd_network_name`, `management_cluster_network` |
+| `k8s_lab_internal_ipv4_address` | str | `10.77.0.1/24` | Gateway address and prefix of the management cluster's network, IPv4; CAPN reaches the LXD API there. | `capn_identity_lxd_address`, `lxd_network_ipv4_address` |
+| `k8s_lab_cluster_networks` | dict | `{'capi-default': {'ipv4_address': '10.78.0.1/24', 'ipv6_address': 'fd42:78:1::1/64'}, 'capi-vm': {'ipv4_address': '10.79.0.1/24', 'ipv6_address': 'fd42:79:1::1/64'}, 'capi-second': {'ipv4_address': '10.80.0.1/24', 'ipv6_address': 'fd42:80:1::1/64'}}` | The internal networks of the workload clusters, one per cluster and isolated from each other: `<name>: {ipv4_address: <gateway>/<prefix>, ipv6_address: <gateway>/64}`, optionally `ipv4_dhcp_ranges`. The name (2-15 characters) is the LXD bridge and what a cluster root names as `network`. | `lxd_cluster_networks`, `management_cluster_workload_networks` |
 | `k8s_lab_api_listen_address` | str | `0.0.0.0` | IPv4 address of the host the published API servers listen on; restrict it on a host with a public address. | `bootstrap_api_listen_address`, `management_cluster_api_listen_address` |
 | `k8s_lab_kubernetes_version` | str | `v1.37.0` | Kubernetes version of the management cluster; must have an image on the CAPN image server. | `management_cluster_kubernetes_version` |
 | `k8s_lab_k3s_version` | str | `v1.37.2+k3s1` | k3s release of the bootstrap cluster, for example v1.37.2+k3s1. | `host_k3s_version` |
@@ -73,9 +77,10 @@ Terraform roots receive the management side's values through the handoff
 file `handoff.json` in `k8s_lab_artifacts_dir` (written by `management_cluster`,
 input `management_cluster_handoff_path`), read with `jsondecode(file())`:
 `lxd_host_address`, `cluster_namespace`, `infrastructure_secret_name` (from the
-common variables of the same meaning), `mgmt_kubeconfig_path` and
-`external_ipv6_prefix` (from `management_cluster_external_ipv6_prefix`: the
-external network is the host's, the same for every cluster). Workload cluster
+common variables of the same meaning), `mgmt_kubeconfig_path`,
+`storage_pool_name` (`k8s_lab_storage_pool_name`), `cluster_networks`
+(`k8s_lab_cluster_networks`) and `vm_supported` (what LXD
+reports about the host). Workload cluster
 values belong to each Terraform root.
 
 ## Published facts
@@ -102,8 +107,6 @@ entry point of `management_cluster` act through `k8s_lab_management_kubeconfig_r
 | Input | Role | Reference value | Meaning |
 |---|---|---|---|
 | `lxd_storage_source` | `lxd` | `/dev/disk/by-id/virtio-k8slab-lxdpool` | Block device of the btrfs pool, preferably a /dev/disk/by-id path. LXD formats it; it must not be mounted. The pool keeps this device for its whole life. |
-| `lxd_uplink_interface` | `lxd` | `ext6-ra` | Host interface bridged to the external network (node eth1). It loses its own addresses, so it must not be the interface of the default route. |
-| `management_cluster_external_ipv6_prefix` | `management_cluster` | `2001:db8:42:100::/64` | The external IPv6 network of the nodes' eth1, `<prefix>/<length>`; NodePorts answer only there. |
 | `management_cluster_metallb_vip_range_v6` | `management_cluster` | `2001:db8:42:100::200-2001:db8:42:100::2ff` | IPv6 VIP range on the external network, `<first>-<last>`. |
 <!-- end generated -->
 

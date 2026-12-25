@@ -1,0 +1,4 @@
+# Values for offline `helm lint` / `helm template` in `make check`.
+webAddress: "2001:db8:42:100::3f0"
+storeAddress: "2001:db8:42:100::3f1"
+storage: true

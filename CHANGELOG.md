@@ -11,6 +11,81 @@ copy of the section here (no rewriting, no expansion).
 
 ---
 
+## [Unreleased]
+
+### Added
+
+- **Virtual machines as nodes** of a workload cluster (`node_type`), the control
+  plane included, next to unprivileged containers; sizes for every node
+  (`cpu`, `memory_gib`, `disk_gib`), limits on `mgmt-1`'s nodes.
+- **Cilium** as the CNI of clusters of virtual machines (`cni`), in place of
+  kube-proxy; Gate B in a chart of its own (`cni-gate`), the same for every CNI, with
+  a NetworkPolicy check.
+- **Worker groups** (`worker_groups`): machines of one size, one MachineDeployment
+  each, optionally with a disk of the host.
+- **Ceph** through Rook on such disks (`ceph`): block volumes and S3 buckets that
+  survive the replacement of nodes, and Gate C.
+- **The upgrade gate** (`tools/cluster_upgrade.py`, chart `cluster-doctor`), before and
+  after every change of a Kubernetes version or node template, for workload clusters
+  and `mgmt-1`: version, image and add-on support, convergence, platform health, the
+  add-ons' gates, a verified etcd snapshot on the runner; afterwards everything that
+  was healthy is healthy. It cannot be switched off, a pass is good for one attempt, and
+  what a cluster keeps for life (node type, CNI, network, CIDRs) is refused to change.
+- **Health checks**: a single broken worker or control-plane machine is replaced after
+  15 minutes; a host reboot replaces nothing.
+- **Hosts their owner has prepared**: with `lxd_flow_control_snap` and
+  `lxd_flow_control_bridge` off, role `lxd` works with the LXD, bridge and logical
+  volume it finds; a preflight checks the LXD release, the bridge and the internal
+  subnets.
+- **Host ports into a cluster** (`ingress_proxy`, `metallb.pool.internalRangeV4`), off by
+  default.
+- Runbooks *Repair a cluster* and *Ceph*; `K8SLAB_VM_PREFIX` and
+  `K8SLAB_CEPH_DISKS` for the harness.
+- **`examples/example-a`**: a complete deployment repository for one server (Ansible, Terraform,
+  `Makefile`), with `mgmt-1` in containers and a cluster of virtual machines with Calico and Ceph;
+  `make example-up` runs it on the test VM.
+- Virtual machines give memory they free back to the host.
+
+### Changed
+
+- **Clusters are isolated from each other and from the host**: every workload cluster has an
+  internal network of its own (`k8s_lab_cluster_networks`, the required `cluster.network`),
+  only its API server answers `mgmt-1`, and its nodes reach no address of the host. It cannot be switched off. New common variables
+  `k8s_lab_internal_network_name` and `k8s_lab_cluster_networks`.
+- **Pods of different nodes reach each other without a tunnel**, with Calico and with
+  Cilium: routes over the internal network, the full MTU. VXLAN is an option
+  (`pod_routing` of module `workload_addons`, `management_cluster_pod_routing`). Gate B also checks that Pods see each other's own address.
+- **A new external IPv6 prefix replaces no machine**: no template and no kube-proxy
+  setting names it, nor any input or the handoff.
+- **`eth1` serves VIPs and NodePorts only**; the API server, etcd, the kubelet and every
+  other port of a node are closed on it, and the addresses of Pods and Services do not
+  answer a neighbour there. NodePorts answer on every address of a node.
+- **Module `workload_cluster`**: inputs `management` (the handoff), `cluster` with
+  `control_plane` and `worker_groups`, and the required `backup_dir`; an apply that
+  changes the version or a template returns when the rollout is over and checked.
+- **LXD's API listens on every address of the host**; the host's firewall decides who
+  reaches it. New common variables `k8s_lab_internal_ipv4_address` and
+  `k8s_lab_storage_pool_name`.
+- An add-on root stops while the cluster's API does not answer, instead of planning to
+  create every release again.
+- `helm rollback` of a class release is no longer a documented way: it passes by the gate.
+
+- **One Molecule scenario per property** in place of `e2e-local`: `management`, `workload-lxc`,
+  `workload-vm`, `routing`, `isolation`, `day2`, `ceph`, `upgrade`, `upgrade-ceph`, `repair`, `reboot`,
+  `substrate-prepared`; `make test-<scenario>`, `make test-all`. The test clusters share one pair of
+  Terraform roots.
+- **Nodes no longer upgrade their own packages**: new ones come with a new node image.
+
+### Fixed
+
+- systemd-networkd deleted the routes Calico had set whenever it configured `eth0` again.
+- Pods had no IPv6 between nodes after `pod_routing` of a live cluster with Calico went to `tunnel`.
+- Calico could take the nodes' external IPv6 address for its tunnels; it uses the
+  kubelet's addresses.
+- LXD 6.10.2 and 6.10.3, which create no container from CAPN's images
+  (canonical/lxd#19692), are refused by the preflight; the reference values take
+  `6/candidate` until 6.10.4 is stable.
+
 ## [2.0.0] — 2026-11-16
 
 Kubernetes clusters on one Debian or Ubuntu host, managed by

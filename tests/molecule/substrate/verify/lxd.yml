@@ -7,11 +7,11 @@
   register: _verify_lxd_snap
   changed_when: false
 
-- name: "Verify | substrate | lxd | lxd tracks its channel, automatic refreshes held"
+- name: "Verify | substrate | lxd | lxd tracks its channel; refreshes held unless the owner runs LXD"
   ansible.builtin.assert:
     that:
       - _columns[3] == _verify_substrate_baseline.snap_channel
-      - "'held' in _columns[5].split(',')"
+      - "('held' in _columns[5].split(',')) != (harness_owner_lxd_channel is defined)"
     fail_msg: "snap list lxd: {{ _columns }}"
   vars:
     _columns: "{{ (_verify_lxd_snap.stdout_lines | last).split() }}"
@@ -34,7 +34,7 @@
   become: true
 
 # Capacity means the pool's filesystem is mounted, not only declared.
-- name: "Verify | substrate | lxd | restricted project, btrfs pool, managed dual-stack network, listener on its gateway"
+- name: "Verify | substrate | lxd | restricted project, btrfs pool, managed dual-stack network, listener on every address"
   ansible.builtin.assert:
     that:
       - _project.restricted == 'true' and _project['restricted.containers.privilege'] == 'unprivileged'
@@ -44,7 +44,7 @@
       - _results[4].json.metadata.space.total | int > 0
       - _network.managed and _network.type == 'bridge' and _state.state == 'up'
       - _gateways | map(attribute='family') | sort == ['inet', 'inet6']
-      - _results[0].json.metadata.config['core.https_address'] == _ipv4 ~ ':' ~ _verify_substrate_baseline.listener_port
+      - _results[0].json.metadata.config['core.https_address'] == '[::]:' ~ _verify_substrate_baseline.listener_port
     fail_msg: >-
       project {{ _project }}; pool {{ _pool.status }}/{{ _pool.driver }}/{{ _pool.config }};
       network {{ _network.type }}/{{ _state.state }}/{{ _gateways }};
@@ -56,19 +56,78 @@
     _network: "{{ _results[5].json.metadata }}"
     _state: "{{ _results[6].json.metadata }}"
     _gateways: "{{ _state.addresses | rejectattr('scope', 'eq', 'link') | list }}"
-    _ipv4: "{{ _gateways | selectattr('family', 'eq', 'inet') | map(attribute='address') | first }}"
 
+- name: "Verify | substrate | lxd | read the workload clusters' networks"
+  ansible.builtin.uri:
+    url: "http://localhost/1.0/networks/{{ item.key }}"
+    unix_socket: "{{ _lxd_socket }}"
+  loop: "{{ k8s_lab_cluster_networks | dict2items }}"
+  register: _verify_lxd_cluster_networks
+  become: true
+
+- name: "Verify | substrate | lxd | each is a bridge of its own that refuses what its ACL does not allow"
+  ansible.builtin.assert:
+    that:
+      - _config['ipv4.address'] == item.item.value.ipv4_address and _config['ipv6.address'] == item.item.value.ipv6_address
+      - _config['security.acls'] == item.item.key and _config['security.acls.default.ingress.action'] == 'reject'
+    fail_msg: "{{ item.item.key }}: {{ _config }}"
+    quiet: true
+  loop: "{{ _verify_lxd_cluster_networks.results }}"
+  loop_control:
+    label: "{{ item.item.key }}"
+  vars:
+    _config: "{{ item.json.metadata.config }}"
+
+# The internal gateway is CAPN's address; the host's own is where an owner's
+# listener was before the role widened it.
 - name: "Verify | substrate | lxd | the listener accepts connections"
   ansible.builtin.wait_for:
-    host: "{{ _verify_lxd_api.results[0].json.metadata.config['core.https_address'] | split(':') | first }}"
+    host: "{{ item }}"
     port: "{{ _verify_substrate_baseline.listener_port }}"
     timeout: 10
+  loop: ["{{ k8s_lab_internal_ipv4_address | split('/') | first }}", "{{ ansible_facts['default_ipv4']['address'] }}"]
+
+- name: "Verify | substrate | lxd | networkd files of the external bridge"
+  ansible.builtin.find:
+    paths: /etc/systemd/network
+    patterns: "3[01]-{{ _verify_substrate_baseline.bridge }}*"
+  register: _verify_lxd_networkd
+  failed_when: (_verify_lxd_networkd.matched == 0) != (harness_owner_lxd_channel is defined)
+
+# Fixed here: the refusals below override the inputs these names derive from.
+- name: "Verify | substrate | lxd | names of the bridge and the network"
+  ansible.builtin.set_fact:
+    _verify_lxd_names: {bridge: "{{ _verify_substrate_baseline.bridge }}", network: "{{ _verify_substrate_baseline.network }}"}
+
+# Each refusal names its cause and comes before anything is created. With the
+# reference values only: extra vars would win over the inputs set here.
+- name: "Verify | substrate | lxd | the preflight refuses what the nodes cannot run on"
+  ansible.builtin.include_tasks: preflight-refusal.yml
+  when: lxd_bridge_name is not defined
+  loop:
+    - {what: "a bridge that does not exist", vars: {lxd_bridge_name: "k8s-lab-none"}, message: "is not a bridge of this host"}
+    - {what: "an old LXD", vars: {_lxd_minimum_version: "99.0"}, message: "the roles need 99.0 or later"}
+    - what: "a subnet the host routes"
+      vars: {lxd_network_name: "k8s-lab-none", lxd_network_ipv4_address: "{{ ansible_facts['default_ipv4']['address'] }}/24"}
+      message: "overlaps a route of this host"
+    - what: "two networks with one subnet"
+      vars: {lxd_cluster_networks: {k8s-lab-one: {ipv4_address: "{{ k8s_lab_internal_ipv4_address }}", ipv6_address: "fd42:99:1::1/64"}}}
+      message: "overlaps k8s-lab-one"
+    - what: "a network name no bridge can have"
+      vars: {lxd_cluster_networks: {k8s-lab-network-too-long: {ipv4_address: "10.99.0.1/24", ipv6_address: "fd42:99:1::1/64"}}}
+      message: "an internal network has a name of its own"
+    - what: "leases outside of the subnet"
+      vars: {lxd_cluster_networks: {k8s-lab-one: {ipv4_address: "10.99.0.1/28", ipv6_address: "fd42:99:1::1/64"}}}
+      message: "the DHCP range 10.99.0.2-10.99.0.199 is not in"
+  loop_control:
+    loop_var: _refusal
+    label: "{{ _refusal.what }}"
 
 # No MLD querier on this L2 segment: with snooping on, router advertisements stop reaching the nodes.
 - name: "Verify | substrate | lxd | read the external bridge and its uplink port"
   ansible.builtin.slurp:
     src: "/sys/class/net/{{ _verify_substrate_baseline.bridge }}/{{ item }}"
-  loop: [operstate, bridge/multicast_snooping, "brif/{{ lxd_uplink_interface }}/state"]
+  loop: [operstate, bridge/multicast_snooping, "brif/{{ harness_ext6_uplink }}/state"]
   register: _verify_lxd_bridge
 
 - name: "Verify | substrate | lxd | the bridge is up, floods multicast and forwards on its uplink"

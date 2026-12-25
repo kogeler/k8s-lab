@@ -13,6 +13,12 @@ k8s_lab_management_cluster_name: "mgmt-alt"
 k8s_lab_bootstrap_instance_name: "k8s-alt-boot"
 k8s_lab_cluster_namespace: "k8s-alt-clusters"
 k8s_lab_infrastructure_secret_name: "k8s-alt-identity"
+k8s_lab_storage_pool_name: "k8s-alt-pool"
+k8s_lab_internal_network_name: "k8salt-int"
+k8s_lab_internal_ipv4_address: "10.88.0.1/24"
+k8s_lab_cluster_networks:
+  k8salt-one: {ipv4_address: "10.89.0.1/24", ipv6_address: "fd42:89:1::1/64"}
+  k8salt-two: {ipv4_address: "10.90.0.1/23", ipv6_address: "fd42:90:1::1/64", ipv4_dhcp_ranges: "10.90.0.50-10.90.0.99"}
 # One address instead of all of them.
 k8s_lab_api_listen_address: "{{ ansible_facts['default_ipv4']['address'] }}"
 k8s_lab_artifacts_dir: "{{ harness_repo_root }}/.artifacts/alt"
@@ -23,9 +29,6 @@ lxd_uplink_interface: "ext6-alt"
 lxd_bridge_name: "br-alt6"
 lxd_bridge_mtu: 1450
 # lxd_storage_source: the host has one pool disk.
-lxd_storage_pool_name: "k8s-alt-pool"
-lxd_network_name: "k8salt-int"
-lxd_network_ipv4_address: "10.88.0.1/24"
 lxd_network_ipv6_address: "fd42:88:1::1/64"
 lxd_network_dhcp_expiry: "72h"
 lxd_listener_port: 9443
@@ -34,10 +37,11 @@ bootstrap_pod_cidrs: ["10.52.0.0/16", "fd42:88:42::/56"]
 bootstrap_service_cidrs: ["10.53.0.0/16", "fd42:88:43::/112"]
 bootstrap_cluster_dns: ["10.53.0.10", "fd42:88:43::a"]
 
-management_cluster_external_ipv6_prefix: "2001:db8:88:100::/64"
 management_cluster_metallb_vip_range_v6: "2001:db8:88:100::200-2001:db8:88:100::2ff"
 
 # ---- Harness -----------------------------------------------------------------
 
-# The client off the external link is in another prefix too.
+# The external prefix the VIP range above is in, and the off-link client's.
+harness_ext6_uplink: "ext6-alt"
+harness_ext6_prefix: "2001:db8:88:100::/64"
 harness_offlink_ipv6_prefix: "2001:db8:89:200::/64"

@@ -1,0 +1,10 @@
+---
+# A minor version under load: what the gate refuses, a workload cluster of containers, then
+# mgmt-1. Needs a test host whose mgmt-1 is one version behind: a fresh one.
+scenario:
+  test_sequence:
+    - create
+    - prepare
+    - converge
+    - verify
+    - destroy

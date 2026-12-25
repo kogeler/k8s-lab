@@ -1,0 +1,19 @@
+---
+# mgmt-1's role alone, on the host as it is, with the inputs the caller sets.
+- name: "Management | role | the state"
+  ansible.builtin.include_role:
+    name: management_cluster
+    tasks_from: state
+    apply:
+      become: true
+
+- name: "Management | role | converge mgmt-1"
+  ansible.builtin.include_role:
+    name: management_cluster
+    apply:
+      become: true
+
+# The role runs once per managing API in a play.
+- name: "Management | role | let it run again"
+  ansible.builtin.set_fact:
+    _management_cluster_converged_for: ""

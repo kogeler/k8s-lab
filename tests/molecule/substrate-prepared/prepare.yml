@@ -1,0 +1,25 @@
+---
+- name: "Prepare | substrate-prepared | the owner"
+  hosts: all
+  gather_facts: true
+  become: true
+  tasks:
+    - name: "Prepare | substrate-prepared | LXD, the bridge, the volume"
+      ansible.builtin.include_tasks: ../shared/tasks/owner.yml
+
+    # What the roles must leave as it is; verify.yml takes it again.
+    - name: "Prepare | substrate-prepared | what is the owner's"
+      ansible.builtin.script:
+        cmd: files/owned.sh {{ lxd_bridge_name }}
+      register: _owner_before
+      changed_when: false
+
+    - name: "Prepare | substrate-prepared | remember it"
+      ansible.builtin.copy:
+        dest: /var/lib/k8slab-owned.txt
+        content: "{{ _owner_before.stdout }}"
+        mode: "0600"
+        force: false
+
+- name: "Prepare | substrate-prepared | harness"
+  ansible.builtin.import_playbook: ../shared/prepare.yml

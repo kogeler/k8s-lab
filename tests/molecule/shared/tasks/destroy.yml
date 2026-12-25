@@ -1,0 +1,77 @@
+---
+# Remove test cluster `_name`, both roots, and see that nothing of it is left.
+- name: "Workload | describe | {{ _name }}"
+  ansible.builtin.include_tasks: describe.yml
+
+# The client of load/ has nobody left to ask.
+- name: "Workload | stop its client | {{ _name }}"
+  ansible.builtin.command:
+    argv: [systemctl, stop, k8slab-upgrade-client]
+  changed_when: false
+  failed_when: false
+  become: true
+
+- name: "Workload | destroy the add-on root | {{ _name }}"
+  ansible.builtin.command:
+    argv: "{{ ['terraform', '-chdir=' ~ _roots ~ '/addons', 'destroy', '-auto-approve'] + _c.args.addons }}"
+  environment: "{{ _c.env }}"
+  changed_when: true
+  delegate_to: localhost
+
+- name: "Workload | destroy the cluster root | {{ _name }}"
+  ansible.builtin.command:
+    argv: "{{ ['terraform', '-chdir=' ~ _roots ~ '/cluster', 'destroy', '-auto-approve'] + _c.args.cluster }}"
+  environment: "{{ _c.env }}"
+  changed_when: true
+  delegate_to: localhost
+
+- name: "Workload | no Cluster API object of it left on mgmt-1 | {{ _name }}"
+  kubernetes.core.k8s_info:
+    kubeconfig: "{{ _mgmt_kubeconfig }}"
+    api_version: "{{ item.api_version }}"
+    kind: "{{ item.kind }}"
+    namespace: "{{ _capi_namespace }}"
+  register: _workload_left
+  retries: 30
+  delay: 10
+  until: _workload_left.resources | map(attribute='metadata.name') | select('match', '^' ~ _name ~ '(-|$)') | list == []
+  loop: "{{ _capi_kinds + [{'api_version': 'cluster.x-k8s.io/v1beta2', 'kind': 'ClusterClass'}] }}"
+  loop_control: {label: "{{ item.kind }}"}
+  delegate_to: localhost
+  vars:
+    ansible_python_interpreter: "{{ ansible_playbook_python }}"
+
+- name: "Workload | no release of it left on mgmt-1 | {{ _name }}"
+  ansible.builtin.command:
+    argv: [helm, list, --namespace, "{{ _capi_namespace }}", --kubeconfig, "{{ _mgmt_kubeconfig }}", --output, json]
+  register: _workload_releases
+  changed_when: false
+  failed_when: _workload_releases.stdout | from_json | map(attribute='name') | select('match', '^' ~ _name ~ '(-|$)') | list != []
+  delegate_to: localhost
+
+- name: "Workload | no instance of it left in LXD | {{ _name }}"
+  ansible.builtin.uri:
+    url: "http://localhost/1.0/instances?project={{ k8s_lab_project_name }}"
+    unix_socket: /var/snap/lxd/common/lxd/unix.socket
+  register: _workload_instances
+  retries: 30
+  delay: 10
+  until: _workload_instances.json.metadata | map('basename') | select('match', '^' ~ _name ~ '(-|$)') | list == []
+  become: true
+
+# Terraform refuses to delete a workspace whose state still holds something.
+- name: "Workload | remove its workspaces | {{ _name }}"
+  ansible.builtin.shell:
+    cmd: |
+      set -eu
+      terraform -chdir={{ _roots }}/{{ item }} workspace select -no-color default
+      terraform -chdir={{ _roots }}/{{ item }} workspace delete -no-color {{ _name }}
+  changed_when: true
+  loop: [cluster, addons]
+  delegate_to: localhost
+
+- name: "Workload | remove its kubeconfig | {{ _name }}"
+  ansible.builtin.file:
+    path: "{{ _c.kubeconfig }}"
+    state: absent
+  delegate_to: localhost

@@ -5,7 +5,7 @@
     snap_url: "unix:{{ _bootstrap_lxd_socket }}"
     project: "{{ bootstrap_project }}"
     name: "{{ bootstrap_instance_name }}"
-    profiles: [capi-base, capi-bootstrap]
+    profiles: [capi-base, "capi-net-{{ bootstrap_network }}", capi-bootstrap]
     source:
       type: image
       mode: pull

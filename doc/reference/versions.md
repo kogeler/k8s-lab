@@ -14,12 +14,22 @@ Every version the project pins, read from the file that pins it. Binaries the ho
 | CAPN | `v0.9.1` | `tests/playbooks/group_vars/all.yml` |
 | LXD snap channel | `6/stable` | `ansible/roles/lxd/defaults/main.yml` |
 | tigera-operator chart | `v3.33.1` | `charts/cni-calico/Chart.yaml` |
+| cilium chart | `1.20.6` | `charts/cni-cilium/Chart.yaml` |
 | metallb chart | `0.16.2` | `charts/metallb/Chart.yaml` |
+| rook-ceph-cluster chart | `v1.21.5` | `charts/rook-cluster/Chart.yaml` |
+| ceph-csi-drivers chart | `1.1.1` | `charts/rook-cluster/Chart.yaml` |
+| rook-ceph chart | `v1.21.5` | `charts/rook-operator/Chart.yaml` |
 | image `python` | `3.14.10-alpine3.24 (by digest)` | `charts/capi-workload-cluster/values.yaml` |
 | image `registry.k8s.io/kubectl` | `v1.37.2 (by digest)` | `charts/capi-workload-cluster/values.yaml` |
-| image `registry.k8s.io/e2e-test-images/agnhost` | `2.66.1 (by digest)` | `charts/cni-calico-config/values.yaml` |
+| image `python` | `3.14.10-alpine3.24 (by digest)` | `charts/cluster-doctor/values.yaml` |
 | image `registry.k8s.io/kubectl` | `v1.37.2 (by digest)` | `charts/cni-calico-config/values.yaml` |
+| image `registry.k8s.io/kubectl` | `v1.37.2 (by digest)` | `charts/cni-cilium/values.yaml` |
+| image `registry.k8s.io/e2e-test-images/agnhost` | `2.66.1 (by digest)` | `charts/cni-gate/values.yaml` |
+| image `registry.k8s.io/kubectl` | `v1.37.2 (by digest)` | `charts/cni-gate/values.yaml` |
 | image `registry.k8s.io/e2e-test-images/agnhost` | `2.66.1 (by digest)` | `charts/metallb-config/values.yaml` |
+| image `python` | `3.14.10-alpine3.24 (by digest)` | `charts/rook-cluster/values.yaml` |
+| image `python` | `3.14.10-alpine3.24 (by digest)` | `charts/rook-cluster/values.yaml` |
+| Terraform provider `hashicorp/external` | `2.4.2` | fixture `.terraform.lock.hcl` |
 | Terraform provider `hashicorp/helm` | `3.3.0` | fixture `.terraform.lock.hcl` |
 | Terraform provider `hashicorp/kubernetes` | `3.5.0` | fixture `.terraform.lock.hcl` |
 | uv (runner) | `0.13.8` | `.tool-versions` |

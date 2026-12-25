@@ -1,4 +1,4 @@
-# Backup and disaster recovery of `mgmt-1`
+# Backup and disaster recovery
 
 `mgmt-1` holds every Cluster API object — its own and every workload
 cluster's. Losing its etcd loses the management of every cluster, while their
@@ -20,6 +20,12 @@ nodes keep running.
 | etcd snapshot of each workload cluster | its control-plane node | the workloads' own state |
 | Terraform state of every root | its backend | what Terraform owns; without it a root re-creates what exists |
 | Playbook, inventory, `group_vars`, Terraform roots | the deployment's repository | everything else is rebuilt from them |
+
+Before every upgrade the [upgrade gate](../architecture.md#upgrades) saves the
+cluster's etcd to the runner by itself (`backup_dir` of a cluster root,
+`management_cluster_backup_dir` for `mgmt-1`), and the role a copy of the
+Cluster API objects to `<k8s_lab_opt_root>/backup/`. This runbook is for every
+other day.
 
 All of it is secret material (keys, CAs, admin credentials): keep it
 encrypted and off the host.
@@ -116,9 +122,57 @@ mv $M /etc/kubernetes/manifests/etcd.yaml
 The API answers again within two minutes. Then run `<playbook>` and apply
 every add-on root; remove `member.k8s-lab-old` and `restore-src.db` from the
 node. A `mgmt-1` with three control-plane machines keeps working while one
-member is lost (two of three keep the quorum); no health check replaces the
-broken machine by itself: deleting its Machine makes Kubeadm Control Plane
-remove the member and create a replacement (not exercised).
+member is lost (two of three keep the quorum); a health check replaces the
+broken machine after 15 minutes, and deleting its Machine makes Kubeadm Control Plane
+remove the member and create a replacement at once.
+
+## Recovery — a workload cluster without quorum
+
+Two of three control-plane nodes are lost for good, or etcd is corrupt on all of them;
+one control-plane node still starts. The snapshot is the gate's
+(`<backup_dir>/<cluster>/<time>-<from>-<to>/etcd.db` on the runner) or one of your own. The
+cluster goes back to that moment: every object written since is gone, data on volumes stays.
+Take a snapshot of the Kubernetes version the node runs, that is, not one from before
+an upgrade that has replaced the control plane since.
+
+1. Stop Cluster API from acting on the cluster, and every other control-plane node
+   (runner, then host):
+
+   ```bash
+   kubectl --kubeconfig $MGMT -n $NS patch cluster <cluster> --type merge -p '{"spec": {"paused": true}}'
+   ```
+
+   ```bash
+   lxc stop --force --project $PROJECT <each other control-plane node>
+   ```
+
+2. On the node that is left, restore as for `mgmt-1` above, from pushing the snapshot
+   to `/var/lib/etcd/restore-src.db` to the last command: etcd comes back as a single
+   member.
+3. The API answers within a minute (runner, `KC` the cluster's kubeconfig). A worker made after
+   the snapshot is not in it, and its kubelet registers only when it starts; a node
+   that was replaced since is listed again. Compare with the Machines, restart the kubelets
+   of the ones missing (host), delete the ones that no longer exist:
+
+   ```bash
+   kubectl --kubeconfig $KC get nodes
+   kubectl --kubeconfig $MGMT -n $NS get machines -l cluster.x-k8s.io/cluster-name=<cluster>
+   lxc exec --project $PROJECT <missing worker> -- systemctl restart kubelet      # host
+   kubectl --kubeconfig $KC delete node <node without a Machine>
+   ```
+
+4. Give the cluster back, without the lost machines; Kubeadm Control Plane makes new ones,
+   which join the restored member. Cluster API waits five minutes for the Pods of a node that
+   does not answer:
+
+   ```bash
+   kubectl --kubeconfig $MGMT -n $NS delete machine <each other control-plane machine> --wait=false
+   kubectl --kubeconfig $MGMT -n $NS patch cluster <cluster> --type merge -p '{"spec": {"paused": false}}'
+   helm test <cluster> -n $NS --kubeconfig $MGMT --timeout 30m
+   ```
+
+5. Apply both roots. With Ceph, `ceph status` first: its monitors kept their own state, and
+   the operator puts its objects right.
 
 ## Recovery — host material lost
 
@@ -160,4 +214,12 @@ and restored on the node — the API answered again 112 s after etcd was
 stopped, one member with a new ID, the ConfigMap gone (rolled back to the
 snapshot), every node `Ready`. Host-material recovery exercised for
 `mgmt.kubeconfig` ([kubeconfig.md](kubeconfig.md)). Not exercised: the loss of
-`mgmt-1` as a whole, and the loss of one member of three.
+`mgmt-1` as a whole.
+
+2026-12-25, harness, `lab-default` (3 + 2) from a snapshot the upgrade gate had taken, both workers
+replaced since: two control-plane nodes stopped by force, no quorum; the third restored as
+above. The API answered 41 s after etcd was started again; a ConfigMap written after the snapshot
+was gone; both workers registered once their kubelets were restarted; the first lost
+machine was gone within a minute, the second after the five minutes; the replacements were
+Ready 7 minutes after the cluster was given back. Three members, `cluster-doctor` and the
+convergence check passed, the application ran. Not exercised with Ceph.
