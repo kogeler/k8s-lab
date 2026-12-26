@@ -3,5 +3,7 @@ webAddress: ""
 storeAddress: ""
 # A StatefulSet on the default StorageClass and a bucket of `ceph-bucket`.
 storage: false
+# With it: Pods with a volume each, on a node each.
+holders: 0
 image: "python:3.14.10-alpine3.24@sha256:5862d971d1f0ae26b258cefa4e893556b1d3aba81bd2ff30888704ad378bab67"
 webImage: "registry.k8s.io/e2e-test-images/agnhost:2.66.1@sha256:6e2eef87d0dc77e070a7549bc5fdfa290c0fefe3359eb33c2ad1eda692fe66a4"

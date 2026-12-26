@@ -4,11 +4,11 @@
 # volume's path is such a link, and allowing /dev would allow every disk. So the
 # named devices, and only they, get nodes in a directory of their own, made again
 # at every boot before LXD starts.
-- name: "lxd | disks | the devices, and the pool's"
+- name: "lxd | disks | the devices, and the node pool's"
   ansible.builtin.stat:
     path: "{{ item }}"
     follow: true
-  loop: "{{ (lxd_disk_sources.values() | list) + [lxd_storage_source] }}"
+  loop: "{{ (lxd_disk_sources.values() | list) + lxd_pool.devices }}"
   register: _lxd_disks_stat
 
 # `device_type` is the device's number: two paths of one device have the same.
@@ -18,15 +18,15 @@
       - lxd_disk_sources | reject('match', '^[a-z0-9]([-a-z0-9]*[a-z0-9])?$') | list == []
       - _own | selectattr('stat.exists') | selectattr('stat.isblk') | list | length == lxd_disk_sources | length
       - _numbers | unique | length == _numbers | length
-      - not _pool.stat.exists or _pool.stat.device_type not in _numbers
+      - _pool | selectattr('stat.exists') | map(attribute='stat.device_type') | intersect(_numbers) == []
     fail_msg: >-
-      lxd_disk_sources names something that is not a block device, one device twice, the pool's
-      device, or has a name that is not lower-case letters, digits and dashes: {{ lxd_disk_sources }}
+      lxd_disk_sources names something that is not a block device, one device twice, a device of the
+      node pool, or has a name that is not lower-case letters, digits and dashes: {{ lxd_disk_sources }}
     quiet: true
   when: lxd_disk_sources | length > 0
   vars:
-    _own: "{{ _lxd_disks_stat.results[:-1] }}"
-    _pool: "{{ _lxd_disks_stat.results | last }}"
+    _own: "{{ _lxd_disks_stat.results[: lxd_disk_sources | length] }}"
+    _pool: "{{ _lxd_disks_stat.results[lxd_disk_sources | length :] }}"
     _numbers: "{{ _own | selectattr('stat.exists') | map(attribute='stat.device_type') | list }}"
 
 - name: "lxd | disks | what the host uses of them"
@@ -85,7 +85,7 @@
   when: lxd_disk_sources | length > 0
   vars:
     _made: "{{ _lxd_disks_nodes.results | map(attribute='stat.device_type', default=0) | list }}"
-    _wanted: "{{ _lxd_disks_stat.results[:-1] | map(attribute='stat.device_type', default=0) | list }}"
+    _wanted: "{{ _lxd_disks_stat.results[: lxd_disk_sources | length] | map(attribute='stat.device_type', default=0) | list }}"
 
 - name: "lxd | disks | no unit without disks"
   when: lxd_disk_sources | length == 0

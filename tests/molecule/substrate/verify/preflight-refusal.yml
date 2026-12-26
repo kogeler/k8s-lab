@@ -12,6 +12,7 @@
         lxd_network_name: "{{ _refusal.vars.lxd_network_name | default(_verify_lxd_names.network) }}"
         lxd_network_ipv4_address: "{{ _refusal.vars.lxd_network_ipv4_address | default(k8s_lab_internal_ipv4_address) }}"
         lxd_cluster_networks: "{{ _refusal.vars.lxd_cluster_networks | default(k8s_lab_cluster_networks) }}"
+        lxd_pool: "{{ _refusal.vars.lxd_pool | default(_verify_lxd_names.pool) }}"
         _lxd_minimum_version: "{{ _refusal.vars._lxd_minimum_version | default('6.10') }}"
 
     - name: "Verify | substrate | lxd | refusal | it should have refused"

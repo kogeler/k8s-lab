@@ -88,7 +88,8 @@ routes to the other nodes' Pods): by default it deletes all it was not told abou
 whenever it configures the interface again. It cannot keep the IPv4 routes when it
 takes eth0's address away for a moment, as a restart in a virtual machine or
 `networkctl reconfigure` does: the kernel drops them with the address, and the CNI
-sets them again within a minute and a half.
+sets them again: Calico within 90 seconds, Cilium in one to three minutes, later the
+more nodes there are.
 
 A node does not upgrade its own packages, which the image would do every day at a time
 of its own: a new systemd restarts systemd-networkd, a new containerd its Pods. New
@@ -289,8 +290,27 @@ same sysctls.
 {{- end -}}
 
 {{/*
+What the disks of a virtual machine are on (argument: list $ and the medium of the host
+disk, empty without one). QEMU does not say, and Linux then takes a disk for a rotating one.
+*/}}
+{{- define "capi-cluster-class.diskFiles" -}}
+{{- $root := index . 0 -}}
+{{- if eq $root.Values.nodeType "virtual-machine" -}}
+- path: /etc/udev/rules.d/61-k8s-lab-disks.rules
+  owner: root:root
+  permissions: "0644"
+  content: |
+    {{- range $disk, $media := dict "root" $root.Values.rootDiskMedia "ceph" (index . 1) }}
+    {{- with $media }}
+    ACTION!="remove", SUBSYSTEM=="block", ENV{DEVTYPE}=="disk", ENV{ID_SERIAL}=="*_lxd_{{ $disk }}", ATTR{queue/rotational}="{{ ternary "1" "0" (eq . "hdd") }}"
+    {{- end }}
+    {{- end }}
+{{- end -}}
+{{- end -}}
+
+{{/*
 Commands every node runs before kubeadm, then the extras (argument: list $ and
-the extras): a virtual machine loads its modules and sysctls; restart systemd-networkd (it reads networkd.conf only when it starts; the
+the extras): a virtual machine loads its modules and sysctls and learns what its disks are; restart systemd-networkd (it reads networkd.conf only when it starts; the
 eth0 lease and the eth1 addresses come back within seconds, and the address
 loop below waits for them), load the eth1 rules (the unit also runs at every
 boot, before the kubelet), then give the kubelet both global eth0 addresses,
@@ -300,6 +320,7 @@ of the CAPN image reads KUBELET_EXTRA_ARGS from /etc/sysconfig/kubelet.
 {{- define "capi-cluster-class.nodeCommands" -}}
 {{- if eq (index . 0).Values.nodeType "virtual-machine" }}
 - systemctl restart systemd-modules-load && sysctl --system
+- udevadm control --reload && udevadm trigger --settle --subsystem-match=block
 {{- end }}
 - systemctl restart systemd-networkd
 - systemctl daemon-reload
@@ -332,22 +353,22 @@ fingerprint: {{ . | quote }}
 {{/*
 Spec of a machine template. Argument: list $ and the machine class: its
 `profile`, `flavor`, `diskGiB`, `hostDisk`, `image`, `profilesExtra`,
-`devicesExtra`. The capi-* profiles come from the lxd role. The disk size and a
-host disk are a virtual machine's: a container's root is a directory of the pool.
+`devicesExtra`. The capi-* profiles come from the lxd role. The root disk is a
+volume of its own in the node pool, of that size; a host disk is a virtual machine's.
 /dev/k8s-lab holds the devices the host's owner released (lxd_disk_sources).
+io.cache=none: LXD opens a block device that is not from its pools as "unsafe", in the host's
+page cache and deaf to the guest's flushes, so a power cut would take what Ceph has confirmed.
 */}}
 {{- define "capi-cluster-class.machine" -}}
 {{- $root := index . 0 -}}
 {{- $m := index . 1 -}}
 {{- $vm := eq $root.Values.nodeType "virtual-machine" -}}
-{{- $devices := list -}}
-{{- if $vm -}}
-{{- $devices = append $devices (printf "root,type=disk,path=/,pool=%s,size=%dGiB" $root.Values.storagePool (int $m.diskGiB)) -}}
-{{- with $m.hostDisk -}}
-{{- $devices = append $devices (printf "ceph,type=disk,source=/dev/k8s-lab/%s" .) -}}
-{{- end -}}
-{{- else if $m.hostDisk -}}
+{{- $devices := list (printf "root,type=disk,path=/,pool=%s,size=%dGiB" $root.Values.storagePool (int $m.diskGiB)) -}}
+{{- if and $m.hostDisk (not $vm) -}}
 {{- fail "a host disk needs nodeType virtual-machine" -}}
+{{- end -}}
+{{- with $m.hostDisk -}}
+{{- $devices = append $devices (printf "ceph,type=disk,source=/dev/k8s-lab/%s,io.cache=none" .) -}}
 {{- end -}}
 {{- $devices = concat $devices ($m.devicesExtra | default list) -}}
 template:
@@ -399,4 +420,14 @@ the Node would stay, NotReady for good.
 {{- define "capi-cluster-class.deletion" -}}
 deletion:
   nodeDeletionTimeoutSeconds: 600
+{{- end -}}
+
+{{- /* Leader election of the control plane's controllers on slow disks; the defaults are 15, 10 and 2 seconds. */}}
+{{- define "capi-cluster-class.patientLeases" -}}
+- name: leader-elect-lease-duration
+  value: "60s"
+- name: leader-elect-renew-deadline
+  value: "40s"
+- name: leader-elect-retry-period
+  value: "5s"
 {{- end -}}

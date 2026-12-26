@@ -10,6 +10,21 @@
   loop: [Cluster, ClusterClass]
   register: _management_cluster_cluster_live
 
+- name: "management-cluster | cluster | the node pool"
+  ansible.builtin.command:
+    argv: [/usr/local/sbin/k8s-lab-pool, status, --json]
+  register: _management_cluster_pool
+  changed_when: false
+  delegate_to: "{{ inventory_hostname }}"
+  become: true
+  vars:
+    ansible_python_interpreter: "{{ ansible_facts['python']['executable'] }}"
+
+- name: "management-cluster | cluster | the node pool has room for it"
+  ansible.builtin.command:
+    argv: "{{ [ansible_playbook_python, _management_cluster_upgrade_tool, 'fits'] + _management_cluster_upgrade_arguments }}"
+  changed_when: false
+
 - name: "management-cluster | cluster | the ClusterClass this run brings"
   kubernetes.core.helm_template:
     chart_ref: "{{ _management_cluster_charts_dir }}/capi-cluster-class"
@@ -98,6 +113,7 @@
       cluster:
         name: "{{ management_cluster_name }}"
         network: "{{ management_cluster_network }}"
+        diskGiB: "{{ _management_cluster_disk_gib | int }}"
       kubernetes:
         version: "{{ management_cluster_kubernetes_version }}"
       topology:

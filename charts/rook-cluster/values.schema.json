@@ -136,7 +136,45 @@
     },
     "ceph-csi-drivers": {
       "type": "object",
-      "description": "Values of the upstream chart."
+      "description": "Values of the upstream chart; what lets a drained node go is fixed.",
+      "required": [
+        "drivers"
+      ],
+      "properties": {
+        "drivers": {
+          "type": "object",
+          "required": [
+            "rbd"
+          ],
+          "properties": {
+            "rbd": {
+              "type": "object",
+              "required": [
+                "controllerPlugin"
+              ],
+              "properties": {
+                "controllerPlugin": {
+                  "type": "object",
+                  "required": [
+                    "tolerations"
+                  ],
+                  "properties": {
+                    "tolerations": {
+                      "const": [
+                        {
+                          "key": "node-role.kubernetes.io/control-plane",
+                          "operator": "Exists",
+                          "effect": "NoSchedule"
+                        }
+                      ]
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
     },
     "daemonFollower": {
       "type": "object",

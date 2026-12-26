@@ -14,6 +14,8 @@ metadata:
     k8s-lab.io/cni: {{ .Values.cluster.cni | quote }}
     # The cluster's own internal network (tools/cluster_upgrade.py).
     k8s-lab.io/network: {{ .Values.cluster.network | quote }}
+    # What the root disks of its instances take at most (tools/cluster_upgrade.py).
+    k8s-lab.io/disk-gib: {{ .Values.cluster.diskGiB | quote }}
     k8s-lab.io/host-disk-groups: {{ .Values.cluster.hostDiskGroups | quote }}
     {{- with .Values.cluster.gate }}
     # What the gate passed last, and which attempt brought it here.

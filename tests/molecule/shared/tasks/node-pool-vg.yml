@@ -1,0 +1,18 @@
+---
+# The volume group of the nodes' thin pool (`lxd_pool`), which the owner of a host
+# makes; the role makes the pool in it.
+- name: "Prepare | node-pool-vg | LVM"
+  ansible.builtin.apt:
+    name: lvm2
+    state: present
+    install_recommends: false
+
+- name: "Prepare | node-pool-vg | the volume group on the pool's disks"
+  ansible.builtin.shell: |
+    set -eu
+    vgs {{ lxd_pool.vg }} >/dev/null 2>&1 && exit 0
+    wipefs --all {{ lxd_pool.devices | join(' ') }}
+    vgcreate {{ lxd_pool.vg }} {{ lxd_pool.devices | join(' ') }}
+    echo created
+  register: _node_pool_vg
+  changed_when: "'created' in _node_pool_vg.stdout"

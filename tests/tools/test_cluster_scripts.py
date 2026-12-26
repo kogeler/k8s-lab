@@ -20,7 +20,8 @@ def load(path, **environment):
 
 
 doctor = load("charts/cluster-doctor/files/doctor.py", NAMESPACE="cluster-doctor", BASELINE="baseline", TIMEOUT="600")
-follower = load("charts/rook-cluster/files/daemon_follower.py", NAMESPACE="rook-ceph", MONITOR_COUNT="3")
+follower = load("charts/rook-cluster/files/daemon_follower.py", NAMESPACE="rook-ceph", MONITOR_COUNT="3", DRAIN_GUARD="guard")
+drain_guard = load("charts/rook-cluster/files/drain_guard.py", NAMESPACE="rook-ceph", NODE="a")
 
 
 def ago(minutes):
@@ -30,6 +31,32 @@ def ago(minutes):
 def ceph(health="HEALTH_OK", minutes=1, message=""):
     return {"metadata": {"namespace": "rook-ceph", "name": "rook-ceph"}, "status": {"ceph": {
         "health": health, "lastChecked": ago(minutes), "details": {"MON_DOWN": {"message": message}} if message else {}}}}
+
+
+class DrainGuard(unittest.TestCase):
+    def test_as_many_as_osds(self):
+        for osds, replicas, wanted in ((4, 1, 4), (3, 4, 3), (3, 3, None), (0, 1, None)):
+            changes = []
+
+            def call(path, method="GET", body=None):
+                if method == "PATCH":
+                    changes.append(body["spec"]["replicas"])
+                return {"spec": {"replicas": replicas}} if path.endswith("/guard") else {"items": [{}] * osds}
+
+            with mock.patch.object(follower, "call", call), mock.patch("builtins.print"):
+                follower.guard()
+            self.assertEqual(changes, [wanted] if wanted else [])
+
+    def test_ready_with_the_osd_of_its_node(self):
+        def pod(status, **meta):
+            return {"metadata": meta, "status": {"conditions": [{"type": "Ready", "status": status}]}}
+
+        for pods, wanted in (([], False), ([pod("False")], False), ([pod("True")], True), ([pod("True", deletionTimestamp="now")], False),
+                             ([pod("True", deletionTimestamp="now"), pod("True")], True), ([{"metadata": {}, "status": {}}], False)):
+            with mock.patch("builtins.open", mock.mock_open(read_data="token")), mock.patch.object(drain_guard.ssl, "create_default_context"), \
+                    mock.patch.object(drain_guard.urllib.request, "urlopen") as answer:
+                answer.return_value.__enter__.return_value.read.return_value = json.dumps({"items": pods})
+                self.assertEqual(drain_guard.osd_ready(), wanted)
 
 
 class Doctor(unittest.TestCase):
@@ -101,6 +128,19 @@ class Follower(unittest.TestCase):
         with mock.patch.object(follower, "call", call), mock.patch("builtins.print"):
             follower.follow("rook-ceph-mon", nodes)
         return bool(patched)
+
+    def test_an_osd_gets_the_name_where_rook_writes_it(self):
+        # Rook 1.21.5: anything less and Rook restarts the OSD once more; the place in the CRUSH map stays.
+        template = {"metadata": {"labels": {"osd": "0", "failure-domain": "a-1-x", "topology-location-host": "a-1-x"}},
+                    "spec": {"nodeSelector": {follower.HOSTNAME: "a-1-x"}, "containers": [
+                        {"name": "osd", "args": ["--crush-location=root=default host=a-1-x"],
+                         "env": [{"name": "ROOK_NODE_NAME", "value": "a-1-x"}, {"name": "OTHER", "value": "a-1-x"},
+                                 {"name": "ROOK_CRUSHMAP_HOSTNAME", "value": "a-1-x"}, {"name": "POD_NAME", "valueFrom": {}}]},
+                        {"name": "log-collector"}]}}
+        self.assertEqual(follower.moved(template, "a-1-x", "a-1-y"), {
+            "metadata": {"labels": {"failure-domain": "a-1-y"}},
+            "spec": {"nodeSelector": {follower.HOSTNAME: "a-1-y"}, "containers": [
+                {"name": "osd", "env": [{"name": "ROOK_NODE_NAME", "value": "a-1-y"}, {"name": "ROOK_CRUSHMAP_HOSTNAME", "value": "a-1-y"}]}]}})
 
     def test_a_monitor_moves_only_while_the_others_are_the_quorum(self):
         self.assertTrue(self.moved(ceph("HEALTH_WARN", 1, "1/3 mons down, quorum a,b")))

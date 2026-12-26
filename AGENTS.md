@@ -90,6 +90,11 @@ The code is the truth for what is implemented; the decision records for why.
   not `make -C tests/molecule gha-<action>`. It changes the machine it runs on;
   use the other `test-*` targets.
 - A test passed only if it ran in this workspace; quote its recap.
+- A plan is one file (`tmp/`, not in Git), always current. A new requirement of the maintainer is
+  merged into it, not added as another layer: resolve what contradicts, drop what no longer
+  holds, keep one structured, logical sequence. Update it before the code, also when you deviate
+  on purpose. Before work starts it has a tracking table (task, status, what is left); follow it
+  and update it at once, so that an interrupted agent goes on from the first open row.
 - Done means the [definition of done](doc/development.md#done): `make check`, the
   scenarios of what changed, docs updated, generated pages
   regenerated, a `CHANGELOG.md` entry.

@@ -28,6 +28,7 @@
       webAddress: "{{ _verify_probe_base }}0"
       storeAddress: "{{ _verify_probe_base }}1"
       storage: "{{ _storage }}"
+      holders: "{{ _c.cluster.worker_groups.values() | selectattr('host_disk', 'defined') | list | length }}"
   delegate_to: localhost
   vars:
     ansible_python_interpreter: "{{ ansible_playbook_python }}"

@@ -34,7 +34,7 @@
   register: _workload_left
   retries: 30
   delay: 10
-  until: _workload_left.resources | map(attribute='metadata.name') | select('match', '^' ~ _name ~ '(-|$)') | list == []
+  until: _workload_left is succeeded and _workload_left.resources | map(attribute='metadata.name') | select('match', '^' ~ _name ~ '(-|$)') | list == []
   loop: "{{ _capi_kinds + [{'api_version': 'cluster.x-k8s.io/v1beta2', 'kind': 'ClusterClass'}] }}"
   loop_control: {label: "{{ item.kind }}"}
   delegate_to: localhost

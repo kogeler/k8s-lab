@@ -94,11 +94,11 @@ the same target on every push and pull request. `make -j4 -O check` runs its fou
 ## Test harness
 
 The scenarios run against one Debian 13 VM (`tests/vagrant/debian13/`,
-Vagrant + libvirt): 12 GiB, 8 vCPUs (`K8SLAB_MEM_MB`, `K8SLAB_VCPUS`), and a
-raw 40 GiB pool disk (`K8SLAB_LXD_POOL_GB`) the guest names
-`/dev/disk/by-id/virtio-k8slab-lxdpool`. The scenarios with virtual machines
-create it with 60 GiB, 20 vCPUs, a 200 GiB pool and four 30 GiB disks for Ceph, a volume
-group and a logical volume on each (`K8SLAB_CEPH_DISKS`); these sizes are taken when the VM is created.
+Vagrant + libvirt): 12 GiB, 8 vCPUs (`K8SLAB_MEM_MB`, `K8SLAB_VCPUS`), and
+two disks for the mirrored node pool, 320 GiB each (`K8SLAB_LXD_POOL_GB`; sparse files of which a few
+dozen GiB are written), which the guest names `/dev/disk/by-id/virtio-k8slab-lxdpool-<n>`. The scenarios with virtual machines
+create it with 60 GiB, 20 vCPUs and four 30 GiB disks for Ceph (`K8SLAB_CEPH_DISKS`), all in
+one volume group with a logical volume on each, as on a server; these sizes are taken when the VM is created.
 `K8SLAB_VM_PREFIX` names the VM, for a second checkout with a VM of its own. `make
 vm-up` starts it and writes the SSH configuration the inventory uses;
 `make vm-destroy` removes it and the runner-side state; `make vm-reboot`
@@ -109,7 +109,8 @@ Each scenario checks one thing:
 | Scenario | What it shows | Test host |
 |---|---|---|
 | `substrate` | kernel state, binaries, LXD and every object role `lxd` creates; what its preflight refuses | 12 GiB, new |
-| `substrate-prepared` | the same on a host whose owner made LXD, the bridge and the pool's volume; nothing of the owner's changes | 12 GiB, new |
+| `substrate-prepared` | the same on a host whose owner made LXD, the bridge and the volume group; nothing of the owner's changes | 12 GiB, new |
+| `pool` | the node pool without a cluster: every layout, growth under writes, what is refused, space that comes back, a disk that failed | 12 GiB |
 | `bootstrap` | the bootstrap instance, k3s, the providers at their pins, the identity against LXD | 12 GiB |
 | `management` | `tests/playbooks/management.yml` twice: `mgmt-1` from inside and outside, the pivot, re-run safety, secrets hygiene | 12 GiB |
 | `workload-lxc` | containers with Calico, 3 + 2: clean plans, addresses and routes, VIPs and NodePorts from the host and from a client behind the router, closed ports, a neighbour that reaches no Pod; its removal | 12 GiB |
@@ -117,7 +118,9 @@ Each scenario checks one thing:
 | `routing` | direct routes and VXLAN between nodes, switched on live clusters | 60 GiB |
 | `isolation` | two workload clusters, `mgmt-1` and the host: who reaches whom | 12 GiB |
 | `day2` | workers up and down, a worker group more and less, host ports into the cluster and a worker replaced behind them, another external prefix and back | 12 GiB |
+| `storage` | a cluster fills its disks and two others notice nothing; a disk of the mirror fails; a cluster the pool has no room for | 12 GiB |
 | `ceph` | volumes and buckets under load while every storage node is replaced; the disks after the cluster is gone | 60 GiB |
+| `ceph-disk` | a disk of Ceph's dies under load with three storage nodes and is replaced as the runbook says; no confirmed record lost | 60 GiB |
 | `upgrade` | one minor version under load: what the gate refuses, a workload cluster, `mgmt-1`; no object lost or re-created | 12 GiB, new |
 | `upgrade-ceph` | the same with virtual machines and data on Ceph: no confirmed record lost | 60 GiB |
 | `repair` | an apply that broke off, a wrong template corrected, a dead worker replaced | 12 GiB |
@@ -151,8 +154,8 @@ make example-up                             # examples/example-a on a VM of 76 G
 router on the external network (a veth into `br-ext6`, radvd advertising the
 external prefix), a client behind it whose traffic from the external prefix
 is accepted only from the external link (as a provider's anti-spoofing
-filter would — a node that answers through `eth0` fails the verify), and a
-signature-free pool disk.
+filter would — a node that answers through `eth0` fails the verify), and the
+volume group of the node pool.
 
 The `gha` scenario changes the machine it runs on (Docker stopped, swap off, a
 loop device for the pool) and refuses to run outside GitHub Actions: `make

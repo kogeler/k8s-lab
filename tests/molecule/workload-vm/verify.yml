@@ -13,6 +13,9 @@
     - name: "Verify | workload-vm | memory goes back to the host"
       ansible.builtin.include_tasks: tasks/memory.yml
 
+    - name: "Verify | workload-vm | so does disk space"
+      ansible.builtin.include_tasks: tasks/disk.yml
+
     - name: "Verify | workload-vm | destroy"
       ansible.builtin.include_tasks: ../shared/tasks/destroy.yml
       loop: [lab-vm]

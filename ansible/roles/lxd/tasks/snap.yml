@@ -43,6 +43,28 @@
   when: "'held' not in ((_lxd_snap_list.stdout_lines | last).split() | last).split(',')"
   changed_when: true
 
+# The snap brings an LVM of its own, which neither knows the host's profiles nor
+# leaves its monitoring on: one LVM per host. A reload restarts no instance.
+- name: "lxd | snap | LXD uses the host's LVM?"
+  ansible.builtin.command:
+    argv: [snap, get, lxd, lvm.external]
+  register: _lxd_snap_lvm
+  changed_when: false
+  failed_when: false
+
+- name: "lxd | snap | LXD uses the host's LVM"
+  ansible.builtin.command:
+    argv: [snap, set, lxd, lvm.external=true]
+  register: _lxd_snap_lvm_set
+  when: _lxd_snap_lvm.stdout | trim != 'true'
+  changed_when: true
+
+- name: "lxd | snap | the daemon takes it"  # noqa: no-handler
+  ansible.builtin.systemd:
+    name: snap.lxd.daemon.service
+    state: reloaded
+  when: _lxd_snap_lvm_set is changed
+
 - name: "lxd | snap | daemon answers"
   ansible.builtin.command:
     argv: [/snap/bin/lxd, waitready, --timeout=300]

@@ -1,0 +1,35 @@
+---
+- name: "Verify | pool | the tool"
+  hosts: all
+  gather_facts: false
+  become: true
+  vars:
+    _directory: /var/tmp/k8slab-pool-test
+  tasks:
+    - name: "Verify | pool | directory of the test programs"
+      ansible.builtin.file:
+        path: "{{ _directory }}"
+        state: directory
+        mode: "0700"
+
+    - name: "Verify | pool | the test programs"
+      ansible.builtin.copy:
+        src: "files/{{ item }}"
+        dest: "{{ _directory }}/{{ item }}"
+        mode: "0755"
+      loop: [tool.py, common.sh, layouts.sh, growth.sh]
+
+    - name: "Verify | pool | every layout, what changes on a live pool, what is refused"
+      ansible.builtin.command:
+        argv: ["{{ _directory }}/layouts.sh"]
+      changed_when: false
+
+    - name: "Verify | pool | growth under writes, space that comes back, a disk that failed"
+      ansible.builtin.command:
+        argv: ["{{ _directory }}/growth.sh"]
+      changed_when: false
+
+    - name: "Verify | pool | remove the programs"
+      ansible.builtin.file:
+        path: "{{ _directory }}"
+        state: absent

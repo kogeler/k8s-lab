@@ -136,4 +136,48 @@ spec:
   selector: {app: {{ .Release.Name }}-store}
   ports:
     - {port: 80, targetPort: 8080}
+---
+# A volume on every storage node: none of them goes before it is detached.
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: {{ .Release.Name }}-holder
+  namespace: {{ .Release.Namespace }}
+spec:
+  serviceName: {{ .Release.Name }}-holder
+  replicas: {{ .Values.holders }}
+  podManagementPolicy: Parallel
+  selector:
+    matchLabels: {app: {{ .Release.Name }}-holder}
+  template:
+    metadata:
+      labels: {app: {{ .Release.Name }}-holder}
+    spec:
+      automountServiceAccountToken: false
+      terminationGracePeriodSeconds: 5
+      securityContext:
+        fsGroup: 65534
+      affinity:
+        podAntiAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            - topologyKey: kubernetes.io/hostname
+              labelSelector:
+                matchLabels: {app: {{ .Release.Name }}-holder}
+      containers:
+        - name: holder
+          image: {{ .Values.image | quote }}
+          command: [sleep, infinity]
+          securityContext:
+            {{- toYaml $security | nindent 12 }}
+          resources:
+            requests: {cpu: 10m, memory: 16Mi}
+            limits: {memory: 64Mi}
+          volumeMounts:
+            - {name: data, mountPath: /data}
+  volumeClaimTemplates:
+    - metadata: {name: data}
+      spec:
+        accessModes: [ReadWriteOnce]
+        resources:
+          requests: {storage: 1Gi}
 {{- end }}

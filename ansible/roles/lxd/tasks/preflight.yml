@@ -28,6 +28,32 @@
   vars:
     _version: *lxd_version
 
+- name: "lxd | preflight | which LVM LXD uses"
+  ansible.builtin.command:
+    argv: [snap, get, lxd, lvm.external]
+  register: _lxd_preflight_lvm
+  changed_when: false
+  failed_when: false
+
+- name: "lxd | preflight | LXD uses the host's LVM"
+  ansible.builtin.assert:
+    that: _lxd_preflight_lvm.stdout | trim == 'true'
+    fail_msg: >-
+      LXD uses the LVM of its snap, which knows nothing of the host's settings for the node pool. Run:
+      snap set lxd lvm.external=true && systemctl reload snap.lxd.daemon (no instance restarts).
+    quiet: true
+
+- name: "lxd | preflight | the node pool can be had as lxd_pool says"
+  ansible.builtin.script:
+    cmd: "k8s-lab-pool check {{ _lxd_pool_settings | to_json | quote }}"
+  register: _lxd_preflight_pool
+  changed_when: false
+
+- name: "lxd | preflight | what is allowed but unwise"
+  ansible.builtin.debug:
+    msg: "WARNING: {{ item }}"
+  loop: "{{ (_lxd_preflight_pool.stdout | from_json).warnings }}"
+
 - name: "lxd | preflight | the external bridge"
   ansible.builtin.stat:
     path: "/sys/class/net/{{ lxd_bridge_name }}/bridge"

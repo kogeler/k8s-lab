@@ -56,7 +56,7 @@ checkout; a deployment sets its real value.
 | `k8s_lab_bootstrap_instance_name` | str | `capi-bootstrap-0` | LXD instance of the bootstrap cluster. | `bootstrap_instance_name`, `management_cluster_bootstrap_instance` |
 | `k8s_lab_cluster_namespace` | str | `capi-clusters` | Namespace of the Cluster API objects and the CAPN identity Secret. | `capn_identity_namespaces`, `clusterctl_cluster_namespace`, `management_cluster_namespace` |
 | `k8s_lab_infrastructure_secret_name` | str | `incus-identity` | Name of the CAPN identity Secret. | `capn_identity_secret_name`, `management_cluster_infrastructure_secret_name` |
-| `k8s_lab_storage_pool_name` | str | `capi-fast` | LXD pool of the nodes' root disks. | `lxd_storage_pool_name`, `management_cluster_storage_pool` |
+| `k8s_lab_storage_pool_name` | str | `capi-fast` | LXD pool of the nodes' root disks. | `bootstrap_storage_pool`, `lxd_storage_pool_name`, `management_cluster_storage_pool` |
 | `k8s_lab_internal_network_name` | str | `capi-int` | LXD bridge of the management cluster's nodes and of the bootstrap instance (their eth0). | `bootstrap_network`, `lxd_network_name`, `management_cluster_network` |
 | `k8s_lab_internal_ipv4_address` | str | `10.77.0.1/24` | Gateway address and prefix of the management cluster's network, IPv4; CAPN reaches the LXD API there. | `capn_identity_lxd_address`, `lxd_network_ipv4_address` |
 | `k8s_lab_cluster_networks` | dict | `{'capi-default': {'ipv4_address': '10.78.0.1/24', 'ipv6_address': 'fd42:78:1::1/64'}, 'capi-vm': {'ipv4_address': '10.79.0.1/24', 'ipv6_address': 'fd42:79:1::1/64'}, 'capi-second': {'ipv4_address': '10.80.0.1/24', 'ipv6_address': 'fd42:80:1::1/64'}}` | The internal networks of the workload clusters, one per cluster and isolated from each other: `<name>: {ipv4_address: <gateway>/<prefix>, ipv6_address: <gateway>/64}`, optionally `ipv4_dhcp_ranges`. The name (2-15 characters) is the LXD bridge and what a cluster root names as `network`. | `lxd_cluster_networks`, `management_cluster_workload_networks` |
@@ -106,7 +106,7 @@ entry point of `management_cluster` act through `k8s_lab_management_kubeconfig_r
 <!-- generated: required-inputs -->
 | Input | Role | Reference value | Meaning |
 |---|---|---|---|
-| `lxd_storage_source` | `lxd` | `/dev/disk/by-id/virtio-k8slab-lxdpool` | Block device of the btrfs pool, preferably a /dev/disk/by-id path. LXD formats it; it must not be mounted. The pool keeps this device for its whole life. |
+| `lxd_pool` | `lxd` | `{'vg': 'vg-k8slab', 'name': 'lxd-nodes', 'type': 'raid1', 'devices': ['/dev/disk/by-id/virtio-k8slab-lxdpool-0', '/dev/disk/by-id/virtio-k8slab-lxdpool-1'], 'size_gib': 30, 'max_size_gib': 300, 'autoextend': {'threshold': 70, 'percent': 20}}` | The LVM thin pool every node's root disk is in, made in a volume group of the host's owner. Sizes are usable capacity; a mirror takes twice as much of the devices. The pool starts with `size_gib` and grows while it fills, on `devices` only, up to `max_size_gib`, for which the devices must have room from the start. On a live pool `size_gib`, `max_size_gib` and `autoextend` change, and `media`, `slow_disk_tuning`, `zero`, `discards`, `when_full`. |
 | `management_cluster_metallb_vip_range_v6` | `management_cluster` | `2001:db8:42:100::200-2001:db8:42:100::2ff` | IPv6 VIP range on the external network, `<first>-<last>`. |
 <!-- end generated -->
 

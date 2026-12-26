@@ -1,8 +1,8 @@
 ---
 # What the owner of a prepared host has done before the roles run: LXD from another
 # channel (`harness_owner_lxd_channel`) listening on one address, the bridge
-# `lxd_bridge_name` with the external link as its port, a volume group with the logical
-# volume `lxd_storage_source` for the pool.
+# `lxd_bridge_name` with the external link as its port, a volume group on two disks with a
+# volume of the owner's on the second one.
 - name: "Prepare | owner | packages"
   ansible.builtin.apt:
     name: [snapd, lvm2]
@@ -90,17 +90,24 @@
   when: _owner_listener.stdout == ''
   changed_when: true
 
-- name: "Prepare | owner | volume group and volume on the pool disk"
+- name: "Prepare | owner | LXD uses the host's LVM"
   ansible.builtin.shell: |
     set -eu
-    vgs {{ _vg }} >/dev/null 2>&1 && exit 0
-    wipefs -a {{ harness_pool_disk }}
-    vgcreate {{ _vg }} {{ harness_pool_disk }}
-    lvcreate --yes --wipesignatures y --extents 95%VG --name {{ _lv }} {{ _vg }}
+    [ "$(snap get lxd lvm.external 2>/dev/null || true)" = true ] && exit 0
+    snap set lxd lvm.external=true
+    systemctl reload snap.lxd.daemon
+    echo set
+  register: _owner_lvm
+  changed_when: "'set' in _owner_lvm.stdout"
+
+# With a volume of the owner's in it, on the second disk.
+- name: "Prepare | owner | volume group with a volume of the owner's"
+  ansible.builtin.shell: |
+    set -eu
+    vgs {{ lxd_pool.vg }} >/dev/null 2>&1 && exit 0
+    wipefs --all {{ harness_owner_disks | join(' ') }}
+    vgcreate {{ lxd_pool.vg }} {{ harness_owner_disks | join(' ') }}
+    lvcreate --yes --wipesignatures y --size 1G --name keep {{ lxd_pool.vg }} {{ harness_owner_disks | last }}
     echo created
   register: _owner_vg
   changed_when: "'created' in _owner_vg.stdout"
-  vars:
-    # /dev/<volume group>/<volume>
-    _vg: "{{ lxd_storage_source.split('/')[2] }}"
-    _lv: "{{ lxd_storage_source.split('/')[3] }}"

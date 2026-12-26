@@ -106,6 +106,7 @@ spec:
           env:
             - {name: NAMESPACE, value: {{ .Release.Namespace | quote }}}
             - {name: MONITOR_COUNT, value: {{ (index .Values "rook-ceph-cluster").cephClusterSpec.mon.count | quote }}}
+            - {name: DRAIN_GUARD, value: {{ printf "%s-drain-guard" .Release.Name | quote }}}
           securityContext:
             {{- include "rook-cluster.containerSecurity" . | nindent 12 }}
           resources:

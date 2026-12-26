@@ -48,6 +48,16 @@ groups='workerGroups=[{"name":"default","flavor":"c2-m4","diskGiB":20},{"name":"
 reference=$(names --set-json "${groups/FLAVOR/c4-m8}")
 expect "one of two groups" "k8s-lab-ci-big " "$(names --set-json "${groups/FLAVOR/c4-m16}")"
 
+expect "one group's disk" "k8s-lab-ci-big " "$(names --set-json "$(sed 's/20}]$/40}]/;s/FLAVOR/c4-m8/' <<<"$groups")")"
+
+# A storage node deletes unused images early; the other workers keep kubelet's default.
+storage='workerGroups=[{"name":"default","flavor":"c2-m4","diskGiB":20},{"name":"store","flavor":"c2-m4","diskGiB":20,"hostDisk":"ceph-a"}]'
+rendered=$("$helm" template k8s-lab-ci-class "$chart" "${base[@]}" --set nodeType=virtual-machine --set-json "$storage")
+if [ "$(grep -c 'name: image-gc-high-threshold' <<<"$rendered")" != 1 ] || [ "$(grep -cE '^  name: k8s-lab-ci-(worker|storage)-boot-' <<<"$rendered")" != 2 ]; then
+  echo "class-names: a storage group does not have a bootstrap configuration of its own with the image limits" >&2
+  exit 1
+fi
+
 if names --set-json 'worker.kubeletExtraArgs=[{"name":"node-ip","value":"10.0.0.1"}]' >/dev/null 2>&1; then
   echo "class-names: a reserved kubelet argument was accepted" >&2
   exit 1

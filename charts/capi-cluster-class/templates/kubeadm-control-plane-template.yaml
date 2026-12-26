@@ -14,6 +14,20 @@ template:
           {{- toYaml . | nindent 10 }}
         {{- end }}
         {{- /* The API server listens on both families. The ClusterClass patches add the service and pod CIDRs. */}}
+        {{- if .Values.slowDiskTuning }}
+        {{- /*
+        A slow disk that several etcd members share confirms a write after hundreds of
+        milliseconds, at times after seconds. With etcd's defaults (100 ms, 1 s) its members
+        take a leader that waits for the disk for a dead one. The same for the leases below.
+        */}}
+        etcd:
+          local:
+            extraArgs:
+              - name: heartbeat-interval
+                value: "1000"
+              - name: election-timeout
+                value: "10000"
+        {{- end }}
         apiServer:
           extraArgs:
             - name: bind-address
@@ -25,27 +39,46 @@ template:
           extraArgs:
             - name: allocate-node-cidrs
               value: "true"
+            {{- if .Values.slowDiskTuning }}
+            {{- include "capi-cluster-class.patientLeases" . | nindent 12 }}
+            {{- end }}
             {{- with $cp.controllerManagerExtraArgs }}
             {{- toYaml . | nindent 12 }}
             {{- end }}
-        {{- with $cp.schedulerExtraArgs }}
+        {{- if or $cp.schedulerExtraArgs .Values.slowDiskTuning }}
         scheduler:
           extraArgs:
+            {{- if .Values.slowDiskTuning }}
+            {{- include "capi-cluster-class.patientLeases" . | nindent 12 }}
+            {{- end }}
+            {{- with $cp.schedulerExtraArgs }}
             {{- toYaml . | nindent 12 }}
+            {{- end }}
         {{- end }}
       initConfiguration:
         {{- if not .Values.kubeProxy.enabled }}
         skipPhases: ["addon/kube-proxy"]
         {{- end }}
+        {{- /*
+        kubeadm gives the new API server a minute for its first answer. On a busy host it
+        takes longer, and a first control plane whose init failed is never replaced: the
+        cluster would stay without one.
+        */}}
+        timeouts: &timeouts
+          kubernetesAPICallSeconds: 300
         nodeRegistration:
           kubeletExtraArgs:
             {{- include "capi-cluster-class.kubeletArgs" (list . $cp.kubeletExtraArgs) | nindent 12 }}
       joinConfiguration:
+        timeouts: *timeouts
         nodeRegistration:
           kubeletExtraArgs:
             {{- include "capi-cluster-class.kubeletArgs" (list . $cp.kubeletExtraArgs) | nindent 12 }}
       files:
         {{- include "capi-cluster-class.nodeFiles" . | nindent 8 }}
+        {{- with include "capi-cluster-class.diskFiles" (list . "") }}
+        {{- . | nindent 8 }}
+        {{- end }}
         {{- if .Values.kubeProxy.enabled }}
         {{- /*
         kube-proxy in nftables mode (Calico's nftables dataplane needs it),

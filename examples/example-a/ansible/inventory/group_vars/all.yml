@@ -4,23 +4,38 @@
 
 # ---- The host, as its owner prepared it --------------------------------------
 
-# LXD (6.10.4 or later), the bridge of the external IPv6 network and the logical volumes
-# exist before the first run; the roles install and create none of them.
+# LXD (6.10.4 or later), the bridge of the external IPv6 network, the volume group and
+# Ceph's logical volumes exist before the first run; the roles install and create none of them.
 lxd_flow_control_snap: false
 lxd_flow_control_bridge: false
 
 # The bridge the external network with its router advertisements is behind. No address of
 # the host on it, MulticastSnooping=no.
 lxd_bridge_name: "br-ext"
-# A logical volume for the LXD pool: LXD makes a btrfs file system on it.
-lxd_storage_source: "/dev/vg-system/lxd"
-# Four SSDs, one logical volume on each: one storage node of the cluster lab-a gets each
+# The root disks of all nodes: a thin pool the role makes in the volume group, mirrored on two
+# hard disks. It takes 100 GiB on each and grows as the nodes fill up, to 400 at most,
+# which must stay free there. README.md has the sum behind the 400.
+lxd_pool:
+  vg: vg-lab
+  name: lxd-nodes
+  type: raid1
+  # `ssd` where the disks are: better, for etcd of every cluster is on this pool.
+  media: hdd
+  # Four members of etcd share two hard disks. `false` where they keep up; also later, on the live pool (README.md).
+  slow_disk_tuning: true
+  devices:
+    - /dev/disk/by-id/ata-HDD-1
+    - /dev/disk/by-id/ata-HDD-2
+  size_gib: 100
+  max_size_gib: 400
+  autoextend: {threshold: 70, percent: 20}
+# One logical volume on each of the four SSDs, for Ceph: one storage node of the cluster lab-a gets each
 # (`host_disk` in terraform/clusters/lab-a/cluster/terraform.tfvars).
 lxd_disk_sources:
-  ceph-a: "/dev/vg-ssd-a/ceph"
-  ceph-b: "/dev/vg-ssd-b/ceph"
-  ceph-c: "/dev/vg-ssd-c/ceph"
-  ceph-d: "/dev/vg-ssd-d/ceph"
+  ceph-a: "/dev/vg-lab/ceph-a"
+  ceph-b: "/dev/vg-lab/ceph-b"
+  ceph-c: "/dev/vg-lab/ceph-c"
+  ceph-d: "/dev/vg-lab/ceph-d"
 
 # The address the runner reaches the host's published API servers on; it is in every
 # kubeconfig. The placeholder of inventory/hosts.yml.
@@ -42,13 +57,17 @@ k8s_lab_cluster_networks:
 # gives to nobody else. The placeholder is of RFC 3849.
 management_cluster_metallb_vip_range_v6: "2001:db8:42:100::a00-2001:db8:42:100::aff"
 
-# ---- mgmt-1: containers, Calico, three control-plane nodes and two workers ----
+# ---- mgmt-1: containers, Calico, one control-plane node and two workers ----
+# While that one node is replaced or down, lab-a works on; only changes of clusters wait. 3 is the other choice.
 
-management_cluster_controlplane_count: 3
+management_cluster_controlplane_count: 1
 management_cluster_worker_count: 2
 # Limits of a node: 2 CPUs, 4 GiB.
 management_cluster_controlplane_flavor: "c2-m4"
 management_cluster_worker_flavor: "c2-m4"
+# Their root disks, in GiB.
+management_cluster_controlplane_disk_gib: 15
+management_cluster_worker_disk_gib: 15
 
 # ---- Names -------------------------------------------------------------------
 

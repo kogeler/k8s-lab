@@ -3,7 +3,7 @@
   "title": "capi-cluster-class values",
   "type": "object",
   "additionalProperties": false,
-  "required": ["cluster", "capn", "nodeType", "storagePool", "network", "kubeProxy", "controlPlane", "workerGroups", "worker", "loadBalancer"],
+  "required": ["cluster", "capn", "nodeType", "storagePool", "rootDiskMedia", "slowDiskTuning", "network", "kubeProxy", "controlPlane", "workerGroups", "worker", "loadBalancer"],
   "properties": {
     "global": { "type": "object" },
     "cluster": {
@@ -24,6 +24,8 @@
     },
     "nodeType": { "enum": ["container", "virtual-machine"] },
     "storagePool": { "type": "string", "minLength": 1 },
+    "rootDiskMedia": { "enum": ["ssd", "hdd"] },
+    "slowDiskTuning": { "type": "boolean" },
     "network": { "type": "string", "pattern": "^[a-z][-a-z0-9]{0,13}[a-z0-9]$" },
     "kubeProxy": {
       "type": "object",
@@ -42,7 +44,8 @@
           "name": { "type": "string", "maxLength": 20, "pattern": "^[a-z]([-a-z0-9]*[a-z0-9])?$" },
           "flavor": { "$ref": "#/$defs/flavor" },
           "diskGiB": { "$ref": "#/$defs/disk" },
-          "hostDisk": { "type": "string", "pattern": "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$" }
+          "hostDisk": { "type": "string", "pattern": "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$" },
+          "hostDiskMedia": { "enum": ["ssd", "hdd"] }
         }
       }
     },

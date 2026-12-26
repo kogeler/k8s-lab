@@ -1,0 +1,153 @@
+---
+# The disk of storage-b.
+- name: "Verify | ceph-disk | its node, its OSD, the volume and the disk below it"
+  ansible.builtin.set_fact:
+    _disk: ceph-1
+    _volume: "{{ lxd_disk_sources['ceph-1'] }}"
+    _device: /dev/disk/by-id/virtio-k8slab-ceph-1
+    _vg: "{{ lxd_pool.vg }}"
+    _ceph: "kubectl --kubeconfig {{ _c.kubeconfig }} -n rook-ceph exec deploy/rook-ceph-tools -- ceph"
+
+- name: "Verify | ceph-disk | the OSD on it"
+  ansible.builtin.shell:
+    executable: /bin/bash
+    cmd: |
+      set -euo pipefail
+      kubectl --kubeconfig {{ _c.kubeconfig }} get nodes -l node.cluster.x-k8s.io/group=storage-b -o jsonpath='{.items[0].metadata.name}{"\n"}'
+      node=$(kubectl --kubeconfig {{ _c.kubeconfig }} get nodes -l node.cluster.x-k8s.io/group=storage-b -o jsonpath='{.items[0].metadata.name}')
+      kubectl --kubeconfig {{ _c.kubeconfig }} -n rook-ceph get pods -l app=rook-ceph-osd --field-selector spec.nodeName=$node -o jsonpath='{.items[0].metadata.labels.ceph-osd-id}{"\n"}'
+      {{ _ceph }} osd dump -f json | python3 -c 'import json, sys; print(json.dumps({o["osd"]: o["uuid"] for o in json.load(sys.stdin)["osds"]}))'
+  register: _verify_osd
+  changed_when: false
+  delegate_to: localhost
+
+- name: "Verify | ceph-disk | remember them"
+  ansible.builtin.set_fact:
+    _node: "{{ _verify_osd.stdout_lines[0] }}"
+    _osd: "{{ _verify_osd.stdout_lines[1] }}"
+    _uuid: "{{ (_verify_osd.stdout_lines[2] | from_json)[_verify_osd.stdout_lines[1]] }}"
+
+- name: "Verify | ceph-disk | the disk dies"
+  ansible.builtin.shell: |
+    set -eu
+    device=$(readlink -f /sys/block/$(basename $(readlink -f {{ _device }}))/device)
+    basename $device
+    basename $device > /sys/bus/virtio/drivers/virtio_blk/unbind
+  register: _verify_disk_pulled
+  changed_when: true
+  become: true
+
+- name: "Verify | ceph-disk | its OSD is down"
+  ansible.builtin.shell:
+    executable: /bin/bash
+    cmd: |
+      set -euo pipefail
+      {{ _ceph }} osd dump -f json | python3 -c 'import json, sys; print([o["up"] for o in json.load(sys.stdin)["osds"] if o["osd"] == {{ _osd }}][0])'
+  register: _verify_osd_down
+  changed_when: false
+  retries: 60
+  delay: 5
+  until: _verify_osd_down.stdout | trim == '0'
+  delegate_to: localhost
+
+# Three nodes, three copies: nothing is healthy now, so no template changes, and giving the group another
+# disk would be such a change. The runbook's way needs none.
+- name: "Verify | ceph-disk | the gate lets no template change now"
+  ansible.builtin.include_tasks: ../../shared/tasks/refused.yml
+  vars:
+    _groups: "{{ _c.cluster.worker_groups }}"
+    _refusal:
+      cluster: {worker_groups: "{{ _groups | combine({'storage-b': _groups['storage-b'] | combine({'host_disk': 'ceph-3'})}) }}"}
+      message: "is not healthy|has not converged"
+
+# ---- the runbook -----------------------------------------------------------------
+- name: "Verify | ceph-disk | runbook | the OSD leaves Ceph"
+  ansible.builtin.shell: |
+    set -eu
+    {{ _ceph }} osd out osd.{{ _osd }}
+    kubectl --kubeconfig {{ _c.kubeconfig }} -n rook-ceph delete deployment rook-ceph-osd-{{ _osd }}
+    {{ _ceph }} osd purge {{ _osd }} --yes-i-really-mean-it
+  changed_when: true
+  delegate_to: localhost
+
+- name: "Verify | ceph-disk | runbook | the node and the volume group let go of the disk"
+  ansible.builtin.shell: |
+    set -eu
+    /snap/bin/lxc config device remove --project {{ k8s_lab_project_name }} {{ _node }} ceph </dev/null
+    lvremove --yes {{ _volume | regex_replace('^/dev/', '') }}
+    vgreduce --removemissing {{ _vg }}
+  changed_when: true
+  become: true
+
+- name: "Verify | ceph-disk | a new, empty disk"
+  ansible.builtin.shell: |
+    set -eu
+    echo {{ _verify_disk_pulled.stdout_lines[0] }} > /sys/bus/virtio/drivers/virtio_blk/bind
+    udevadm settle
+    wipefs --all {{ _device }}
+    dd if=/dev/zero of={{ _device }} bs=1M count=200 oflag=direct status=none
+    for gib in 1 10; do dd if=/dev/zero of={{ _device }} bs=1M seek=$((gib * 1024)) count=4 oflag=direct status=none; done
+  changed_when: true
+  become: true
+
+- name: "Verify | ceph-disk | runbook | a volume of the same name on it"
+  ansible.builtin.shell: |
+    set -eu
+    pvcreate --yes {{ _device }}
+    vgextend {{ _vg }} {{ _device }}
+    lvcreate --yes --wipesignatures y --extents 100%PVS --name {{ _volume | basename }} {{ _vg }} {{ _device }}
+  changed_when: true
+  become: true
+
+- name: "Verify | ceph-disk | runbook | the playbook takes the new volume over"
+  ansible.builtin.include_role:
+    name: lxd
+    apply: {become: true}
+
+- name: "Verify | ceph-disk | runbook | another machine for it"
+  ansible.builtin.command:
+    argv: [kubectl, --kubeconfig, "{{ _mgmt_kubeconfig }}", -n, "{{ k8s_lab_cluster_namespace }}", delete, machine, "{{ _node }}", --timeout=30m]
+  changed_when: true
+  delegate_to: localhost
+
+# An OSD crashes when its disk goes, and Ceph warns of a crash for two weeks.
+- name: "Verify | ceph-disk | runbook | the crashes are known"
+  ansible.builtin.command:
+    argv: [kubectl, --kubeconfig, "{{ _c.kubeconfig }}", -n, rook-ceph, exec, deploy/rook-ceph-tools, --, ceph, crash, archive-all]
+  changed_when: true
+  delegate_to: localhost
+
+- name: "Verify | ceph-disk | runbook | all is well again"
+  ansible.builtin.command:
+    argv: [kubectl, --kubeconfig, "{{ _c.kubeconfig }}", -n, rook-ceph, exec, deploy/rook-ceph-tools, --, ceph, health, detail]
+  register: _verify_health
+  changed_when: false
+  retries: 180
+  delay: 10
+  until: _verify_health.stdout.startswith('HEALTH_OK')
+  delegate_to: localhost
+
+# The new one may have the old one's number, never its identity.
+- name: "Verify | ceph-disk | three OSDs, the old one is not among them, no host without one"
+  ansible.builtin.shell:
+    executable: /bin/bash
+    cmd: |
+      set -euo pipefail
+      {{ _ceph }} osd crush rm {{ _node }} >/dev/null 2>&1 || true
+      {{ _ceph }} osd dump -f json | python3 -c 'import json, sys; print(json.dumps([[o["uuid"], o["up"], o["in"]] for o in json.load(sys.stdin)["osds"]]))'
+      {{ _ceph }} osd tree -f json | python3 -c 'import json, sys; print(json.dumps([n["name"] for n in json.load(sys.stdin)["nodes"] if n["type"] == "host"]))'
+  register: _verify_osds
+  changed_when: false
+  failed_when: >-
+    _osds | length != 3 or _osds | map(attribute=0) | select('eq', _uuid) | list != []
+    or _osds | map(attribute=1) | unique | list != [1] or _osds | map(attribute=2) | unique | list != [1]
+    or _node in _verify_osds.stdout_lines[1] | from_json or _verify_osds.stdout_lines[1] | from_json | length != 3
+  delegate_to: localhost
+  vars:
+    _osds: "{{ _verify_osds.stdout_lines[0] | from_json }}"
+
+- name: "Verify | ceph-disk | Gate C"
+  ansible.builtin.command:
+    argv: [helm, test, rook-cluster, --namespace, rook-ceph, --kubeconfig, "{{ _c.kubeconfig }}", --timeout, 60m]
+  changed_when: false
+  delegate_to: localhost

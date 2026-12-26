@@ -41,14 +41,21 @@ _lxd_project:
     restricted.virtual-machines.lowlevel: "allow"      # raw.qemu.conf of the profiles capi-vm-*
     restricted.registries: "builtin,capn"
 
-# user_subvol_rm_allowed: the unprivileged nodes delete their own subvolumes.
-_lxd_pool:
+# The thin pool, as files/k8s-lab-pool takes it. Images: node images of two
+# versions, for containers and virtual machines, and the load balancer's.
+_lxd_pool_tool: /usr/local/sbin/k8s-lab-pool
+_lxd_pool_unit: /etc/systemd/system/k8s-lab-pool.service
+_lxd_pool_settings: "{{ lxd_pool | combine({'storage_pool': lxd_storage_pool_name, 'images_gib': 20}) }}"
+
+# force_reuse: the volume group holds the pool itself and what else its owner keeps there.
+_lxd_storage_pool:
   name: "{{ lxd_storage_pool_name }}"
-  driver: btrfs
-  description: "k8s-lab primary pool (btrfs on dedicated disk)"
+  driver: lvm
+  description: "k8s-lab: root disks of all nodes, in the thin pool {{ lxd_pool.vg }}/{{ lxd_pool.name }}"
   config:
-    source: "{{ lxd_storage_source }}"
-    btrfs.mount_options: "user_subvol_rm_allowed"
+    source: "{{ lxd_pool.vg }}"
+    lvm.thinpool_name: "{{ lxd_pool.name }}"
+    lvm.vg.force_reuse: "true"
 
 # Every internal network: the management cluster's, then one per workload cluster.
 # The same bridge for all; `security.acls` names the ACL below.
@@ -134,12 +141,14 @@ _lxd_node_profile_body: &lxd_node_profile_body
 # The node templates and the bootstrap instance reference these names.
 _lxd_profiles:
   # No network: an instance that names none of the profiles capi-net-<network>
-  # is on none.
+  # is on none. The size is a load balancer's, which CAPN lets nothing but a
+  # profile give a disk; nodes and the bootstrap instance name their own.
+  # terraform/modules/workload_cluster and role management_cluster count with it.
   - name: capi-base
-    description: "k8s-lab base profile — root disk on the primary pool."
+    description: "k8s-lab base profile — root disk in the node pool."
     config: {}
     devices:
-      root: {type: disk, path: /, pool: "{{ lxd_storage_pool_name }}"}
+      root: {type: disk, path: /, pool: "{{ lxd_storage_pool_name }}", size: 5GiB}
   - name: capi-bootstrap
     description: "k8s-lab bootstrap container — unprivileged + nesting for inner k3s."
     config:

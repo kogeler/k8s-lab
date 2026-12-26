@@ -20,10 +20,10 @@ ROOTS   := $(CURDIR)/terraform/clusters/$(CLUSTER)
 ANSIBLE_ARGS ?=
 
 .DEFAULT_GOAL := help
-.PHONY: help deps check host cluster addons all destroy
+.PHONY: help deps check host cluster addons all destroy-cluster destroy
 
 help:
-	@awk 'BEGIN {FS = ":.*##"} /^[a-z]+:.*##/ {printf "  %-9s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
+	@awk 'BEGIN {FS = ":.*##"} /^[a-z-]+:.*##/ {printf "  %-16s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
 
 deps: ## k8s-lab (when K8S_LAB_VERSION is set), the Ansible collections, the charts' dependencies
 	if [ -n "$(K8S_LAB_VERSION)" ] && [ "$$(cat vendor/version 2>/dev/null)" != "$(K8S_LAB_VERSION)" ]; then
@@ -31,7 +31,8 @@ deps: ## k8s-lab (when K8S_LAB_VERSION is set), the Ansible collections, the cha
 	  git -c advice.detachedHead=false clone --quiet --depth 1 --branch $(K8S_LAB_VERSION) $(K8S_LAB_URL) vendor/k8s-lab
 	  echo "$(K8S_LAB_VERSION)" > vendor/version
 	fi
-	ansible-galaxy collection install --no-deps -r ansible/collections/requirements.yml -p ansible/collections
+	# There, for ansible.cfg: a collection somewhere else on the runner would count as installed and not be found later.
+	(cd ansible && ansible-galaxy collection install --no-deps -r collections/requirements.yml -p collections)
 	for c in $(K8S_LAB)/charts/*/; do
 	  if grep -q '^dependencies:' $$c/Chart.yaml; then helm dependency update $$c >/dev/null; fi
 	done
@@ -59,11 +60,26 @@ addons: ## Its CNI, MetalLB and Ceph, the checks, credentials/<cluster>.kubeconf
 all: ## host, cluster, addons
 	@for t in host cluster addons; do $(MAKE) $$t; done
 
-destroy: ## Everything of the above, the data on the volumes included; CONFIRM=<k8s_lab_project_name>
-	@test -n "$(CONFIRM)" || { echo "ERROR: this removes both clusters and their data: make destroy CONFIRM=<k8s_lab_project_name>" >&2; exit 1; }
+# What is destroyed is named on the command line: no default, nothing from the environment.
+destroy-cluster: ## One workload cluster and its data, nothing else; CLUSTER=<name> CONFIRM=<name>
+	@if [ "$(origin CLUSTER)" != "command line" ] || [ ! -d "$(ROOTS)" ]; then
+	  echo "ERROR: name the cluster: make destroy-cluster CLUSTER=<one of: $$(ls terraform/clusters | xargs)> CONFIRM=<the same>" >&2; exit 1
+	fi
+	if [ "$(CONFIRM)" != "$(CLUSTER)" ]; then
+	  echo "ERROR: this removes $(CLUSTER) and its data: make destroy-cluster CLUSTER=$(CLUSTER) CONFIRM=$(CLUSTER)" >&2; exit 1
+	fi
 	for r in addons cluster; do
 	  terraform -chdir=$(ROOTS)/$$r init -input=false >/dev/null
 	  if [ -n "$$(terraform -chdir=$(ROOTS)/$$r state list 2>/dev/null)" ]; then terraform -chdir=$(ROOTS)/$$r destroy $(TF_ARGS); fi
 	done
-	(cd $(CURDIR)/ansible && ansible-playbook playbooks/destroy.yml -e confirm=$(CONFIRM) $(ANSIBLE_ARGS))
-	rm -f credentials/$(CLUSTER).kubeconfig credentials/mgmt.kubeconfig credentials/bootstrap.kubeconfig credentials/handoff.json
+	rm -f credentials/$(CLUSTER).kubeconfig
+
+destroy: ## The last workload cluster, mgmt-1 and all else of the above; CLUSTER=<name> CONFIRM=<k8s_lab_project_name>
+	@if [ "$(origin CLUSTER)" != "command line" ] || [ ! -d "$(ROOTS)" ]; then
+	  echo "ERROR: name the workload cluster that goes with mgmt-1: make destroy CLUSTER=<one of: $$(ls terraform/clusters | xargs)> CONFIRM=<k8s_lab_project_name>" >&2; exit 1
+	fi
+	# Asked before anything is deleted: the confirmation, and that no other workload cluster is left.
+	(cd $(CURDIR)/ansible && ansible-playbook playbooks/destroy.yml --tags before -e "confirm=$(CONFIRM)" -e going=$(CLUSTER) $(ANSIBLE_ARGS))
+	$(MAKE) destroy-cluster CLUSTER=$(CLUSTER) CONFIRM=$(CLUSTER)
+	(cd $(CURDIR)/ansible && ansible-playbook playbooks/destroy.yml -e "confirm=$(CONFIRM)" $(ANSIBLE_ARGS))
+	rm -f credentials/mgmt.kubeconfig credentials/bootstrap.kubeconfig credentials/handoff.json

@@ -15,6 +15,9 @@ variables {
     infrastructure_secret_name = "incus-identity"
     mgmt_kubeconfig_path       = "/nonexistent/mgmt.kubeconfig"
     storage_pool_name          = "capi-fast"
+    node_disks_gib             = 300
+    node_disks_media           = "ssd"
+    slow_disk_tuning           = true
     vm_supported               = true
     cluster_networks           = { capi-one = { ipv4_address = "10.78.0.1/24", ipv6_address = "fd42:78:1::1/64" } }
   }
@@ -67,20 +70,22 @@ run "hands_the_charts_their_values" {
     # Helm merges in order: the overrides first, the module's own values last.
     condition = (yamldecode(helm_release.capi_cluster_class.values[0]).worker.profilesExtra == ["site"]
       && yamldecode(helm_release.capi_cluster_class.values[1]) == {
-        cluster      = { name = "k8s-lab-test" }
-        capn         = { infrastructureSecretName = "incus-identity" }
-        nodeType     = "container"
-        storagePool  = "capi-fast"
-        network      = "capi-one"
-        kubeProxy    = { enabled = true }
-        controlPlane = { flavor = "c2-m4", diskGiB = 20 }
-        workerGroups = [{ name = "default", flavor = "c2-m4", diskGiB = 20 }]
+        cluster        = { name = "k8s-lab-test" }
+        capn           = { infrastructureSecretName = "incus-identity" }
+        nodeType       = "container"
+        storagePool    = "capi-fast"
+        rootDiskMedia  = "ssd"
+        slowDiskTuning = true
+        network        = "capi-one"
+        kubeProxy      = { enabled = true }
+        controlPlane   = { flavor = "c2-m4", diskGiB = 20 }
+        workerGroups   = [{ name = "default", flavor = "c2-m4", diskGiB = 20 }]
     })
     error_message = "class overrides come first, the values the module owns last; sizes and groups have defaults"
   }
   assert {
     condition = yamldecode(helm_release.capi_workload_cluster.values[0]) == {
-      cluster        = { name = "k8s-lab-test", classRevision = 4, gate = "${local.change}.20260101T000000000000Z", nodeType = "container", cni = "calico", network = "capi-one", hostDiskGroups = 0 }
+      cluster        = { name = "k8s-lab-test", classRevision = 4, gate = "${local.change}.20260101T000000000000Z", nodeType = "container", cni = "calico", network = "capi-one", hostDiskGroups = 0, diskGiB = 145 }
       kubernetes     = { version = "v1.37.0" }
       topology       = { controlPlane = { replicas = 3 }, workerGroups = [{ name = "default", replicas = 2 }] }
       clusterNetwork = { pods = { cidrBlocks = ["10.244.0.0/16", "fd42:77:2::/56"] }, services = { cidrBlocks = ["10.96.0.0/16", "fd42:77:3::/112"] } }
@@ -108,7 +113,7 @@ run "virtual_machines_with_host_disks_and_cilium" {
       control_plane      = { memory_gib = 3 }
       worker_groups = {
         storage-a = { cpu = 4, memory_gib = 6, disk_gib = 30, host_disk = "ceph-a" }
-        storage-b = { cpu = 4, memory_gib = 6, disk_gib = 30, host_disk = "ceph-b" }
+        storage-b = { cpu = 4, memory_gib = 6, disk_gib = 30, host_disk = "ceph-b", host_disk_media = "hdd" }
       }
       pod_cidrs     = ["10.244.0.0/16", "fd42:77:2::/56"]
       service_cidrs = ["10.96.0.0/16", "fd42:77:3::/112"]
@@ -121,12 +126,16 @@ run "virtual_machines_with_host_disks_and_cilium" {
   }
   assert {
     condition = (yamldecode(helm_release.capi_cluster_class.values[1]).workerGroups[0]
-    == { name = "storage-a", flavor = "c4-m6", diskGiB = 30, hostDisk = "ceph-a" })
+    == { name = "storage-a", flavor = "c4-m6", diskGiB = 30, hostDisk = "ceph-a", hostDiskMedia = "ssd" })
     error_message = "a group's size and host disk reach the class"
   }
   assert {
     condition     = contains(local.gate_arguments, "--converge-timeout=120m")
     error_message = "a rollout of storage nodes gets more time"
+  }
+  assert {
+    condition     = contains(local.gate_arguments, "--disk-gib=145") && contains(local.gate_arguments, "--node-disks-gib=300")
+    error_message = "4 control planes of 20 GiB (one more while they roll), two storage nodes of 30 (none more), the load balancer's 5"
   }
 }
 
@@ -142,6 +151,14 @@ run "refuses_an_even_control_plane" {
   command = plan
   variables {
     cluster = merge(var.cluster, { control_plane = { count = 2 } })
+  }
+  expect_failures = [var.cluster]
+}
+
+run "refuses_a_disk_that_holds_no_node" {
+  command = plan
+  variables {
+    cluster = merge(var.cluster, { worker_groups = { default = { count = 2, disk_gib = 5 } } })
   }
   expect_failures = [var.cluster]
 }
@@ -190,6 +207,14 @@ run "refuses_cilium_on_containers" {
   command = plan
   variables {
     cluster = merge(var.cluster, { cni = "cilium" })
+  }
+  expect_failures = [var.cluster]
+}
+
+run "refuses_an_unknown_medium" {
+  command = plan
+  variables {
+    cluster = merge(var.cluster, { node_type = "virtual-machine", worker_groups = { a = { host_disk = "ceph-a", host_disk_media = "nvme" }, b = {} } })
   }
   expect_failures = [var.cluster]
 }

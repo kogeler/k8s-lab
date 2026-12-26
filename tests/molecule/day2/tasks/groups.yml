@@ -36,7 +36,7 @@
   register: _verify_groups_after
   retries: 30
   delay: 10
-  until: _verify_groups_after.resources | length == _verify_groups_before.resources | length
+  until: _verify_groups_after is succeeded and _verify_groups_after.resources | length == _verify_groups_before.resources | length
   delegate_to: localhost
   vars: *runner
 

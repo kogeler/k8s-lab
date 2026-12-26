@@ -1,24 +1,56 @@
+{{- /*
+How a worker joins. A group with a host disk stores Ceph's data and has a class of
+its own: Ceph warns while less than 30 % of the disk under a monitor is free, and the
+gate wants no warning, so there the kubelet deletes unused images at 60 % already
+(its default is 85 %).
+*/}}
 {{- define "capi-cluster-class.spec.worker-boot" -}}
-{{- $w := .Values.worker -}}
+{{- include "capi-cluster-class.workerBoot" (list . .Values.worker.kubeletExtraArgs "") -}}
+{{- end -}}
+{{- define "capi-cluster-class.spec.storage-boot" -}}
+{{- include "capi-cluster-class.storageBoot" (list . "ssd") -}}
+{{- end -}}
+{{- define "capi-cluster-class.spec.storage-hdd-boot" -}}
+{{- include "capi-cluster-class.storageBoot" (list . "hdd") -}}
+{{- end -}}
+{{- define "capi-cluster-class.bootKind" -}}
+{{- if not .hostDisk }}worker-boot{{ else if eq (.hostDiskMedia | default "ssd") "hdd" }}storage-hdd-boot{{ else }}storage-boot{{ end -}}
+{{- end -}}
+{{- define "capi-cluster-class.storageBoot" -}}
+{{- $root := index . 0 -}}
+{{- $gc := list (dict "name" "image-gc-high-threshold" "value" "60") (dict "name" "image-gc-low-threshold" "value" "50") -}}
+{{- include "capi-cluster-class.workerBoot" (list $root (concat $gc $root.Values.worker.kubeletExtraArgs) (index . 1)) -}}
+{{- end -}}
+{{- define "capi-cluster-class.workerBoot" -}}
+{{- $root := index . 0 -}}
+{{- $w := $root.Values.worker -}}
 template:
   spec:
     format: cloud-config
     joinConfiguration:
       nodeRegistration:
         kubeletExtraArgs:
-          {{- include "capi-cluster-class.kubeletArgs" (list . $w.kubeletExtraArgs) | nindent 10 }}
+          {{- include "capi-cluster-class.kubeletArgs" (list $root (index . 1)) | nindent 10 }}
     files:
-      {{- include "capi-cluster-class.nodeFiles" . | nindent 6 }}
+      {{- include "capi-cluster-class.nodeFiles" $root | nindent 6 }}
+      {{- with include "capi-cluster-class.diskFiles" (list $root (index . 2)) }}
+      {{- . | nindent 6 }}
+      {{- end }}
     preKubeadmCommands:
-      {{- include "capi-cluster-class.nodeCommands" (list . $w.preKubeadmCommands) | nindent 6 }}
+      {{- include "capi-cluster-class.nodeCommands" (list $root $w.preKubeadmCommands) | nindent 6 }}
     {{- with $w.postKubeadmCommands }}
     postKubeadmCommands:
       {{- toYaml . | nindent 6 }}
     {{- end }}
 {{- end -}}
+{{- $kinds := dict }}
+{{- range .Values.workerGroups }}{{ $_ := set $kinds (include "capi-cluster-class.bootKind" .) true }}{{ end }}
+{{- range $kind := keys $kinds | sortAlpha }}
+---
 apiVersion: bootstrap.cluster.x-k8s.io/v1beta2
 kind: KubeadmConfigTemplate
 metadata:
-  {{- include "capi-cluster-class.metadata" (list . "worker-boot") | nindent 2 }}
+  {{- include "capi-cluster-class.metadata" (list $ $kind) | nindent 2 }}
 spec:
-  {{- include "capi-cluster-class.spec.worker-boot" . | nindent 2 }}
+  {{- include (printf "capi-cluster-class.spec.%s" $kind) $ | nindent 2 }}
+{{- end }}

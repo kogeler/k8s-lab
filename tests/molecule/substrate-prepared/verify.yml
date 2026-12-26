@@ -14,7 +14,7 @@
 
     - name: "Verify | substrate-prepared | owner | now"
       ansible.builtin.script:
-        cmd: files/owned.sh {{ lxd_bridge_name }}
+        cmd: files/owned.sh {{ lxd_bridge_name }} {{ lxd_pool.vg }} {{ harness_owner_disks | last }}
       register: _verify_owned
       changed_when: false
 

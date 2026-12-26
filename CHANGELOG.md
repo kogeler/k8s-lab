@@ -24,7 +24,18 @@ copy of the section here (no rewriting, no expansion).
 - **Worker groups** (`worker_groups`): machines of one size, one MachineDeployment
   each, optionally with a disk of the host.
 - **Ceph** through Rook on such disks (`ceph`): block volumes and S3 buckets that
-  survive the replacement of nodes, and Gate C.
+  survive the replacement of nodes, and Gate C. The virtual machines write to these disks past the
+  host's page cache (`io.cache=none`), so a power cut takes nothing Ceph has confirmed.
+- **SSD or HDD** (`lxd_pool.media`, `host_disk_media` of a worker group, both `ssd` by default):
+  virtual machines are told what their disks are on, and Ceph chooses its settings by it.
+- **Slow disks** (`lxd_pool.slow_disk_tuning`, off by default, also for a live pool): etcd and the controllers of
+  the control planes wait longer before they elect another leader, the bitmap of a mirrored pool is written
+  less often, and role `lxd` waits until a new mirror is in sync.
+- **Limits on disk space**: every node, load balancer and the bootstrap instance has a root disk of
+  a fixed size (`disk_gib`, now of containers too; `management_cluster_controlplane_disk_gib`,
+  `management_cluster_worker_disk_gib`), and a plan that takes the sum of all clusters above
+  `lxd_pool.max_size_gib` is refused. `k8s-lab-pool status` on the host shows consumption per cluster.
+  Storage nodes delete unused images at 60 %.
 - **The upgrade gate** (`tools/cluster_upgrade.py`, chart `cluster-doctor`), before and
   after every change of a Kubernetes version or node template, for workload clusters
   and `mgmt-1`: version, image and add-on support, convergence, platform health, the
@@ -34,8 +45,8 @@ copy of the section here (no rewriting, no expansion).
 - **Health checks**: a single broken worker or control-plane machine is replaced after
   15 minutes; a host reboot replaces nothing.
 - **Hosts their owner has prepared**: with `lxd_flow_control_snap` and
-  `lxd_flow_control_bridge` off, role `lxd` works with the LXD, bridge and logical
-  volume it finds; a preflight checks the LXD release, the bridge and the internal
+  `lxd_flow_control_bridge` off, role `lxd` works with the LXD, bridge and volume
+  group it finds; a preflight checks the LXD release, the bridge and the internal
   subnets.
 - **Host ports into a cluster** (`ingress_proxy`, `metallb.pool.internalRangeV4`), off by
   default.
@@ -48,6 +59,10 @@ copy of the section here (no rewriting, no expansion).
 
 ### Changed
 
+- **The root disks of all nodes are in one LVM thin pool**, which role `lxd` makes in a volume group of
+  the owner's (`lxd_pool`, in place of a btrfs pool on a device of its own): linear, striped, `raid1` or `raid10` on named
+  devices, growing on demand up to a maximum. Incompatible: LXD cannot change the driver of a pool, so
+  clusters are created anew. LXD uses the host's LVM (`lvm.external=true`); hosts need kernel 5.19.
 - **Clusters are isolated from each other and from the host**: every workload cluster has an
   internal network of its own (`k8s_lab_cluster_networks`, the required `cluster.network`),
   only its API server answers `mgmt-1`, and its nodes reach no address of the host. It cannot be switched off. New common variables
@@ -72,7 +87,7 @@ copy of the section here (no rewriting, no expansion).
 
 - **One Molecule scenario per property** in place of `e2e-local`: `management`, `workload-lxc`,
   `workload-vm`, `routing`, `isolation`, `day2`, `ceph`, `upgrade`, `upgrade-ceph`, `repair`, `reboot`,
-  `substrate-prepared`; `make test-<scenario>`, `make test-all`. The test clusters share one pair of
+  `substrate-prepared`, `pool`, `storage`; `make test-<scenario>`, `make test-all`. The test clusters share one pair of
   Terraform roots.
 - **Nodes no longer upgrade their own packages**: new ones come with a new node image.
 

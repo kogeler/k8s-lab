@@ -2,5 +2,6 @@
 cluster:
   name: "k8s-lab-ci"
   network: "capi-one"
+  diskGiB: 145
 apiProxy:
   infrastructureSecretName: "incus-identity"

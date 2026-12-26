@@ -61,8 +61,8 @@
       same || { echo "renewed: IPv4 before: $four; now: $(v4); IPv6 before: $six; now: $(v6)" >&2; exit 1; }
       networkctl reconfigure eth0; sleep 3
       [ "$six" = "$(v6)" ] || { echo "reconfigured: IPv6 before: $six; now: $(v6)" >&2; exit 1; }
-      for i in $(seq 0 5 120); do if same; then echo "the same after $i s"; exit 0; fi; sleep 5; done
-      echo "after two minutes: IPv4 before: $four; now: $(v4)" >&2; exit 1
+      for i in $(seq 0 5 240); do if same; then echo "the same after $i s"; exit 0; fi; sleep 5; done
+      echo "after four minutes: IPv4 before: $four; now: $(v4)" >&2; exit 1
 
 - name: "Verify | routing | no node upgrades its own packages | {{ _c.name }}"
   ansible.builtin.command:

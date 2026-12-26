@@ -23,13 +23,24 @@ registries in its `restricted.registries`; CAPN asks for
 Role `lxd` creates both; re-run the playbook. A registry named `capn` with
 another URL is set back to CAPN's.
 
-### Storage pool: the role refuses the device
+### Node pool: `REFUSED: …` from role `lxd`
 
-**Cause.** `lxd_storage_source` must be a block device with nothing mounted
-from it and no filesystem signature on the first run; afterwards the pool
-keeps the device for its whole life. **Fix.** `wipefs -a <device>` (host) on
-a new device; for an existing pool, set `lxd_storage_source` back to the
-device it was created on.
+**Cause.** `lxd_pool` asks for something the host does not have (a volume group, a device in it,
+room for `max_size_gib`), for what a live pool cannot change, or a volume of that name is somebody
+else's. Nothing was changed. **Fix.** The message names the value; what a live pool allows is in
+[host-and-lxd.md](runbooks/host-and-lxd.md#the-node-pool).
+
+### `terraform plan`: "the node pool has … GiB for all clusters"
+
+**Cause.** The disks of this cluster, one more per group while it rolls included, do not fit next to
+those of the other clusters. **Fix.** Smaller or fewer disks, or a larger `lxd_pool.max_size_gib`
+([workload-clusters.md](runbooks/workload-clusters.md#disks)).
+
+### A node has `DiskPressure`, its disk is full
+
+**Cause.** Images, logs or `emptyDir` volumes filled the node's own disk (`disk_gib`); other
+clusters do not notice. **Fix.** Delete what fills it, or set a larger `disk_gib`: the group
+rolls. **Check** (host): `k8s-lab-pool status`.
 
 ### "Refusing to bootstrap over a live cluster"
 
@@ -50,6 +61,28 @@ Kubernetes patch releases. **Check.**
 `curl -sS https://images.linuxcontainers.org/capn/streams/v1/images.json | jq -r '.products | keys[]' | grep kubeadm`.
 **Fix.** Pick a published version
 ([upgrade-kubernetes.md](runbooks/upgrade-kubernetes.md)).
+
+### A Machine never gets an instance: "LVM volume already exists"
+
+**Symptom.** After the host went down while a node was being created, CAPN's log repeats
+`Failed creating instance from image: LVM volume already exists "<project>_<node>"`. **Cause.** LXD had
+made the node's volume but not yet recorded it, and does not know it any more. Cluster API gives the
+Machine up 30 minutes after its creation and makes another one, under another name; what stays is the
+volume. **Check** (host): volumes of nodes that LXD does not know. Run it while no node is being
+created, a new one is on this list for a moment.
+
+```bash
+comm -23 \
+  <(sudo lvs --noheadings -o lv_name <vg> | tr -d ' ' | grep -E '^(containers|virtual-machines)_' | sed 's/\.block$//' | sort -u) \
+  <(sudo lxc query '/1.0/instances?all-projects=true&recursion=1' | python3 -c '
+import json, sys
+for i in json.load(sys.stdin):
+    kind = "containers" if i["type"] == "container" else "virtual-machines"
+    print("_".join([kind] + [i[k].replace("-", "--") for k in ("project", "name")]))' | sort)
+```
+
+**Fix.** Once the Machine is replaced, `sudo lvremove <vg>/<name>`, for a virtual machine
+`<vg>/<name>.block` too.
 
 ### Machines stay `Provisioning`: "Untrusted file tree contains device node"
 
@@ -121,11 +154,12 @@ minute). **Fix.** Both drivers wait with a server-side dry run of an
 `IPAddressPool` that must reach the webhook; if it never answers, read the
 controller's logs in `metallb-system`.
 
-### Pods of other nodes do not answer for a minute after `networkctl reconfigure eth0`
+### Pods of other nodes do not answer for a while after `networkctl reconfigure eth0`
 
 Configuring `eth0` again takes its IPv4 address away for a moment, and the kernel drops the CNI's
-IPv4 routes with it; so does a restart of systemd-networkd in a virtual machine. Calico and Cilium
-set them again within a minute and a half (`ip route` on the node). IPv6 routes stay. Nothing in a
+IPv4 routes with it; so does a restart of systemd-networkd in a virtual machine. Calico
+sets them again within 90 seconds, Cilium in one to three minutes, later the more nodes there are
+(`ip route` on the node). IPv6 routes stay. Nothing in a
 node does this by itself.
 
 ### Gate B fails

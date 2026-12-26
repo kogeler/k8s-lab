@@ -12,7 +12,14 @@ ansible_ssh_common_args: ""
 
 # A loop device over a sparse file on /mnt (tasks/loopback-pool.yml), behind a
 # stable path.
-lxd_storage_source: "/dev/disk/by-id/k8slab-lxdpool-loop"
+lxd_pool:
+  vg: vg-k8slab
+  name: lxd-nodes
+  type: linear
+  devices: [/dev/disk/by-id/k8slab-lxdpool-loop]
+  size_gib: 30
+  max_size_gib: 300
+  autoextend: {threshold: 70, percent: 20}
 
 # Cold image pulls on the runner take about twice as long as on the VM. The
 # clusterctl timeout must stay above its cert-manager wait.

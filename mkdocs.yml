@@ -140,6 +140,7 @@ nav:
       - decisions/0017-mandatory-upgrade-gate.md
       - decisions/0018-ceph-on-host-disks.md
       - decisions/0019-one-network-per-cluster.md
+      - decisions/0020-node-disks-in-one-thin-pool.md
   - Reference:
       - Roles: reference/roles.md
       - Terraform modules: reference/terraform.md

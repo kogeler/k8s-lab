@@ -1,0 +1,20 @@
+---
+# What a virtual machine deletes goes back to the node pool with its weekly fstrim.
+- name: "Verify | workload-vm | disk | a file comes and goes on a node"
+  ansible.builtin.shell: |
+    set -euo pipefail
+    node=$(lxc list --project {{ k8s_lab_project_name }} --columns n --format csv '^lab-vm-default-' </dev/null | head -1)
+    on() { lxc exec --project {{ k8s_lab_project_name }} "$node" -- "$@" </dev/null; }
+    used() { k8s-lab-pool status --json | python3 -c 'import json, sys; print(json.load(sys.stdin)["clusters"]["lab-vm"]["used_gib"])'; }
+    on systemctl is-active fstrim.timer >/dev/null
+    on sh -c 'dd if=/dev/urandom of=/var/fill bs=1M count=4000 oflag=direct 2>/dev/null; sync'
+    full=$(used)
+    on sh -c 'rm /var/fill; sync; systemctl start fstrim.service'
+    sleep 5
+    echo "$full $(used)"
+  args: {executable: /bin/bash}
+  environment: {PATH: "/usr/local/sbin:/usr/sbin:/usr/bin:/sbin:/bin:/snap/bin"}
+  register: _verify_trim
+  changed_when: false
+  failed_when: _verify_trim.rc != 0 or (_verify_trim.stdout.split()[0] | float) - (_verify_trim.stdout.split()[1] | float) < 3
+  become: true

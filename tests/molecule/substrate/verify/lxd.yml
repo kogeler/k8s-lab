@@ -33,14 +33,13 @@
   register: _verify_lxd_api
   become: true
 
-# Capacity means the pool's filesystem is mounted, not only declared.
-- name: "Verify | substrate | lxd | restricted project, btrfs pool, managed dual-stack network, listener on every address"
+- name: "Verify | substrate | lxd | restricted project, pool on the thin pool, managed dual-stack network, listener on every address"
   ansible.builtin.assert:
     that:
       - _project.restricted == 'true' and _project['restricted.containers.privilege'] == 'unprivileged'
       - _verify_substrate_baseline.image_registry in _project['restricted.registries'].split(',')
-      - _pool.status == 'Created' and _pool.driver == 'btrfs'
-      - "'user_subvol_rm_allowed' in _pool.config['btrfs.mount_options']"
+      - _pool.status == 'Created' and _pool.driver == 'lvm'
+      - _pool.config['lvm.thinpool_name'] == lxd_pool.name and _pool.config.source == lxd_pool.vg
       - _results[4].json.metadata.space.total | int > 0
       - _network.managed and _network.type == 'bridge' and _state.state == 'up'
       - _gateways | map(attribute='family') | sort == ['inet', 'inet6']
@@ -56,6 +55,29 @@
     _network: "{{ _results[5].json.metadata }}"
     _state: "{{ _results[6].json.metadata }}"
     _gateways: "{{ _state.addresses | rejectattr('scope', 'eq', 'link') | list }}"
+
+- name: "Verify | substrate | lxd | what the pool's own tool says"
+  ansible.builtin.command:
+    argv: [k8s-lab-pool, status, --json]
+  register: _verify_lxd_pool
+  changed_when: false
+  become: true
+
+- name: "Verify | substrate | lxd | the pool has the layout, the devices and the limits of lxd_pool"
+  ansible.builtin.assert:
+    that:
+      - _state.type == lxd_pool.type and _state.size_gib >= lxd_pool.size_gib and _state.max_size_gib == lxd_pool.max_size_gib
+      - _state.devices | length == (1 if lxd_pool.type == 'linear' else lxd_pool.devices | length)
+      - (_state.mirror == 'none') == (lxd_pool.type not in ['raid1', 'raid10']) and 'degraded' not in _state.mirror
+      - _state.node_disks_gib == lxd_pool.max_size_gib - 20
+    fail_msg: "{{ _state }}; lxd_pool {{ lxd_pool }}"
+  vars:
+    _state: "{{ _verify_lxd_pool.stdout | from_json }}"
+
+- name: "Verify | substrate | lxd | its service watches it"
+  ansible.builtin.command:
+    argv: [systemctl, is-active, k8s-lab-pool.service]
+  changed_when: false
 
 - name: "Verify | substrate | lxd | read the workload clusters' networks"
   ansible.builtin.uri:
@@ -97,7 +119,7 @@
 # Fixed here: the refusals below override the inputs these names derive from.
 - name: "Verify | substrate | lxd | names of the bridge and the network"
   ansible.builtin.set_fact:
-    _verify_lxd_names: {bridge: "{{ _verify_substrate_baseline.bridge }}", network: "{{ _verify_substrate_baseline.network }}"}
+    _verify_lxd_names: {bridge: "{{ _verify_substrate_baseline.bridge }}", network: "{{ _verify_substrate_baseline.network }}", pool: "{{ lxd_pool }}"}
 
 # Each refusal names its cause and comes before anything is created. With the
 # reference values only: extra vars would win over the inputs set here.
@@ -119,6 +141,11 @@
     - what: "leases outside of the subnet"
       vars: {lxd_cluster_networks: {k8s-lab-one: {ipv4_address: "10.99.0.1/28", ipv6_address: "fd42:99:1::1/64"}}}
       message: "the DHCP range 10.99.0.2-10.99.0.199 is not in"
+    - {what: "a volume group that is not there", vars: {lxd_pool: "{{ lxd_pool | combine({'vg': 'k8s-lab-none'}) }}"}, message: "there is no volume group k8s-lab-none"}
+    - {what: "a disk of nobody's", vars: {lxd_pool: "{{ lxd_pool | combine({'devices': ['/dev/vda1', '/dev/vda']}) }}"}, message: "is not a physical volume of"}
+    - {what: "a pool larger than its disks", vars: {lxd_pool: "{{ lxd_pool | combine({'max_size_gib': 9999}) }}"}, message: "cannot hold lxd_pool.max_size_gib 9999"}
+    - {what: "another layout for a live pool", vars: {lxd_pool: "{{ lxd_pool | combine({'type': 'striped'}) }}"}, message: "has type raid1, which a live pool keeps"}
+    - {what: "a pool that shrinks", vars: {lxd_pool: "{{ lxd_pool | combine({'size_gib': 5}) }}"}, message: "a pool does not shrink to 5"}
   loop_control:
     loop_var: _refusal
     label: "{{ _refusal.what }}"
@@ -151,6 +178,7 @@
         project: "{{ k8s_lab_project_name }}"
         name: "{{ _node }}"
         profiles: "{{ _verify_substrate_baseline.node_profiles }}"
+        devices: {root: {type: disk, path: /, pool: "{{ k8s_lab_storage_pool_name }}", size: 12GiB}}
         source: {type: image, mode: pull, server: "https://images.lxd.canonical.com", protocol: simplestreams, alias: debian/13/cloud}
         state: started
         wait_for_container: true

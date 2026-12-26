@@ -44,9 +44,20 @@ lxd_snap_channel: "6/candidate"
 
 # Host interface bridged to the external IPv6 network.
 lxd_uplink_interface: "ext6-ra"
-# The block device the LXD storage pool is created on (on the harness VM: the
-# disk the Vagrantfile adds with serial k8slab-lxdpool).
-lxd_storage_source: "/dev/disk/by-id/virtio-k8slab-lxdpool"
+# The thin pool of the nodes' root disks, in a volume group the host's owner made (on the
+# harness VM: tests/molecule/shared/prepare.yml, on two disks of the Vagrantfile). All
+# clusters' disks, with the nodes a rolling update adds and 20 GiB of images, fit into
+# max_size_gib; it starts small and grows as they fill.
+lxd_pool:
+  vg: vg-k8slab
+  name: lxd-nodes
+  type: raid1
+  devices:
+    - /dev/disk/by-id/virtio-k8slab-lxdpool-0
+    - /dev/disk/by-id/virtio-k8slab-lxdpool-1
+  size_gib: 30
+  max_size_gib: 300
+  autoextend: {threshold: 70, percent: 20}
 # The VIP range MetalLB announces for the management cluster, inside the
 # prefix the external network's router advertises.
 management_cluster_metallb_vip_range_v6: "2001:db8:42:100::200-2001:db8:42:100::2ff"

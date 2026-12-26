@@ -2,35 +2,42 @@
 Storage nodes of several groups may drain at once, and Rook lets one OSD and one
 monitor go at a time. A node that has let go of its monitor and a node that has let
 go of its OSD would wait for each other for ever: monitors go last, on every node,
-so whoever got the OSD's turn gets the monitor's too.
+so whoever got the OSD's turn gets the monitor's too. The drain guard (charts/rook-cluster)
+goes first: while another storage node is without its OSD, it stays, and all else with it.
 */}}
 {{- $storage := false }}
 {{- range .Values.workerGroups }}{{ if .hostDisk }}{{ $storage = true }}{{ end }}{{ end }}
 {{- if $storage }}
+{{- $rules := list
+  (dict "name" "ceph-drain-guard" "order" -10 "labels" (dict "app.kubernetes.io/instance" "rook-cluster" "app.kubernetes.io/component" "drain-guard"))
+  (dict "name" "ceph-monitors" "order" 10 "labels" (dict "app" "rook-ceph-mon")) }}
+{{- range $rules }}
+---
 apiVersion: cluster.x-k8s.io/v1beta2
 kind: MachineDrainRule
 metadata:
-  name: {{ .Values.cluster.name }}-ceph-monitors
-  namespace: {{ .Release.Namespace }}
+  name: {{ $.Values.cluster.name }}-{{ .name }}
+  namespace: {{ $.Release.Namespace }}
   labels:
-    helm.sh/chart: {{ printf "%s-%s" .Chart.Name .Chart.Version }}
-    app.kubernetes.io/name: {{ .Chart.Name }}
-    app.kubernetes.io/instance: {{ .Release.Name }}
-    app.kubernetes.io/managed-by: {{ .Release.Service }}
+    helm.sh/chart: {{ printf "%s-%s" $.Chart.Name $.Chart.Version }}
+    app.kubernetes.io/name: {{ $.Chart.Name }}
+    app.kubernetes.io/instance: {{ $.Release.Name }}
+    app.kubernetes.io/managed-by: {{ $.Release.Service }}
     app.kubernetes.io/part-of: cluster-api
 spec:
   drain:
     behavior: Drain
-    order: 10
+    order: {{ .order }}
   machines:
     - clusterSelector:
         matchLabels:
-          cluster.x-k8s.io/cluster-name: {{ .Values.cluster.name | quote }}
+          cluster.x-k8s.io/cluster-name: {{ $.Values.cluster.name | quote }}
   pods:
     - selector:
         matchLabels:
-          app: rook-ceph-mon
+          {{- toYaml .labels | nindent 10 }}
       namespaceSelector:
         matchLabels:
           kubernetes.io/metadata.name: rook-ceph
+{{- end }}
 {{- end }}

@@ -18,6 +18,22 @@
     - name: "Verify | ceph | an application and its client"
       ansible.builtin.include_tasks: ../shared/load/probe.yml
 
+    - name: "Verify | ceph | the disks of the machines"
+      ansible.builtin.include_tasks: ../shared/verify/machine-disks.yml
+
+    - name: "Verify | ceph | the classes of the OSDs"
+      ansible.builtin.command:
+        argv: [kubectl, --kubeconfig, "{{ _c.kubeconfig }}", -n, rook-ceph, exec, deploy/rook-ceph-tools, --, ceph, osd, tree, -f, json]
+      register: _verify_classes
+      changed_when: false
+      failed_when: >-
+        _verify_classes.rc != 0
+        or (_verify_classes.stdout | from_json).nodes | selectattr('type', 'eq', 'osd') | map(attribute='device_class') | sort != ['hdd', 'ssd', 'ssd', 'ssd']
+      delegate_to: localhost
+
+    - name: "Verify | ceph | memory"
+      ansible.builtin.include_tasks: tasks/memory.yml
+
     - name: "Verify | ceph | every storage node replaced"
       ansible.builtin.include_tasks: tasks/storage.yml
 

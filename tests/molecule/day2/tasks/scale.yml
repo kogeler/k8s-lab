@@ -47,7 +47,8 @@
   retries: 12
   delay: 5
   until: >-
-    _verify_scale_nodes.resources | length == _c.cluster.control_plane.count + (_workers | int)
+    _verify_scale_nodes is succeeded
+    and _verify_scale_nodes.resources | length == _c.cluster.control_plane.count + (_workers | int)
     and _verify_scale_nodes.resources | map(attribute='status.conditions')
         | map('selectattr', 'type', 'eq', 'Ready') | map('first') | map(attribute='status') | unique | list == ['True']
   delegate_to: localhost

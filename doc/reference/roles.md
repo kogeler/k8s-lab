@@ -12,6 +12,7 @@ The transient k3s bootstrap cluster. Creates the bootstrap container with its AP
 |---|---|---|---|
 | `k8s_lab_project_name` | str | required | LXD project every cluster instance lives in. |
 | `k8s_lab_internal_network_name` | str | required | LXD bridge of the management cluster's nodes and of the bootstrap instance (their eth0). |
+| `k8s_lab_storage_pool_name` | str | required | LXD pool of the nodes' root disks. |
 | `k8s_lab_bootstrap_instance_name` | str | required | LXD instance of the bootstrap cluster. |
 | `k8s_lab_api_listen_address` | str | required | IPv4 address of the host the published API servers listen on; restrict it on a host with a public address. |
 | `k8s_lab_lxd_host_address` | str | required | The host as the runner reaches it (an IPv4 address or a name); the published API servers are on this address. |
@@ -21,6 +22,7 @@ The transient k3s bootstrap cluster. Creates the bootstrap container with its AP
 | `bootstrap_project` | str | `{{ k8s_lab_project_name }}` | The LXD project. |
 | `bootstrap_instance_name` | str | `{{ k8s_lab_bootstrap_instance_name }}` | The bootstrap instance. |
 | `bootstrap_network` | str | `{{ k8s_lab_internal_network_name }}` | LXD network of the instance, the management cluster's. |
+| `bootstrap_storage_pool` | str | `{{ k8s_lab_storage_pool_name }}` | LXD pool of the instance's root disk. |
 | `bootstrap_image_alias` | str | `debian/13/cloud` | Image alias on images.lxd.canonical.com. |
 | `bootstrap_api_listen_address` | str | `{{ k8s_lab_api_listen_address }}` | Host address of the proxy device that publishes the k3s API. |
 | `bootstrap_api_port` | int | `16443` | Its host port. |
@@ -159,7 +161,7 @@ README: [ansible/roles/host](../../ansible/roles/host/README.md)
 
 ## lxd
 
-LXD and the objects Cluster API nodes run on. Installs LXD from its snap, bridges an uplink to the external network, and creates the image registry, the restricted project, the btrfs pool, the internal networks, the API listener and the node profiles. Never restarts an instance. Refuses to re-address a network with instances on it and to move an existing pool to another device.
+LXD and the objects Cluster API nodes run on. Installs LXD from its snap, bridges an uplink to the external network, and creates the image registry, the restricted project, the LVM thin pool of the nodes, the internal networks, the API listener and the node profiles. Never restarts an instance. Refuses to re-address a network with instances on it and to change what a live pool keeps (its type, devices, stripes and chunk size).
 
 | Input | Type | Default | Description |
 |---|---|---|---|
@@ -169,12 +171,12 @@ LXD and the objects Cluster API nodes run on. Installs LXD from its snap, bridge
 | `k8s_lab_cluster_networks` | dict | required | The internal networks of the workload clusters, one per cluster and isolated from each other: `<name>: {ipv4_address: <gateway>/<prefix>, ipv6_address: <gateway>/64}`, optionally `ipv4_dhcp_ranges`. The name (2-15 characters) is the LXD bridge and what a cluster root names as `network`. |
 | `k8s_lab_storage_pool_name` | str | required | LXD pool of the nodes' root disks. |
 | `lxd_uplink_interface` | str | `""` | Host interface bridged to the external network (node eth1); required while the role creates that bridge. It loses its own addresses, so it must not be the interface of the default route. |
-| `lxd_storage_source` | str | required | Block device of the btrfs pool, preferably a /dev/disk/by-id path. LXD formats it; it must not be mounted. The pool keeps this device for its whole life. |
+| `lxd_pool` | dict | required | The LVM thin pool every node's root disk is in, made in a volume group of the host's owner. Sizes are usable capacity; a mirror takes twice as much of the devices. The pool starts with `size_gib` and grows while it fills, on `devices` only, up to `max_size_gib`, for which the devices must have room from the start. On a live pool `size_gib`, `max_size_gib` and `autoextend` change, and `media`, `slow_disk_tuning`, `zero`, `discards`, `when_full`. |
 | `lxd_snap_channel` | str | `6/stable` | Snap channel of LXD. Changing it refreshes LXD in place; there is no way back. |
 | `lxd_bridge_name` | str | `br-ext6` | Name of the host bridge of the external network, created by the role or by the host's owner. |
 | `lxd_bridge_mtu` | int | `1500` | MTU of that bridge. |
 | `lxd_project_name` | str | `{{ k8s_lab_project_name }}` | The LXD project. |
-| `lxd_storage_pool_name` | str | `{{ k8s_lab_storage_pool_name }}` | Name of the btrfs pool of the node root disks. |
+| `lxd_storage_pool_name` | str | `{{ k8s_lab_storage_pool_name }}` | LXD's name for the pool of the node root disks. |
 | `lxd_disk_sources` | dict | `{}` | Block devices of the host that virtual-machine nodes may get as disks (logical volumes for Ceph), as `<name>: <device path>`; a cluster's `host_disk` is such a name. |
 | `lxd_network_name` | str | `{{ k8s_lab_internal_network_name }}` | LXD bridge of the management cluster's nodes. |
 | `lxd_network_ipv4_address` | str | `{{ k8s_lab_internal_ipv4_address }}` | Gateway address and prefix of that network, IPv4 (NAT, DHCP). |
@@ -190,7 +192,7 @@ LXD and the objects Cluster API nodes run on. Installs LXD from its snap, bridge
 | `lxd_flow_control_disks` | bool | `true` | Device nodes of `lxd_disk_sources` for the restricted project. |
 | `lxd_flow_control_registry` | bool | `true` | The image registry of the node images. |
 | `lxd_flow_control_project` | bool | `true` | The restricted project. |
-| `lxd_flow_control_storage` | bool | `true` | The btrfs pool. |
+| `lxd_flow_control_storage` | bool | `true` | The thin pool, its service, and LXD's pool on it. |
 | `lxd_flow_control_network` | bool | `true` | The internal network. |
 | `lxd_flow_control_listener` | bool | `true` | The LXD API listener on every address of the host. |
 | `lxd_flow_control_profiles` | bool | `true` | The node and bootstrap profiles. |
@@ -233,6 +235,8 @@ mgmt-1 through Helm on the API that currently manages it. Installs the ClusterCl
 | `management_cluster_worker_count` | int | `2` | Worker nodes (Gate B needs two). |
 | `management_cluster_controlplane_flavor` | str | `c2-m4` | CPU and memory limits of a control-plane node, `c<CPUs>-m<GiB>`; a change replaces the machines. |
 | `management_cluster_worker_flavor` | str | `c2-m4` | CPU and memory limits of a worker node, `c<CPUs>-m<GiB>`; a change replaces the machines. |
+| `management_cluster_controlplane_disk_gib` | int | `15` | Root disk of a control-plane node, in GiB; a change replaces the machines. |
+| `management_cluster_worker_disk_gib` | int | `15` | Root disk of a worker node, in GiB; a change replaces the machines. |
 | `management_cluster_pod_cidrs` | list of str | `["10.244.0.0/16", "fd42:77:2::/56"]` | Pod networks as [IPv4, IPv6]. |
 | `management_cluster_pod_routing` | str | `direct` | How Pods of different nodes reach each other: `direct` (routes over the internal network, no encapsulation) or `tunnel` (VXLAN). |
 | `management_cluster_service_cidrs` | list of str | `["10.96.0.0/16", "fd42:77:3::/112"]` | Service networks as [IPv4, IPv6]. |

@@ -15,8 +15,14 @@
     - name: "Verify | upgrade-ceph | an application and its client"
       ansible.builtin.include_tasks: ../shared/load/probe.yml
 
+    - name: "Verify | upgrade-ceph | watch the storage nodes and their OSDs"
+      ansible.builtin.include_tasks: ../shared/load/storage-watch.yml
+
     - name: "Verify | upgrade-ceph | the cluster"
       ansible.builtin.include_tasks: ../upgrade/tasks/workload.yml
+
+    - name: "Verify | upgrade-ceph | they went one at a time"
+      ansible.builtin.include_tasks: ../shared/load/storage-rolled.yml
 
     - name: "Verify | upgrade-ceph | destroy"
       ansible.builtin.include_tasks: ../shared/tasks/destroy.yml

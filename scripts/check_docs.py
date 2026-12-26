@@ -8,6 +8,7 @@ template:
   * a role input (`<role>_*`) or common variable (`k8s_lab_*`) in backticks:
     a role declares it in meta/argument_specs.yml;
   * a repository path in backticks, and every relative link: it exists.
+A page with the comment `<!-- run in examples/<name> -->` gives commands and paths of that example.
 mkdocs build --strict checks links inside doc/; links that leave doc/ become
 GitHub URLs in the site, so only this check sees them.
 """
@@ -30,7 +31,7 @@ TOP = ("ansible/", "charts/", "terraform/", "tests/", "examples/", "scripts/", "
 FILES = {"Makefile", "mkdocs.yml", "pyproject.toml", "uv.lock", ".tool-versions", "CHANGELOG.md",
          "ROADMAP.md", "llms.txt", ".gitignore", ".yamllint", ".ansible-lint", ".tflint.hcl"}
 # Role-prefixed words that are not inputs: Ansible's directory, a key of handoff.json.
-NOT_INPUTS = {"host_disk", "host_disk_groups", "host_vars", "lxd_host_address"}
+NOT_INPUTS = {"host_disk", "host_disk_media", "host_disk_groups", "host_vars", "lxd_host_address"}
 CODE = re.compile(r"```.*?```|`[^`\n]+`", re.S)
 
 
@@ -67,16 +68,18 @@ def main() -> int:
         where = page.relative_to(ROOT)
         code = "\n".join(CODE.findall(text))
         # A name followed by `-*` or `-<…>` is a placeholder (`test-*`, `gha-<action>`).
+        run_in = re.search(r"<!-- run in (examples/[\w-]+) -->", text)
+        here = make[""] | (targets(ROOT / run_in.group(1) / "Makefile") if run_in else set())
         for directory, target in re.findall(r"\bmake (?:-C ([\w./-]+) )?([a-z][a-z0-9-]*)(?![\w<*-])", code):
             directory = directory.rstrip("/")
-            if directory in make and target not in make[directory]:
+            if directory in make and target not in (make[directory] if directory else here):
                 errors.append(f"{where}: make {'-C ' + directory + ' ' if directory else ''}{target}: no such target")
         for word in re.findall(r"`([^`\s]+)`", text):
             if role_word.match(word) and word not in inputs and word not in NOT_INPUTS:
                 errors.append(f"{where}: `{word}`: no role declares it")
             path = word.split("#")[0].rstrip("/,.")
             if (path.startswith(TOP) or path in FILES) and not re.search(r"[<*{$]", path):
-                if not (ROOT / path).exists():
+                if not (ROOT / path).exists() and not (run_in and (ROOT / run_in.group(1) / path).exists()):
                     errors.append(f"{where}: `{word}`: no such path")
         for link in re.findall(r"\]\(([^)\s]+)\)", text):
             if re.match(r"^[a-z]+:|^#", link):

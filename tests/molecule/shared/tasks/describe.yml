@@ -29,6 +29,7 @@
         'workers': _cluster.worker_groups.values() | map(attribute='count') | sum,
         'nodes': _cluster.control_plane.count + (_cluster.worker_groups.values() | map(attribute='count') | sum),
         'memory_gib': ([_cluster.control_plane.memory_gib | default(4)] + (_cluster.worker_groups.values() | map(attribute='memory_gib', default=4) | list)) | max,
+        'disk_gib': ([_cluster.control_plane.disk_gib] + (_cluster.worker_groups.values() | map(attribute='disk_gib') | list)) | max,
         'env': {'TF_WORKSPACE': _name},
         'args': {
           'cluster': ['-input=false', '-no-color', _handoff_var, '-var=cluster=' ~ (_cluster | to_json)]

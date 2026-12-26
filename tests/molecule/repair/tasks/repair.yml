@@ -40,7 +40,8 @@
   retries: 100
   delay: 15
   until: >-
-    _dead not in _verify_replaced.resources | map(attribute='metadata.name')
+    _verify_replaced is succeeded
+    and _dead not in _verify_replaced.resources | map(attribute='metadata.name')
     and _verify_replaced.resources | length == _verify_workers.resources | length
     and _verify_replaced.resources | map(attribute='status.conditions') | map('selectattr', 'type', 'eq', 'Ready') | map('first')
         | map(attribute='status') | unique | list == ['True']

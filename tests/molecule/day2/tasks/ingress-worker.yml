@@ -47,7 +47,8 @@
   retries: 60
   delay: 10
   until: >-
-    _verify_ingress_after.resources | selectattr('status.nodeRef', 'defined') | list | length == _c.nodes
+    _verify_ingress_after is succeeded
+    and _verify_ingress_after.resources | selectattr('status.nodeRef', 'defined') | list | length == _c.nodes
     and _verify_ingress_after.resources | map(attribute='status.phase') | unique | list == ['Running']
   delegate_to: localhost
   vars: *runner

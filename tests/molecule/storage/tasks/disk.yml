@@ -1,0 +1,87 @@
+---
+# One of the two disks of the mirror is gone from one moment to the next. The nodes and the etcd of
+# all three clusters go on; `k8s-lab-pool status` says so. The procedure of
+# doc/runbooks/host-and-lxd.md, "A disk of the node pool", puts an empty disk in its place.
+- name: "Verify | storage | disk | instances before"
+  ansible.builtin.command: &pids
+    argv: [/snap/bin/lxc, list, --project, "{{ k8s_lab_project_name }}", --columns, np, --format, csv]
+  register: _verify_disk_before
+  changed_when: false
+  become: true
+
+- name: "Verify | storage | disk | the second disk is pulled"
+  ansible.builtin.shell: |
+    set -eu
+    device=$(readlink -f /sys/block/$(basename $(readlink -f {{ lxd_pool.devices[1] }}))/device)
+    basename $device
+    basename $device > /sys/bus/virtio/drivers/virtio_blk/unbind
+  register: _verify_disk_pulled
+  changed_when: true
+  become: true
+
+- name: "Verify | storage | disk | every etcd takes writes"
+  ansible.builtin.shell: |
+    set -eu
+    kubectl --kubeconfig {{ item }} --request-timeout=20s create configmap k8s-lab-verify-disk --from-literal=written=1
+    kubectl --kubeconfig {{ item }} --request-timeout=20s delete configmap k8s-lab-verify-disk
+  changed_when: false
+  loop: "{{ _others + [_c.kubeconfig] }}"
+  delegate_to: localhost
+
+- name: "Verify | storage | disk | the state says what is wrong"
+  ansible.builtin.command: &status
+    argv: [k8s-lab-pool, status, --json]
+  register: _verify_disk_state
+  changed_when: false
+  failed_when: not (_verify_disk_state.stdout | from_json).mirror.startswith('degraded')
+  become: true
+
+- name: "Verify | storage | disk | every cluster is healthy on the disk that is left"
+  ansible.builtin.command:
+    argv: [helm, test, cluster-doctor, --namespace, cluster-doctor, --kubeconfig, "{{ item }}", --filter, name=cluster-doctor-check, --timeout, 5m, --logs]
+  changed_when: false
+  loop: "{{ _others + [_c.kubeconfig] }}"
+  delegate_to: localhost
+
+- name: "Verify | storage | disk | an empty one in its place"
+  ansible.builtin.shell: |
+    set -eu
+    echo {{ _verify_disk_pulled.stdout_lines[0] }} > /sys/bus/virtio/drivers/virtio_blk/bind
+    udevadm settle
+    wipefs --all {{ lxd_pool.devices[1] }}
+  changed_when: true
+  become: true
+
+- name: "Verify | storage | disk | the procedure of the runbook"
+  ansible.builtin.command:
+    argv: "{{ item }}"
+  loop:
+    - [pvcreate, --yes, "{{ lxd_pool.devices[1] }}"]
+    - [vgextend, "{{ lxd_pool.vg }}", "{{ lxd_pool.devices[1] }}"]
+    - [lvconvert, --yes, --repair, "{{ lxd_pool.vg }}/{{ lxd_pool.name }}_tdata", "{{ lxd_pool.devices[1] }}"]
+    - [lvconvert, --yes, --repair, "{{ lxd_pool.vg }}/{{ lxd_pool.name }}_tmeta", "{{ lxd_pool.devices[1] }}"]
+    - [vgreduce, --removemissing, "{{ lxd_pool.vg }}"]
+  loop_control: {label: "{{ item | join(' ') }}"}
+  changed_when: true
+  become: true
+
+- name: "Verify | storage | disk | the role finds the pool in order"
+  ansible.builtin.include_role:
+    name: lxd
+    apply: {become: true}
+
+- name: "Verify | storage | disk | both copies are complete"
+  ansible.builtin.command: *status
+  register: _verify_disk_state
+  changed_when: false
+  retries: 90
+  delay: 10
+  until: (_verify_disk_state.stdout | from_json).mirror == 'in sync'
+  become: true
+
+- name: "Verify | storage | disk | no instance was restarted"
+  ansible.builtin.command: *pids
+  register: _verify_disk_after
+  changed_when: false
+  failed_when: _verify_disk_after.stdout != _verify_disk_before.stdout
+  become: true

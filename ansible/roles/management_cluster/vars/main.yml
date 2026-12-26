@@ -11,13 +11,21 @@ _management_cluster_class_values:
   capn:
     infrastructureSecretName: "{{ management_cluster_infrastructure_secret_name }}"
   storagePool: "{{ management_cluster_storage_pool }}"
+  rootDiskMedia: "{{ (_management_cluster_pool.stdout | from_json).media }}"
+  slowDiskTuning: "{{ (_management_cluster_pool.stdout | from_json).slow_disk_tuning }}"
   network: "{{ management_cluster_network }}"
   controlPlane:
     flavor: "{{ management_cluster_controlplane_flavor }}"
+    diskGiB: "{{ management_cluster_controlplane_disk_gib | int }}"
   workerGroups:
     - name: default
       flavor: "{{ management_cluster_worker_flavor }}"
-      diskGiB: 20
+      diskGiB: "{{ management_cluster_worker_disk_gib | int }}"
+# The most its instances' root disks take: every node, one more of each kind while they
+# roll, and the load balancer (5 GiB: profile capi-base of role lxd).
+_management_cluster_disk_gib: >-
+  {{ (management_cluster_controlplane_count | int + 1) * (management_cluster_controlplane_disk_gib | int)
+     + (management_cluster_worker_count | int + 1) * (management_cluster_worker_disk_gib | int) + 5 }}
 # The gate around upgrades, shared with terraform/modules/workload_cluster.
 _management_cluster_upgrade_tool: "{{ role_path }}/../../../tools/cluster_upgrade.py"
 _management_cluster_upgrade_arguments:
@@ -30,6 +38,8 @@ _management_cluster_upgrade_arguments:
   - --pod-cidrs={{ management_cluster_pod_cidrs | join(',') }}
   - --service-cidrs={{ management_cluster_service_cidrs | join(',') }}
   - --worker-groups=default
+  - --disk-gib={{ _management_cluster_disk_gib }}
+  - --node-disks-gib={{ (_management_cluster_pool.stdout | from_json).node_disks_gib }}
   - --backup-dir={{ management_cluster_backup_dir }}
   - --converge-timeout={{ management_cluster_cluster_test_timeout }}
   - --test-timeout={{ management_cluster_gates_timeout }}

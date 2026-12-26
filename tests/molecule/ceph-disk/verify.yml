@@ -1,0 +1,46 @@
+---
+- name: "Verify | ceph-disk | lab-ceph with three storage nodes"
+  hosts: all
+  gather_facts: true
+  become: false
+  vars_files: [../shared/vars.yml, overrides.yml]
+  tasks:
+    - name: "Verify | ceph-disk | describe"
+      ansible.builtin.include_tasks: ../shared/tasks/describe.yml
+      vars:
+        _name: lab-ceph
+
+    - name: "Verify | ceph-disk | an application and its client"
+      ansible.builtin.include_tasks: ../shared/load/probe.yml
+
+    - name: "Verify | ceph-disk | a disk dies and is replaced"
+      ansible.builtin.include_tasks: tasks/replace.yml
+
+    - name: "Verify | ceph-disk | what the client saw"
+      ansible.builtin.include_tasks: ../shared/load/client.yml
+
+    # The refused change left its gate open in Terraform's state.
+    - name: "Verify | ceph-disk | the gate lets the cluster through again"
+      ansible.builtin.command:
+        argv: "{{ _cluster_apply }}"
+      environment: "{{ _c.env }}"
+      changed_when: true
+      delegate_to: localhost
+
+    - name: "Verify | ceph-disk | a second plan of either root changes nothing"
+      ansible.builtin.command:
+        argv: "{{ ['terraform', '-chdir=' ~ _roots ~ '/' ~ item, 'plan', '-detailed-exitcode'] + _c.args[item] }}"
+      environment: "{{ _c.env }}"
+      changed_when: false
+      loop: [cluster, addons]
+      delegate_to: localhost
+
+    - name: "Verify | ceph-disk | destroy"
+      ansible.builtin.include_tasks: ../shared/tasks/destroy.yml
+      loop: [lab-ceph]
+      loop_control: {loop_var: _name}
+
+    - name: "Verify | ceph-disk | empty its volumes for the next scenario"
+      ansible.builtin.include_tasks:
+        file: ../shared/tasks/wipe-ceph-disks.yml
+        apply: {become: true}

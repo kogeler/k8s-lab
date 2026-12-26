@@ -71,7 +71,7 @@ kubectl --kubeconfig $MGMT -n $NS delete job,pod,serviceaccount,role,rolebinding
    ```
 
 4. The host (host): the external bridge (unless it was yours before), the
-   binaries and the identity, the pool's device.
+   binaries and the identity, the thin pool.
 
    ```bash
    rm /etc/systemd/network/30-br-ext6.netdev /etc/systemd/network/30-br-ext6.network \
@@ -80,12 +80,15 @@ kubectl --kubeconfig $MGMT -n $NS delete job,pod,serviceaccount,role,rolebinding
    systemctl disable --now k8s-lab-disks.service; rm -rf /dev/k8s-lab   # with lxd_disk_sources
    rm -f /etc/systemd/system/k8s-lab-disks.service /usr/local/sbin/k8s-lab-disks
    rm -rf /opt/capi-lab
-   wipefs -a <lxd_storage_source>
+   k8s-lab-pool remove                      # after LXD's pool; the volume group and all else in it stay
+   systemctl disable --now k8s-lab-pool.service
+   rm -rf /etc/systemd/system/k8s-lab-pool.service /usr/local/sbin/k8s-lab-pool \
+      /etc/lvm/profile/k8s-lab-pool.profile /etc/k8s-lab
    ```
 
    On a host that is only the lab's, also `snap remove --purge lxd`, the
    `snapd` snap, the APT packages role `host` installed (`snapd`,
-   `python3-cryptography`),
+   `python3-cryptography`, `lvm2`, `thin-provisioning-tools`),
    `/etc/sysctl.d/60-k8s-lab.conf` and the module files role `host` wrote
    under `/etc/modules-load.d/` (`overlay`, `br_netfilter`, `nf_conntrack`,
    `nft_compat`, `xt_connmark`, `xt_mark`, `xt_conntrack`); on a shared host they may serve
@@ -113,7 +116,7 @@ roots) and its backups.
 2026-11-16, harness, steps 1–5 except the optional removals of step 4:
 `lab-default` destroyed in 47 s (add-on root 17 s); `mgmt-1`'s four instances,
 three images, four profiles, the project, network, pool, trust entry,
-listener, registry, bridge and `/opt/capi-lab` removed, the pool device wiped;
+listener, registry, bridge and `/opt/capi-lab` removed;
 the listing above then showed only LXD's defaults. A workload cluster was also
 removed this way in the second-cluster drill
 ([workload-clusters.md](workload-clusters.md)) and by every scenario with one.

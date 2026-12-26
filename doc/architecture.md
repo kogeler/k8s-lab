@@ -26,7 +26,7 @@ What the host carries for them (role `lxd`):
 | bridge `br-ext6` (systemd-networkd), or one the host's owner made | the external network; the host's uplink is its port; every node's `eth1` |
 | LXD network `capi-int` | the internal dual-stack network of `mgmt-1` and the bootstrap instance (IPv4 `10.77.0.0/24`, IPv6 `fd42:77:1::/64`), DHCP and NAT by LXD; their `eth0` |
 | LXD networks of `k8s_lab_cluster_networks` | the same for each workload cluster, closed to every other cluster |
-| storage pool `capi-fast` | btrfs on a dedicated block device; every node's root disk |
+| storage pool `capi-fast` | an LVM thin pool the role makes in a volume group of the owner's (`lxd_pool`); every root disk is a volume of a fixed size in it, and all of them fit into its maximum ([0020](decisions/0020-node-disks-in-one-thin-pool.md)) |
 | image registry `capn` | CAPN's image server (`https://images.linuxcontainers.org/capn`), the source of every node image |
 | project `capi-lab` | restricted to unprivileged containers and plain virtual machines, the devices the nodes need, the host disks named in `lxd_disk_sources` (nodes in `/dev/k8s-lab`), and the registry `capn` |
 | profiles `capi-*`, `capi-vm-*` | the settings a container node needs (nesting, `/dev/kmsg`, kernel modules, NICs); a virtual machine's NICs and network names |
@@ -76,7 +76,7 @@ goes through Calico's outgoing NAT before a workload cluster depends on it.
 
 Terraform reads the management side from `handoff.json` in the runner's
 artifacts directory: `lxd_host_address`, `cluster_namespace`,
-`infrastructure_secret_name`, `mgmt_kubeconfig_path`, `storage_pool_name`,
+`infrastructure_secret_name`, `mgmt_kubeconfig_path`, `storage_pool_name`, `node_disks_gib` (what the pool has for the disks of all clusters), `node_disks_media` (`ssd` or `hdd`), `slow_disk_tuning`,
 `cluster_networks`, `vm_supported`.
 
 ## Who owns what
@@ -259,6 +259,8 @@ A cluster that is not healthy is repaired first
 - `mgmt-1` has one control-plane machine by default: an upgrade surges to a
   second etcd member and back; a broken one is not replaced by itself. Back it up
   ([backup-restore.md](runbooks/backup-restore.md)).
+- The disks of all clusters count against the node pool at their full size, with one more node per
+  group for its rolling update, whether they are full or not.
 - Kubernetes versions are those CAPN publishes an image for.
 - Ceph on one host protects against a lost node or disk, not a lost host.
 - A cluster's node type and CNI are chosen when it is created.

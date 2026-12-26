@@ -23,7 +23,7 @@ deployment's variables needs one list that is true.
 - Apart from the version pins, kept together on purpose, a value with one reader is a role
   input (the internal network's IPv6 address, the bootstrap API port). Inputs without a sensible
   default are required:
-  `lxd_storage_source`, `management_cluster_metallb_vip_range_v6` (and
+  `lxd_pool`, `management_cluster_metallb_vip_range_v6` (and
   `lxd_uplink_interface` while the role creates the external bridge).
 - Facts roles publish for each other carry the prefix too: `k8s_lab_management_state` and the
   host and runner paths of the managing API's kubeconfig.

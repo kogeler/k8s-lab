@@ -1,0 +1,534 @@
+#!/usr/bin/env python3
+"""The LVM thin pool every node's root disk is in. Managed by the k8s-lab lxd role.
+
+    k8s-lab-pool status [--json]   size, consumption per cluster, limits, state of the mirror
+    k8s-lab-pool check <JSON>      may the pool be had like this (`lxd_pool`)? Changes nothing
+    k8s-lab-pool apply <JSON>      the same, then creates or changes the pool
+    k8s-lab-pool watch             the service: grows the pool while it fills
+    k8s-lab-pool remove            deletes the pool, once LXD has let go of it
+
+The volume group is its owner's: only the pool in it, which carries a tag of its
+own, is ever changed. The pool grows on the named devices only and never beyond
+its maximum: LVM's own automatic extension knows neither, and is off for it.
+"""
+
+import http.client
+import itertools
+import json
+import os
+import pathlib
+import re
+import socket
+import subprocess
+import sys
+import time
+
+CONFIG = pathlib.Path("/etc/k8s-lab/pool.json")
+PROFILE = "k8s-lab-pool"
+PROFILE_FILE = pathlib.Path(f"/etc/lvm/profile/{PROFILE}.profile")
+PROFILE_TEXT = """# Managed by the k8s-lab lxd role: k8s-lab-pool.service extends this pool.
+activation {
+\tthin_pool_autoextend_threshold=100
+}
+"""
+TAG = "k8s-lab.pool"
+# On the volumes a pool is made of, until it is one.
+TAG_UNFINISHED = "k8s-lab.pool-unfinished"
+LXD_SOCKET = "/var/snap/lxd/common/lxd/unix.socket"
+# What LXD gives a disk that names no size.
+LXD_DEFAULT_GIB = 10
+MIB, GIB = 1024 ** 2, 1024 ** 3
+# What device mapper takes at most for a thin pool's metadata.
+METADATA_MAX = 15 * GIB
+INTERVAL = 5
+# What one bit of a mirror's bitmap stands for: LVM's default, and with slow_disk_tuning mdadm's. The bit is
+# written before the first write to its region; after a crash all of the region is compared.
+REGION, REGION_SLOW = 2 * MIB, 64 * MIB
+REQUIRED = {"vg": str, "name": str, "type": str, "devices": list, "size_gib": int, "max_size_gib": int, "autoextend": dict, "images_gib": int, "storage_pool": str}
+OPTIONAL = {"media": str, "slow_disk_tuning": bool, "stripes": int, "stripe_size_kib": int, "chunk_size_kib": int, "metadata_size_gib": int, "zero": bool, "discards": str, "when_full": str}
+
+
+class Refused(Exception):
+    pass
+
+
+def run(*command, check=True):
+    result = subprocess.run(command, capture_output=True, text=True, env={**os.environ, "LC_ALL": "C"})
+    if check and result.returncode:
+        raise Refused(f"{' '.join(command)}: {complaint(result)}")
+    return result
+
+
+def complaint(result):
+    lines = [line.strip() for line in result.stderr.splitlines() if line.strip() and "WARNING" not in line and "TEST MODE" not in line]
+    return " ".join(lines) or f"exit {result.returncode}"
+
+
+def report(command, fields, *arguments):
+    """Rows of pvs, vgs or lvs; sizes in bytes."""
+    out = run(command, "--reportformat", "json", "--units", "b", "--nosuffix", "-o", fields, *arguments).stdout
+    return next(iter(json.loads(out)["report"][0].values()))
+
+
+def lxd(path):
+    """The daemon's answer; None when there is no such object or no LXD yet."""
+    connection = http.client.HTTPConnection("localhost")
+    connection.sock = socket.socket(socket.AF_UNIX)
+    try:
+        connection.sock.connect(LXD_SOCKET)
+        connection.request("GET", path)
+        answer = json.load(connection.getresponse())
+    except OSError:
+        return None
+    finally:
+        connection.close()
+    return answer.get("metadata") if answer.get("type") == "sync" else None
+
+
+def gib(size):
+    """An LXD size in GiB."""
+    number, unit = re.fullmatch(r"([0-9.]+)\s*([A-Za-z]*)", str(size)).groups()
+    factor = {"": 1, "B": 1, "kB": 1e3, "MB": 1e6, "GB": 1e9, "TB": 1e12, "KiB": 1024, "MiB": MIB, "GiB": GIB, "TiB": 1024 ** 4}[unit]
+    return float(number) * factor / GIB
+
+
+class Pool:
+    def __init__(self, wanted):
+        self.wanted = wanted = {"media": "ssd", "slow_disk_tuning": False, **wanted}
+        self.vg, self.name = wanted["vg"], wanted["name"]
+        self.path = f"{self.vg}/{self.name}"
+        self.warnings = []
+
+    # ---- what is there ------------------------------------------------------------
+
+    def volumes(self):
+        """Every volume of the group, the hidden ones too, by name; `pvs` are the devices below it."""
+        rows = {}
+        for row in report("lvs", "lv_name,lv_uuid,lv_size,segtype,stripes,chunk_size,zero,discards,lv_when_full,lv_tags,lv_profile,data_percent,"
+                                 "metadata_percent,lv_metadata_size,pool_lv,lv_health_status,sync_percent,region_size,devices", "-a", self.vg):
+            name = row["lv_name"].strip("[]")
+            kept = rows.setdefault(name, {**row, "below": set()})
+            kept["below"] |= {part.rsplit("(", 1)[0] for part in row["devices"].split(",") if part}
+        return rows
+
+    def devices_of(self, rows, name):
+        """The physical volumes a volume lies on."""
+        found = set()
+        for below in rows.get(name, {}).get("below", ()):
+            found |= self.devices_of(rows, below) if below in rows else {below}
+        return found
+
+    def live(self, rows=None):
+        """The pool; None when there is none. A volume of that name which is not ours is refused."""
+        rows = self.volumes() if rows is None else rows
+        volume = rows.get(self.name)
+        if volume is None:
+            return None
+        tags = volume["lv_tags"].split(",")
+        if TAG not in tags and TAG_UNFINISHED not in tags:
+            raise Refused(f"{self.path} exists and is not this project's (it lacks the LVM tag {TAG}): set another lxd_pool.name")
+        if volume["segtype"] != "thin-pool":
+            return None
+        data, metadata = f"{self.name}_tdata", f"{self.name}_tmeta"
+        return {
+            "size": int(volume["lv_size"]), "metadata": int(volume["lv_metadata_size"]), "type": rows[data]["segtype"],
+            "stripes": int(rows[data]["stripes"]), "chunk": int(volume["chunk_size"]), "tags": tags, "profile": volume["lv_profile"],
+            "zero": volume["zero"] == "zero", "discards": volume["discards"], "when_full": volume["lv_when_full"],
+            "devices": self.devices_of(rows, data) | self.devices_of(rows, metadata),
+            "data_percent": float(volume["data_percent"] or 0), "metadata_percent": float(volume["metadata_percent"] or 0),
+            "mirror": self.mirror(rows, (data, metadata)),
+            "regions": {part: int(rows[part]["region_size"]) for part in (data, metadata) if rows[part]["segtype"].startswith("raid")},
+        }
+
+    @staticmethod
+    def mirror(rows, parts):
+        if not rows[parts[0]]["segtype"].startswith("raid"):
+            return "none"
+        unhealthy = sorted({rows[p]["lv_health_status"] for p in parts} - {""})
+        if unhealthy:
+            return f"degraded ({', '.join(unhealthy)})"
+        synced = min(float(rows[p]["sync_percent"] or 0) for p in parts)
+        return "in sync" if synced == 100 else f"rebuilding ({synced:.0f} %)"
+
+    @staticmethod
+    def recorded():
+        return json.loads(CONFIG.read_text()) if CONFIG.exists() else None
+
+    # ---- sizes ----------------------------------------------------------------------
+
+    @property
+    def columns(self):
+        """How many devices one stripe of data is spread over."""
+        if self.wanted["type"] == "striped":
+            return self.wanted.get("stripes") or len(self.wanted["devices"])
+        if self.wanted["type"] == "raid10":
+            return self.wanted.get("stripes") or len(self.wanted["devices"]) // 2
+        return 1
+
+    def extents(self, size):
+        """`size` in extents, a whole number of stripes, never above it."""
+        self._extent = getattr(self, "_extent", None) or int(report("vgs", "vg_extent_size", self.vg)[0]["vg_extent_size"])
+        return size // self._extent // self.columns * self.columns
+
+    @property
+    def metadata_size(self):
+        """64 bytes for every chunk of the pool at its largest, twice as much as LVM would take for snapshots' sake."""
+        if self.wanted.get("metadata_size_gib"):
+            return self.wanted["metadata_size_gib"] * GIB
+        chunk = (self.wanted.get("chunk_size_kib") or 64) * 1024
+        return min(METADATA_MAX, max(128 * MIB, self.wanted["max_size_gib"] * GIB // chunk * 64 * 2))
+
+    # ---- check ----------------------------------------------------------------------
+
+    def check(self):
+        self.check_shape()
+        if not [g for g in report("vgs", "vg_name") if g["vg_name"] == self.vg]:
+            raise Refused(f"there is no volume group {self.vg}: the host's owner creates it (vgcreate), the role never does")
+        self.devices = self.check_devices()
+        live = self.live()
+        if live:
+            self.check_change(live)
+        self.check_space(live)
+        self.check_lxd()
+        return live
+
+    def check_shape(self):
+        wanted = self.wanted
+        for keys, needed in ((REQUIRED, True), (OPTIONAL, False)):
+            for key, kind in keys.items():
+                value = wanted.get(key)
+                if value is None and not needed:
+                    continue
+                if not isinstance(value, kind) or isinstance(value, bool) and kind is int or kind is int and value < (0 if key == "images_gib" else 1):
+                    raise Refused(f"lxd_pool.{key} is {value!r}; it must be a {'whole number above 0' if kind is int else kind.__name__}")
+        if unknown := set(wanted) - set(REQUIRED) - set(OPTIONAL):
+            raise Refused(f"lxd_pool has no {', '.join(sorted(unknown))}")
+        if not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_.+-]*", self.name) or re.match(r"(containers|virtual-machines|images|custom)_", self.name) or re.search(r"_(tdata|tmeta|rimage|rmeta)", self.name):
+            raise Refused(f"lxd_pool.name {self.name!r} is no name for the pool: letters, digits, dots, dashes, and none of LXD's or LVM's own names")
+        limits = wanted["autoextend"]
+        if set(limits) != {"threshold", "percent"} or not all(isinstance(v, int) for v in limits.values()) or not 10 <= limits["threshold"] <= 95 or not 1 <= limits["percent"] <= 100:
+            raise Refused(f"lxd_pool.autoextend is {limits}; it must be {{threshold: 10-95, percent: 1-100}}")
+        if wanted["size_gib"] > wanted["max_size_gib"]:
+            raise Refused(f"lxd_pool.size_gib {wanted['size_gib']} is above max_size_gib {wanted['max_size_gib']}")
+        if wanted.get("discards") not in (None, "passdown", "nopassdown", "ignore") or wanted.get("when_full") not in (None, "queue", "error"):
+            raise Refused("lxd_pool.discards is passdown, nopassdown or ignore; when_full is queue or error")
+        if wanted["media"] not in ("ssd", "hdd"):
+            raise Refused(f"lxd_pool.media {wanted['media']!r} is not ssd or hdd")
+        kind, count, stripes = wanted["type"], len(wanted["devices"]), wanted.get("stripes")
+        if kind not in ("linear", "striped", "raid1", "raid10"):
+            raise Refused(f"lxd_pool.type {kind!r} is not linear, striped, raid1 or raid10")
+        if (stripes or wanted.get("stripe_size_kib")) and kind not in ("striped", "raid10"):
+            raise Refused(f"lxd_pool.stripes and stripe_size_kib mean nothing to type {kind}")
+        if kind == "striped" and stripes == 1:
+            raise Refused("lxd_pool.stripes 1 is type linear")
+        needed = {"linear": 1, "striped": max(2, self.columns), "raid1": 2, "raid10": 2 * max(2, self.columns)}[kind]
+        if count < needed or kind == "raid10" and count % 2:
+            raise Refused(f"type {kind} needs {'an even number of devices, ' if kind == 'raid10' else ''}at least {needed}; lxd_pool.devices has {count}")
+
+    def check_devices(self):
+        """The devices as LVM names them."""
+        volumes = {os.path.realpath(p["pv_name"]): p for p in report("pvs", "pv_name,vg_name")}
+        names, disks, spinning = [], [], []
+        for device in self.wanted["devices"]:
+            real = os.path.realpath(device)
+            if not os.path.exists(real):
+                raise Refused(f"{device} is not there. When a disk of the mirror is lost: doc/runbooks/host-and-lxd.md, \"A disk of the node pool\"")
+            if volumes.get(real, {}).get("vg_name") != self.vg:
+                raise Refused(f"{device} is not a physical volume of {self.vg}")
+            names.append(volumes[real]["pv_name"])
+            tree = json.loads(run("lsblk", "--inverse", "--json", "--output", "PATH,ROTA", real).stdout)["blockdevices"]
+            leaves = []
+            while tree:
+                node = tree.pop()
+                tree += node.get("children", [])
+                if not node.get("children"):
+                    leaves.append(node)
+            disks.append({leaf["path"] for leaf in leaves})
+            spinning.append(any(leaf["rota"] in (True, "1") for leaf in leaves))
+        if len(set(names)) != len(names):
+            raise Refused(f"lxd_pool.devices names one device twice: {', '.join(names)}")
+        if self.wanted["type"] != "linear" and sum(map(len, disks)) != len(set().union(*disks)):
+            raise Refused(f"lxd_pool.devices are not on disks of their own ({'; '.join(' '.join(sorted(d)) for d in disks)}): type {self.wanted['type']} needs that")
+        if len(set(spinning)) > 1:
+            raise Refused("lxd_pool.devices mixes SSD and HDD: " + ", ".join(f"{d} is {'an HDD' if s else 'an SSD'}" for d, s in zip(self.wanted["devices"], spinning)))
+        if self.wanted["media"] == "hdd":
+            self.warnings.append("the pool is on hard disks. etcd of every cluster is on it and waits for each write: expect slow control planes")
+        if any(spinning) != (self.wanted["media"] == "hdd"):
+            self.warnings.append(f"lxd_pool.media is {self.wanted['media']}, but the host takes its devices for {'hard disks' if any(spinning) else 'SSDs'}. "
+                                 "Correct it, unless a controller or a hypervisor hides what they are")
+        return names
+
+    def check_change(self, live):
+        wanted, before = self.wanted, self.recorded() or {}
+        fixed = [("type", live["type"], wanted["type"])]
+        if wanted["type"] in ("striped", "raid10"):
+            # LVM counts a raid10's copies as stripes.
+            fixed.append(("stripes", live["stripes"] // (2 if live["type"] == "raid10" else 1), self.columns))
+        if wanted.get("chunk_size_kib"):
+            fixed.append(("chunk_size_kib", live["chunk"] // 1024, wanted["chunk_size_kib"]))
+        if before.get("stripe_size_kib") != wanted.get("stripe_size_kib") and before:
+            fixed.append(("stripe_size_kib", before.get("stripe_size_kib"), wanted.get("stripe_size_kib")))
+        for key, now, then in fixed:
+            if now != then:
+                raise Refused(f"the pool {self.path} has {key} {now}, which a live pool keeps; lxd_pool says {then}. Set it back")
+        # A disk that failed and was replaced is no physical volume of the group any more.
+        gone = [d for d in before.get("devices", []) if d not in wanted["devices"]]
+        members = {os.path.realpath(p["pv_name"]) for p in report("pvs", "pv_name,vg_name") if p["vg_name"] == self.vg}
+        if before and len(before["devices"]) != len(wanted["devices"]) or [d for d in gone if os.path.exists(d) and os.path.realpath(d) in members]:
+            raise Refused(f"the pool {self.path} is on {', '.join(before['devices'])}, which a live pool keeps; only a disk that failed is replaced (doc/runbooks/host-and-lxd.md)")
+        if stray := live["devices"] - set(self.devices):
+            raise Refused(f"the pool {self.path} is on {', '.join(sorted(stray))} too, which lxd_pool.devices does not name")
+        if before.get("size_gib", 0) > wanted["size_gib"]:
+            raise Refused(f"lxd_pool.size_gib was {before['size_gib']}; a pool does not shrink to {wanted['size_gib']}")
+        if live["size"] > self.extents(wanted["max_size_gib"] * GIB) * self._extent:
+            raise Refused(f"lxd_pool.max_size_gib {wanted['max_size_gib']} is below what the pool {self.path} has grown to, {live['size'] / GIB:.1f} GiB; a pool does not shrink")
+        if wanted.get("metadata_size_gib") and wanted["metadata_size_gib"] < before.get("metadata_size_gib", 0):
+            raise Refused(f"lxd_pool.metadata_size_gib was {before['metadata_size_gib']}; a pool does not shrink")
+
+    def check_space(self, live):
+        """LVM itself says whether the pool fits at its largest: only it knows its own layout."""
+        largest = self.extents(self.wanted["max_size_gib"] * GIB)
+        if live:
+            if largest * self._extent <= live["size"]:
+                return
+            result = run("lvextend", "--test", "--yes", "--extents", str(largest), self.path, *self.devices, check=False)
+        else:
+            result = run(*self.create_command(f"{self.name}_test", largest + self.extents(self.metadata_size + self._extent * self.columns), self.wanted["type"]), "--test", check=False)
+        if result.returncode:
+            raise Refused(f"{', '.join(self.wanted['devices'])} cannot hold lxd_pool.max_size_gib {self.wanted['max_size_gib']} as {self.wanted['type']} with its metadata: {complaint(result)}")
+
+    def check_lxd(self):
+        for pool in lxd("/1.0/storage-pools?recursion=1") or []:
+            config = pool["config"]
+            if pool["name"] == self.wanted["storage_pool"]:
+                if pool["driver"] != "lvm" or config.get("lvm.thinpool_name") != self.name or config.get("lvm.vg_name", config.get("source")) != self.vg:
+                    raise Refused(f"LXD's pool {pool['name']} is {pool['driver']} on {config.get('source')}, not the thin pool {self.path}; LXD changes neither on a live pool")
+            elif pool["driver"] == "lvm" and self.vg in (config.get("lvm.vg_name"), config.get("source")):
+                raise Refused(f"LXD's pool {pool['name']} is in {self.vg} too: the volumes of two pools in one group have the same names")
+        disks = sum(i["disk"] for i in self.instances())
+        if disks + self.wanted["images_gib"] > self.wanted["max_size_gib"]:
+            raise Refused(f"the instances have disks of {disks:.0f} GiB and the images {self.wanted['images_gib']}; lxd_pool.max_size_gib {self.wanted['max_size_gib']} is below that")
+
+    # ---- change ---------------------------------------------------------------------
+
+    @property
+    def region(self):
+        return REGION_SLOW if self.wanted["slow_disk_tuning"] else REGION
+
+    def create_command(self, name, extents, kind):
+        command = ["lvcreate", "--yes", "--wipesignatures", "y", "--type", kind, "--extents", str(extents), "--name", name, "--addtag", TAG_UNFINISHED]
+        if kind.startswith("raid"):
+            command += ["--mirrors", "1", "--regionsize", f"{self.region // MIB}m"]
+        if kind in ("striped", "raid10"):
+            command += ["--stripes", str(self.columns)]
+            if self.wanted.get("stripe_size_kib"):
+                command += ["--stripesize", f"{self.wanted['stripe_size_kib']}k"]
+        return command + [self.vg, *self.devices]
+
+    def apply(self):
+        live, changed = self.check(), []
+        PROFILE_FILE.parent.mkdir(parents=True, exist_ok=True)
+        if not PROFILE_FILE.exists() or PROFILE_FILE.read_text() != PROFILE_TEXT:
+            PROFILE_FILE.write_text(PROFILE_TEXT)
+            changed.append("LVM profile")
+        if live is None:
+            self.create()
+            changed.append("created")
+            live = self.live()
+        if TAG not in live["tags"] or TAG_UNFINISHED in live["tags"] or live["profile"] != PROFILE:
+            run("lvchange", "--yes", "--addtag", TAG, "--deltag", TAG_UNFINISHED, "--metadataprofile", PROFILE, self.path)
+            changed.append("tagged")
+        if (size := self.extents(self.wanted["size_gib"] * GIB)) * self._extent > live["size"]:
+            self.extend(size)
+            changed.append(f"size {self.wanted['size_gib']} GiB")
+        if self.wanted.get("metadata_size_gib") and self.wanted["metadata_size_gib"] * GIB > live["metadata"]:
+            self.extend_metadata(live["metadata"], self.wanted["metadata_size_gib"] * GIB)
+            changed.append(f"metadata {self.wanted['metadata_size_gib']} GiB")
+        for key, option, value in (("zero", "--zero", lambda v: "y" if v else "n"), ("discards", "--discards", str), ("when_full", "--errorwhenfull", lambda v: "y" if v == "error" else "n")):
+            if self.wanted.get(key) is not None and self.wanted[key] != live[key]:
+                run("lvchange", "--yes", option, value(self.wanted[key]), self.path)
+                changed.append(key)
+        if self.recorded() != self.wanted:
+            CONFIG.parent.mkdir(mode=0o755, parents=True, exist_ok=True)
+            fresh = CONFIG.with_suffix(".new")
+            fresh.write_text(json.dumps(self.wanted, indent=2, sort_keys=True) + "\n")
+            fresh.rename(CONFIG)
+            changed.append("settings")
+        # After the settings, which the service follows meanwhile.
+        return changed + self.tune(live)
+
+    def tune(self, live):
+        """The mirror's bitmap. LVM changes it only while both copies are complete, which they are not after
+        a mirror was made, has grown or got another disk: then the service does it when they are."""
+        wrong = [part for part, region in live["regions"].items() if region != self.region] if live["mirror"] == "in sync" else []
+        for part in wrong:
+            done = run("lvconvert", "--yes", "--regionsize", f"{self.region // MIB}m", f"{self.vg}/{part}", check=False)
+            # LVM refuses what is so already: the service or the role was faster.
+            if done.returncode and int(self.volumes()[part]["region_size"]) != self.region:
+                raise Refused(f"the bitmap of {self.vg}/{part}: {complaint(done)}")
+        return [f"region size of {part}" for part in wrong]
+
+    def create(self):
+        metadata = f"{self.name}_meta"
+        rows = self.volumes()
+        # Of an attempt that was interrupted: never a pool, so nothing is in them.
+        for name in (self.name, metadata):
+            if name in rows:
+                if TAG_UNFINISHED not in rows[name]["lv_tags"].split(","):
+                    raise Refused(f"{self.vg}/{name} exists and is not this project's: set another lxd_pool.name")
+                run("lvremove", "--yes", f"{self.vg}/{name}")
+        run(*self.create_command(self.name, self.extents(self.wanted["size_gib"] * GIB), self.wanted["type"]))
+        run(*self.create_command(metadata, -(-self.metadata_size // self._extent), "raid1" if self.wanted["type"].startswith("raid") else "linear"))
+        # No spare for the metadata: LVM would put it on any device of the group.
+        command = ["lvconvert", "--yes", "--type", "thin-pool", "--poolmetadata", f"{self.vg}/{metadata}", "--poolmetadataspare", "n"]
+        if self.wanted.get("chunk_size_kib"):
+            command += ["--chunksize", f"{self.wanted['chunk_size_kib']}k"]
+        run(*command, self.path)
+
+    def extend(self, extents):
+        run("lvextend", "--yes", "--extents", str(extents), self.path, *self.devices)
+
+    def extend_metadata(self, now, then):
+        run("lvextend", "--yes", "--poolmetadatasize", f"+{-(-(then - now) // MIB)}m", self.path, *self.devices)
+
+    def remove(self):
+        rows = self.volumes()
+        if self.live(rows) is None:
+            return False
+        if users := sorted(name for name, row in rows.items() if row["pool_lv"].strip("[]") == self.name):
+            raise Refused(f"{self.path} still holds {', '.join(users)}: delete LXD's pool {self.wanted['storage_pool']} first")
+        run("lvremove", "--yes", self.path)
+        return True
+
+    # ---- the service ----------------------------------------------------------------
+
+    def usage(self):
+        """Size, and the shares of data and metadata in use, from the kernel; None while the pool is not active."""
+        name = "-".join(part.replace("-", "--") for part in (self.vg, self.name)) + "-tpool"
+        fields = run("dmsetup", "status", name, check=False).stdout.split()
+        if len(fields) < 6 or fields[2] != "thin-pool" or "/" not in fields[4]:
+            return None
+        shares = [int(used) * 100 / int(total) for used, total in (field.split("/") for field in (fields[5], fields[4]))]
+        return int(fields[1]) * 512, *shares, int(fields[4].split("/")[1]) * 4096
+
+    def grow(self):
+        """One look at the pool. Returns what the owner must know, or None."""
+        state = self.usage()
+        if state is None:
+            return None
+        size, data, metadata, metadata_size = state
+        threshold, factor = self.wanted["autoextend"]["threshold"], 1 + self.wanted["autoextend"]["percent"] / 100
+        if data < threshold and metadata < threshold:
+            return None
+        self.devices = [os.path.realpath(d) for d in self.wanted["devices"]]
+        notes = []
+        if metadata >= threshold:
+            if metadata_size * factor > METADATA_MAX:
+                notes.append(f"metadata {metadata_size / GIB:.1f} GiB cannot grow further")
+            else:
+                self.extend_metadata(metadata_size, metadata_size * factor)
+                print(f"{self.path}: metadata {metadata:.0f} % full, extended by {self.wanted['autoextend']['percent']} %", flush=True)
+        if data >= threshold:
+            largest = self.extents(self.wanted["max_size_gib"] * GIB)
+            target = min(largest, max(self.extents(int(size * factor)), size // self._extent + self.columns))
+            if target * self._extent > size:
+                self.extend(target)
+                print(f"{self.path}: {data:.0f} % full, extended from {size / GIB:.1f} to {target * self._extent / GIB:.1f} GiB", flush=True)
+            else:
+                notes.append(f"has its largest size, lxd_pool.max_size_gib {self.wanted['max_size_gib']}")
+        return "; ".join(notes) or None
+
+    # ---- status ---------------------------------------------------------------------
+
+    def instances(self):
+        """Every instance with its root disk in LXD's pool."""
+        for instance in lxd("/1.0/instances?recursion=1&all-projects=true") or []:
+            for device in instance["expanded_devices"].values():
+                if device.get("type") == "disk" and device.get("path") == "/" and device.get("pool") == self.wanted["storage_pool"]:
+                    kind = "virtual-machines" if instance["type"] == "virtual-machine" else "containers"
+                    project = "" if instance["project"] == "default" else instance["project"].replace("-", "--") + "_"
+                    yield {"name": instance["name"], "cluster": instance["config"].get("user.cluster-name", ""),
+                           "disk": gib(device.get("size") or f"{LXD_DEFAULT_GIB}GiB"),
+                           "volume": f"{kind}_{project}{instance['name'].replace('-', '--')}" + (".block" if kind == "virtual-machines" else "")}
+
+    def status(self):
+        rows = self.volumes()
+        live = self.live(rows)
+        if live is None:
+            raise Refused(f"there is no pool {self.path}")
+        clusters = {}
+        for instance in self.instances():
+            cluster = clusters.setdefault(instance["cluster"] or instance["name"], {"instances": 0, "disks_gib": 0, "used_gib": 0})
+            volume = rows.get(instance["volume"], {})
+            cluster["instances"] += 1
+            cluster["disks_gib"] += round(instance["disk"])
+            cluster["used_gib"] = round(cluster["used_gib"] + int(volume.get("lv_size") or 0) * float(volume.get("data_percent") or 0) / 100 / GIB, 1)
+        return {
+            "pool": self.path, "storage_pool": self.wanted["storage_pool"], "type": live["type"], "media": self.wanted["media"], "slow_disk_tuning": self.wanted["slow_disk_tuning"], "devices": sorted(live["devices"]), "mirror": live["mirror"],
+            "size_gib": round(live["size"] / GIB, 1), "max_size_gib": self.wanted["max_size_gib"], "used_gib": round(live["size"] * live["data_percent"] / 100 / GIB, 1),
+            "data_percent": live["data_percent"], "metadata_gib": round(live["metadata"] / GIB, 2), "metadata_percent": live["metadata_percent"],
+            "images_gib": self.wanted["images_gib"], "node_disks_gib": self.wanted["max_size_gib"] - self.wanted["images_gib"], "clusters": clusters,
+        }
+
+
+def show(state):
+    print(f"pool      {state['pool']} ({state['type']} on {', '.join(state['devices'])}), LXD pool {state['storage_pool']}")
+    print(f"size      {state['size_gib']} GiB, grows to {state['max_size_gib']} at most")
+    print(f"data      {state['used_gib']} GiB, {state['data_percent']:.1f} %")
+    print(f"metadata  {state['metadata_gib']} GiB, {state['metadata_percent']:.1f} %")
+    print(f"mirror    {state['mirror']}")
+    print(f"\n{'CLUSTER':<24}{'INSTANCES':>10}{'DISKS GiB':>12}{'USED GiB':>12}")
+    for name, cluster in sorted(state["clusters"].items()):
+        print(f"{name:<24}{cluster['instances']:>10}{cluster['disks_gib']:>12}{cluster['used_gib']:>12}")
+    print(f"{'(all)':<24}{sum(c['instances'] for c in state['clusters'].values()):>10}{sum(c['disks_gib'] for c in state['clusters'].values()):>12}"
+          f"{'':>12}  of {state['node_disks_gib']}; {state['images_gib']} more are for images")
+    print("\nUSED counts blocks of the image that nodes share once per node.")
+
+
+def watch():
+    said = when = None
+    for look in itertools.count():
+        try:
+            pool = Pool(json.loads(CONFIG.read_text()))
+            note = pool.grow()
+            # Once a minute: LVM reads its metadata from the disks for this.
+            live = pool.live() if look % 12 == 0 else None
+            for done in pool.tune(live) if live else []:
+                print(f"{done}: {pool.region // MIB} MiB", flush=True)
+        except (Refused, OSError, ValueError) as error:
+            note = f"cannot be extended: {error}"
+        # Once when it begins, then every hour while it lasts.
+        if note and (note != said or time.monotonic() - when > 3600):
+            print(f"WARNING: the node pool {note}. k8s-lab-pool status shows it", flush=True)
+            when = time.monotonic()
+        said = note
+        time.sleep(INTERVAL)
+
+
+def main():
+    command = sys.argv[1] if len(sys.argv) > 1 else "status"
+    try:
+        if command in ("check", "apply"):
+            pool = Pool(json.loads(sys.argv[2]))
+            changed = pool.apply() if command == "apply" else pool.check() and []
+            print(json.dumps({"changed": changed or [], "warnings": pool.warnings}))
+        elif command == "watch":
+            watch()
+        elif command in ("status", "remove"):
+            if not CONFIG.exists():
+                raise Refused(f"{CONFIG} is not there: role lxd has made no pool on this host")
+            pool = Pool(json.loads(CONFIG.read_text()))
+            if command == "remove":
+                print("removed" if pool.remove() else "there is none")
+            elif "--json" in sys.argv:
+                print(json.dumps(pool.status(), indent=2))
+            else:
+                show(pool.status())
+        else:
+            sys.exit(__doc__)
+    except Refused as error:
+        sys.exit(f"REFUSED: {error}")
+
+
+if __name__ == "__main__":
+    main()

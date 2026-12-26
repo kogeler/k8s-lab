@@ -1,11 +1,21 @@
 ---
-# Required, no default: lxd_storage_source.
+# The LVM thin pool every node's root disk is in; required, no default. The volume group and its devices are the
+# owner's; the pool in it is made here, grows while it fills, on these devices only, and never beyond its maximum.
+# lxd_pool:
+#   vg: vg-system                                    # existing volume group
+#   name: lxd-nodes
+#   type: raid1                                      # linear | striped | raid1 | raid10
+#   devices: [/dev/disk/by-id/…-part2, …]            # its physical volumes the pool may use
+#   size_gib: 100                                    # usable, a mirror takes twice as much
+#   max_size_gib: 400
+#   autoextend: {threshold: 70, percent: 20}
+#   stripes, stripe_size_kib, chunk_size_kib, metadata_size_gib, zero, discards, when_full: LVM's defaults
 lxd_uplink_interface: ""                             # required while the role creates the bridge (lxd_flow_control_bridge)
 lxd_snap_channel: "6/stable"                         # changing it upgrades LXD in place, one way
 lxd_bridge_name: "br-ext6"                           # host bridge of the external network (node eth1)
 lxd_bridge_mtu: 1500
 lxd_project_name: "{{ k8s_lab_project_name }}"
-lxd_storage_pool_name: "{{ k8s_lab_storage_pool_name }}"  # btrfs pool of every node's root disk
+lxd_storage_pool_name: "{{ k8s_lab_storage_pool_name }}"  # LXD's name for that pool
 lxd_disk_sources: {}                                 # <name>: <block device> of the host, disks virtual-machine nodes may get (Ceph)
 lxd_network_name: "{{ k8s_lab_internal_network_name }}"  # LXD bridge of the management cluster's nodes (node eth0)
 lxd_network_ipv4_address: "{{ k8s_lab_internal_ipv4_address }}"  # its gateway address and prefix

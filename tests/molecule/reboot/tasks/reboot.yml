@@ -1,6 +1,7 @@
 ---
 # The host goes down with everything on it and comes back: no machine is replaced,
-# both platforms are healthy again, every record is there.
+# both platforms are healthy again, every record is there. `_power_cut`: without a shutdown,
+# so what was only in the host's memory is gone.
 - name: "Verify | reboot | the client's last state"
   ansible.builtin.slurp:
     src: "{{ _state_file }}"
@@ -21,14 +22,29 @@
 - name: "Verify | reboot | the host"
   ansible.builtin.reboot:
     reboot_timeout: 600
+    reboot_command: "{{ '/bin/sh -c \"(sleep 1; echo b > /proc/sysrq-trigger) > /dev/null 2>&1 &\"' if _power_cut else omit }}"
   become: true
 
 - name: "Verify | reboot | systemd started every unit in order"
   ansible.builtin.command:
-    argv: [journalctl, --boot, --quiet, --grep=ordering cycle]
+    # Of systemd alone: Ansible logs this very command.
+    argv: [journalctl, --boot, --quiet, _PID=1, --grep=ordering cycle]
   register: _verify_reboot_cycle
   changed_when: false
   failed_when: _verify_reboot_cycle.stdout != ''
+  become: true
+
+- name: "Verify | reboot | the node pool is active, whole and watched"
+  ansible.builtin.shell: |
+    set -eu
+    systemctl is-active --quiet k8s-lab-pool.service
+    k8s-lab-pool status --json
+  register: _verify_reboot_pool
+  changed_when: false
+  retries: 12
+  delay: 5
+  until: _verify_reboot_pool.rc == 0
+  failed_when: _verify_reboot_pool.rc != 0 or 'degraded' in (_verify_reboot_pool.stdout | from_json).mirror
   become: true
 
 - name: "Verify | reboot | both API servers answer"
@@ -53,6 +69,9 @@
   until: _verify_reboot_doctor.rc == 0
   loop: ["{{ _mgmt_kubeconfig }}", "{{ _c.kubeconfig }}"]
   delegate_to: localhost
+
+- name: "Verify | reboot | the disks of the machines"
+  ansible.builtin.include_tasks: ../../shared/verify/machine-disks.yml
 
 - name: "Verify | reboot | the machines after"
   kubernetes.core.k8s_info: *machines

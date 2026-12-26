@@ -16,6 +16,14 @@
   delegate_to: "{{ inventory_hostname }}"
   become: true
 
+- name: "management-cluster | handoff | read the node pool"
+  ansible.builtin.command:
+    argv: [/usr/local/sbin/k8s-lab-pool, status, --json]
+  register: _management_cluster_handoff_pool
+  changed_when: false
+  delegate_to: "{{ inventory_hostname }}"
+  become: true
+
 - name: "management-cluster | handoff | handoff.json"
   ansible.builtin.copy:
     content: "{{ _handoff | to_nice_json(indent=2, sort_keys=True) }}"
@@ -28,5 +36,8 @@
       infrastructure_secret_name: "{{ management_cluster_infrastructure_secret_name }}"
       mgmt_kubeconfig_path: "{{ _management_cluster_kubeconfig_runner }}"
       storage_pool_name: "{{ management_cluster_storage_pool }}"
+      node_disks_gib: "{{ (_management_cluster_handoff_pool.stdout | from_json).node_disks_gib }}"
+      node_disks_media: "{{ (_management_cluster_handoff_pool.stdout | from_json).media }}"
+      slow_disk_tuning: "{{ (_management_cluster_handoff_pool.stdout | from_json).slow_disk_tuning }}"
       cluster_networks: "{{ management_cluster_workload_networks }}"
       vm_supported: "{{ 'qemu' in _management_cluster_handoff_lxd.json.metadata.environment.driver }}"

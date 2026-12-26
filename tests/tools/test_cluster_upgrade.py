@@ -18,7 +18,7 @@ VERSION = "v1.36.4"
 def options(**changes):
     values = {"cluster": "one", "namespace": "ns", "mgmt_kubeconfig": "/none", "api_host": "192.0.2.1", "target_version": VERSION,
               "node_type": "container", "cni": "calico", "network": "net", "pod_cidrs": PODS, "service_cidrs": SERVICES,
-              "worker_groups": "default", "change": "", "custom_image": False, "backup_dir": "/none", "converge_timeout": "45m", "test_timeout": "15m"}
+              "worker_groups": "default", "change": "", "disk_gib": 80, "node_disks_gib": 280, "custom_image": False, "backup_dir": "/none", "converge_timeout": "45m", "test_timeout": "15m"}
     return argparse.Namespace(**values | changes)
 
 
@@ -62,6 +62,17 @@ class FakeCluster(tool.Cluster):
 
     def snapshot(self, live, target):
         self.calls.append("snapshot")
+
+
+class Get(unittest.TestCase):
+    """kubectl prints nothing for an object that is not there and for a list without items."""
+
+    def test_nothing_printed(self):
+        api = tool.Api("/none")
+        with mock.patch.object(tool, "run", return_value=mock.Mock(stdout="")):
+            self.assertIsNone(api.get("secret", "name", "-n", "ns"))
+            for arguments in (["nodes"], ["clusters", "-A"], ["machines", "-n", "ns", "-l", "a=b"]):
+                self.assertEqual(api.get(*arguments), {"items": []})
 
 
 class Before(unittest.TestCase):
@@ -123,6 +134,36 @@ class Before(unittest.TestCase):
             "deployments": [{"spec": {"template": {"spec": {"nodeSelector": {"kubernetes.io/hostname": "node-1"}}}}}],
             "nodes": [{"metadata": {"name": "node-1", "labels": {"node.cluster.x-k8s.io/group": "storage"}}}]}[kind]}
         self.refused(cluster, "holds an OSD")
+
+
+class Fits(unittest.TestCase):
+    """Every cluster's root disks, those of a rolling update too, are in the node pool at its largest."""
+
+    @staticmethod
+    def cluster(live, others, **changes):
+        cluster = FakeCluster(live, **changes)
+        cluster.mgmt.get.return_value = {"items": ([live] if live else []) + [
+            {"metadata": {"name": name, "namespace": "ns", "annotations": {"k8s-lab.io/disk-gib": str(size)}}} for name, size in others.items()]}
+        return cluster
+
+    def test_a_new_cluster_gets_what_the_others_leave(self):
+        self.cluster(None, {"mgmt-1": 110, "two": 90}).fits()
+        with self.assertRaisesRegex(tool.Refused, r"80 GiB.*280 GiB.*others have 201 \(mgmt-1 110, two 91\)"):
+            self.cluster(None, {"mgmt-1": 110, "two": 91}).fits()
+
+    def test_a_live_cluster_that_grows_is_counted_once(self):
+        live = cluster_object(**{"k8s-lab.io/disk-gib": "80"})
+        self.cluster(live, {"mgmt-1": 110}, disk_gib=170).fits()
+        with self.assertRaisesRegex(tool.Refused, "take up to 171 GiB"):
+            self.cluster(live, {"mgmt-1": 110}, disk_gib=171).fits()
+
+    def test_what_is_there_already_stays_manageable(self):
+        self.cluster(cluster_object(**{"k8s-lab.io/disk-gib": "80"}), {"mgmt-1": 270}).fits()
+
+    def test_every_plan_and_every_change_asks(self):
+        for stage in ("attempt", "before"):
+            with self.assertRaisesRegex(tool.Refused, "the node pool has"):
+                getattr(self.cluster(cluster_object(), {"two": 270}), stage)()
 
 
 class Attempt(unittest.TestCase):

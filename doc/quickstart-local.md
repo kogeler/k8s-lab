@@ -11,8 +11,8 @@ On the runner (Linux, x86_64):
 - KVM (`/dev/kvm` readable and writable by you) and libvirt's system daemon
   (`qemu:///system`, you in the `libvirt` group).
 - Vagrant with the `vagrant-libvirt` plugin.
-- 16 GiB of free memory and 60 GiB of disk: the VM gets 12 GiB and 8 vCPUs,
-  plus a 40 GiB pool disk (`K8SLAB_MEM_MB`, `K8SLAB_VCPUS`,
+- 16 GiB of free memory and 100 GiB of disk: the VM gets 12 GiB and 8 vCPUs,
+  plus two sparse disks for the mirrored node pool (`K8SLAB_MEM_MB`, `K8SLAB_VCPUS`,
   `K8SLAB_LXD_POOL_GB` change that).
 - [uv](https://docs.astral.sh/uv/), and the binaries in
   [`.tool-versions`](../.tool-versions) on `PATH` (Terraform, Helm, kubectl;

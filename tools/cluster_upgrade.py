@@ -4,7 +4,8 @@
     cluster_upgrade.py before     nothing has changed yet: may it?
     cluster_upgrade.py after      everything has converged and works as before
     cluster_upgrade.py converged  Cluster API has converged (a change of counts)
-    cluster_upgrade.py attempt    for Terraform: a new number while --change is not on the Cluster yet
+    cluster_upgrade.py fits       the node pool has room for the cluster as it is wanted
+    cluster_upgrade.py attempt    the same, and for Terraform: a new number while --change is not on the Cluster yet
 
 One implementation for both owners: Terraform's module workload_cluster runs it
 around its two releases, role management_cluster around those of mgmt-1. There
@@ -82,9 +83,12 @@ class Api:
         return run("kubectl", "--kubeconfig", self.kubeconfig, "--request-timeout=30s", *arguments, check=check)
 
     def get(self, *arguments):
-        """The object or list as a dict; None when the object does not exist."""
+        """The object or list as a dict; None when the object does not exist. kubectl prints nothing for an empty list too."""
         out = self.kubectl("get", *arguments, "--ignore-not-found", "-o", "json").stdout
-        return json.loads(out) if out.strip() else None
+        if out.strip():
+            return json.loads(out)
+        named = len(arguments) > 1 and not arguments[1].startswith("-")
+        return None if named else {"items": []}
 
     def releases(self):
         out = run("helm", "--kubeconfig", self.kubeconfig, "list", "--all-namespaces", "-o", "json").stdout
@@ -274,6 +278,20 @@ class Cluster:
                 raise Refused(f"network {network} belongs to cluster {meta['namespace']}/{meta['name']}: "
                               "every cluster has a network of its own (k8s_lab_cluster_networks)")
 
+    def fits(self):
+        """The root disks of all clusters, with the nodes a rolling update adds, fit into the node pool
+        at its largest: so it never fills up, whatever the nodes write."""
+        wanted, room = self.options.disk_gib, self.options.node_disks_gib
+        if wanted <= int(self.annotation("disk-gib", 0)):
+            return
+        others = {c["metadata"]["name"]: int((c["metadata"].get("annotations") or {}).get("k8s-lab.io/disk-gib", 0))
+                  for c in self.mgmt.get("clusters.cluster.x-k8s.io", "-A")["items"]
+                  if (c["metadata"]["namespace"], c["metadata"]["name"]) != (self.namespace, self.name)}
+        if wanted + sum(others.values()) > room:
+            taken = ", ".join(f"{name} {size}" for name, size in sorted(others.items())) or "nothing else"
+            raise Refused(f"the disks of {self.name} take up to {wanted} GiB, a rolling update included; the node pool has {room} GiB for all clusters, of which "
+                          f"others have {sum(others.values())} ({taken}): smaller or fewer disks, or a larger lxd_pool.max_size_gib on the host")
+
     def unchangeable(self):
         """What a cluster is created with and keeps: a rollout would break it half-way."""
         network = self.object["spec"]["clusterNetwork"]
@@ -313,6 +331,7 @@ class Cluster:
 
     def before(self):
         self.network_free()
+        self.fits()
         target = self.options.target_version
         if self.object is None:
             if not self.options.custom_image:
@@ -430,7 +449,9 @@ class Cluster:
         """Terraform remembers a gate that passed, even when the apply broke off before it
         changed anything. The Cluster carries --change and the number of the attempt
         that brought it there; until then every plan gets a new number, and with it the
-        gate again."""
+        gate again. As every plan passes here, it is also where a cluster is refused
+        that the node pool has no room for, a change of counts included."""
+        self.fits()
         change, _, number_ = self.annotation("gate", "").partition(".")
         print(json.dumps({"attempt": number_ if change == self.options.change else datetime.datetime.now(datetime.timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")}))
 
@@ -519,7 +540,7 @@ def etcd_snapshot(cluster, destination):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("stage", choices=["before", "after", "converged", "attempt"])
+    parser.add_argument("stage", choices=["before", "after", "converged", "fits", "attempt"])
     parser.add_argument("--cluster", required=True)
     parser.add_argument("--namespace", required=True, help="of the Cluster on the management cluster")
     parser.add_argument("--mgmt-kubeconfig", required=True)
@@ -532,6 +553,8 @@ def main():
     parser.add_argument("--worker-groups", required=True, help="names, joined by commas")
     parser.add_argument("--change", default="", help="attempt: a digest of everything the gate guards")
     parser.add_argument("--network", required=True, help="the cluster's internal LXD network")
+    parser.add_argument("--disk-gib", type=int, required=True, help="root disks of the cluster's instances, with those a rolling update adds")
+    parser.add_argument("--node-disks-gib", type=int, required=True, help="what the node pool has for all clusters")
     parser.add_argument("--custom-image", action="store_true", help="the nodes use an image that is not CAPN's")
     parser.add_argument("--backup-dir", required=True, help="etcd snapshots go to <dir>/<cluster>/")
     parser.add_argument("--converge-timeout", default="45m")

@@ -1,5 +1,5 @@
 ---
-# The substrate playbook on a host whose owner made LXD, the external bridge and the pool's volume:
+# The substrate playbook on a host whose owner made LXD, the external bridge and the volume group:
 # the roles add their objects and leave the rest alone. No cluster.
 ansible:
   playbooks:

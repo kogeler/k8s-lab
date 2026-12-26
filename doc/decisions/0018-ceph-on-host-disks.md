@@ -19,6 +19,12 @@ without privileges.
   a volume's path is; so role `lxd` makes device nodes of the named volumes in
   `/dev/k8s-lab`, at every boot before LXD starts, and allows that directory: nothing else
   of the host can be attached.
+- The virtual machine writes to its disk directly (`io.cache=none`). LXD's own choice for such a
+  device is `unsafe`: the host's page cache, the guest's flushes ignored. All copies are on one
+  host, so a power cut would take confirmed writes from all of them at once.
+- A virtual machine cannot see what a disk is on and takes it for a rotating one. The group says
+  it (`host_disk_media`, `ssd` by default), a udev rule in the machine sets it, and Ceph chooses the
+  OSD's class and its settings by that.
 - Such a group is one machine and rolls with `maxSurge: 0`: the old machine is gone before the
   new one starts, and the disk moves with the group, not with the node's name. No health check
   replaces it.
@@ -29,9 +35,21 @@ without privileges.
   the OSD of a node that is gone waits for good, a monitor for timeouts of up to half an hour,
   and no further storage node drains. A small Deployment of the chart
   ([`daemon_follower.py`](../../charts/rook-cluster/files/daemon_follower.py)) gives them the
-  one Ready node of the same group that is free. It patches and never deletes, so the
+  one Ready node of the same group that is free, everywhere Rook itself would write it: Rook restarts
+  an OSD whose Deployment differs, and that may meet the next node's drain. It patches and never deletes, so the
   disruption budgets count the daemon as down until it is up again; a monitor, which starts
   empty, moves only while all others are in the quorum.
+- Volumes leave a node before it goes, and Ceph's CSI controller detaches them. When all groups roll
+  at once every storage node is closed to new Pods, so the controller may run on the control plane
+  too: elsewhere it would wait for a node that waits for it.
+- Storage nodes drain one after the other, and not by Rook's budgets alone: Rook takes a down OSD
+  out of the count after a minute if Ceph calls its data clean, and Ceph said so from old data while
+  its manager daemon, gone with the same node, had no successor yet. A Pod on every node with an OSD
+  ([`drain_guard.py`](../../charts/rook-cluster/files/drain_guard.py)) is Ready while that OSD is, one
+  may be missing, and a MachineDrainRule evicts it before all else.
+  OpenShift guards etcd the same way. Cluster API has no such order of its own: it counts nodes, not
+  OSDs, and rolls all groups at once when a template changes. A controller on `mgmt-1` with a
+  pre-drain hook would do it too, with more to run and to break.
 - Two nodes that drain at once could each hold what the other waits for, an OSD's turn and a
   monitor's. A MachineDrainRule lets monitors go last on every node, so the turns are taken in
   one order.
@@ -51,4 +69,6 @@ without privileges.
   the others, during which the next node with a monitor waits.
 - One host stays one failure domain. Replication covers a node or a disk, not the host.
 - One volume in two clusters is not detected by anything: each cluster needs its own.
-- Memory: a storage node needs about 6 GiB for its daemons besides its workloads.
+- Memory: Ceph reserves 3 to 4 GiB of a storage node with the sizes of the example (an OSD 2, a monitor and a
+  manager 0.5 each). It takes less while there is little data, 0.4 to 0.8 GiB with 10 GiB of it under five minutes
+  of reading, and an OSD fills its caches up to its 2 GiB as the data grow: count with what is reserved.

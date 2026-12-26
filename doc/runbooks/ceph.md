@@ -32,7 +32,8 @@ lxd_disk_sources:
   ceph-c: /dev/ssd3/ceph-c
 ```
 
-A worker group's `host_disk` is such a name. Two clusters must never use the same
+A worker group's `host_disk` is such a name; `host_disk_media` says what it is on, `ssd` (the
+default) or `hdd`: Ceph chooses the OSD's class and settings by it (`ceph osd tree`). Two clusters must never use the same
 one: nothing notices it, and both lose their data.
 
 What is fixed (`ceph.values` cannot change it, the chart's schema refuses): three
@@ -86,19 +87,80 @@ node may stay `Pending`; delete it.
 
 ## Replace a disk
 
-Remove its OSD first (`ceph osd out osd.<n>`, wait until `ceph osd safe-to-destroy
-osd.<n>` agrees, then Rook's documentation, *Ceph OSD Management*), then give the
-group another `host_disk`: its machine is replaced.
+The disk under a volume of Ceph has failed: its OSD is down, `ceph status` is `HEALTH_WARN`, the data
+is served from the other copies. The gate lets no template change now, and none is needed: the volume gets
+its successor under the old name, and the node a new machine.
+
+1. Which OSD, node and volume (`<volume>` is the group's `host_disk`):
+
+   ```bash
+   ceph osd tree
+   kubectl --kubeconfig $KC -n rook-ceph get pods -l app=rook-ceph-osd -o wide
+   ```
+
+2. The OSD leaves Ceph. First, or it would follow to the new node:
+
+   ```bash
+   ceph osd out osd.<n>
+   kubectl --kubeconfig $KC -n rook-ceph delete deployment rook-ceph-osd-<n>
+   ceph osd purge <n> --yes-i-really-mean-it
+   ```
+
+   With four storage nodes wait here until `ceph status` shows all placement groups `active+clean`: Ceph
+   makes the third copy on the node that is free. With three there is none, and the group stays at two
+   copies until the new disk is in: go on at once.
+
+3. The node and the volume group let go of the disk (host, as root; `<project>` is `k8s_lab_project_name`).
+   While a disk of the group is missing, LVM changes nothing in it, the node pool included:
+
+   ```bash
+   lxc config device remove --project <project> <node> ceph
+   lvremove <vg>/<volume>
+   vgreduce --removemissing <vg>
+   ```
+
+4. The new disk, with a volume of the old name:
+
+   ```bash
+   pvcreate /dev/disk/by-id/<new disk>
+   vgextend <vg> /dev/disk/by-id/<new disk>
+   lvcreate --extents 100%PVS --name <volume> <vg> /dev/disk/by-id/<new disk>
+   ```
+
+   A used disk is emptied before ([below](#before-a-new-cluster-on-the-same-disks)).
+
+5. Run `<playbook>`: it puts the new volume into `/dev/k8s-lab`.
+6. Another machine, which starts with the empty volume; Rook makes an OSD on it and Ceph fills it:
+
+   ```bash
+   kubectl --kubeconfig $MGMT -n $NS delete machine <node>
+   ```
+
+7. The dead OSD crashed, and Ceph warns of a crash for two weeks. `ceph crash ls` names only that OSD:
+
+   ```bash
+   ceph crash archive-all
+   ceph osd crush rm <old node>
+   ```
+
+8. Wait for `HEALTH_OK`.
 
 ## Before a new cluster on the same disks
 
 Deleting a cluster wipes nothing, and a new cluster does not take a disk with an
 OSD of another one: its `rook-ceph-osd-prepare` Pods say so, and Ceph stays without
-OSDs. When the old data is not needed (host):
+OSDs. When the old data is not needed (host, as root). The start alone is not enough: Ceph
+keeps copies of an OSD's label at 1, 10, 100 and 1000 GiB.
 
 ```bash
-wipefs -a /dev/<vg>/<lv>
-dd if=/dev/zero of=/dev/<vg>/<lv> bs=1M count=100 oflag=direct
+disk=/dev/<vg>/<lv>
+wipefs -a $disk
+dd if=/dev/zero of=$disk bs=1M count=100 oflag=direct
+for gib in 1 10 100 1000; do
+  if [ $((gib << 30)) -lt "$(blockdev --getsize64 $disk)" ]; then
+    dd if=/dev/zero of=$disk bs=1M seek=$((gib * 1024)) count=1 oflag=direct
+  fi
+done
 ```
 
 ## Verify
@@ -113,11 +175,16 @@ Not applicable.
 
 ## Tested
 
-2026-12-25, harness (three 30 GiB volumes on disks of their own, virtual machines of 6 GiB).
-Every storage node replaced one after the other by an upgrade: the OSD was up on the new node
-within a minute of its being Ready, without copying data; a monitor moved by hand was in the
-quorum after 30 s; the next node drained once the placement groups were clean. Moving the OSD by hand
-with the patch above: up after 35 s. The cluster destroyed with volumes in use: the cluster
-root took under a minute, the disks were not touched. A new cluster on the same disks: Rook
-skipped them (`belonging to a different ceph cluster`), their data unchanged. Not exercised:
-replacing a disk, wiping one for the next cluster on a real SSD.
+2026-12-25, harness (30 GiB volumes on virtual disks of their own, virtual machines of 6 GiB).
+
+- Four storage nodes replaced by one change of their template, a volume attached on each: one after the
+  other in about 15 minutes, never two OSDs down, none of 2373 confirmed records lost; the application with its
+  data on Ceph was away for 15 s at most.
+- A disk replaced as above, three storage nodes, under load: the disk was pulled, its OSD was down within
+  seconds, the gate refused a change of the template, none of 2125 confirmed records was lost, 15 s at most without an
+  answer. `HEALTH_OK` 4 minutes after the new machine in one run, 22 in another.
+- A new cluster on used volumes: Rook skips them (`belonging to a different ceph cluster`); after wiping the start
+  alone it still does, after the wipe above it takes them.
+- An OSD moved by hand with the patch above: up after 35 s.
+
+Not exercised: real SSDs, a disk that fails slowly instead of at once.

@@ -8,15 +8,18 @@ cluster = {
   cni       = "calico"
 
   # cpu and memory_gib are limits: a machine takes memory as it needs it and gives back what it frees.
+  # disk_gib is the root disk: the system, images, logs, emptyDir. All of a cluster's count
+  # against the host's node pool, whether they are full or not (README.md).
   control_plane = { count = 3, cpu = 2, memory_gib = 4, disk_gib = 20 }
 
-  # Four storage nodes, each with the volume of its own SSD (lxd_disk_sources of the playbook).
+  # Four storage nodes, each with the volume of its own SSD (lxd_disk_sources of the playbook);
+  # host_disk_media is ssd or hdd, and Ceph tunes itself by it.
   # A name stays with its disk: one group per disk.
   worker_groups = {
-    storage-a = { count = 1, cpu = 4, memory_gib = 8, disk_gib = 40, host_disk = "ceph-a" }
-    storage-b = { count = 1, cpu = 4, memory_gib = 8, disk_gib = 40, host_disk = "ceph-b" }
-    storage-c = { count = 1, cpu = 4, memory_gib = 8, disk_gib = 40, host_disk = "ceph-c" }
-    storage-d = { count = 1, cpu = 4, memory_gib = 8, disk_gib = 40, host_disk = "ceph-d" }
+    storage-a = { count = 1, cpu = 4, memory_gib = 8, disk_gib = 40, host_disk = "ceph-a", host_disk_media = "ssd" }
+    storage-b = { count = 1, cpu = 4, memory_gib = 8, disk_gib = 40, host_disk = "ceph-b", host_disk_media = "ssd" }
+    storage-c = { count = 1, cpu = 4, memory_gib = 8, disk_gib = 40, host_disk = "ceph-c", host_disk_media = "ssd" }
+    storage-d = { count = 1, cpu = 4, memory_gib = 8, disk_gib = 40, host_disk = "ceph-d", host_disk_media = "ssd" }
   }
 
   # Inside the cluster only; nothing else on the host may use them.

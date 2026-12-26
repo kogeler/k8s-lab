@@ -37,9 +37,14 @@ capn:
 # a container. Not changed on a live cluster.
 nodeType: container
 
-# The LXD pool of the nodes' root disks (virtual machines: their disk's size is
-# set on it).
+# The LXD pool of the nodes' root disks.
 storagePool: "capi-fast"
+# What that pool is on, `ssd` or `hdd`. A virtual machine takes every disk for a rotating
+# one unless it is told; a container sees the host's disks.
+rootDiskMedia: ssd
+# For a pool whose disks cannot keep up with etcd: etcd and the controllers of the control
+# plane wait longer before they elect another leader.
+slowDiskTuning: false
 
 # The internal LXD network of every node and of the load balancer, their eth0
 # (required): the profile capi-net-<network> of role lxd. One cluster per
@@ -57,7 +62,7 @@ controlPlane:
     fingerprint: ""
   # CPU and memory: `c<CPUs>-m<GiB>`. Without a limit a container sees the whole host.
   flavor: "c2-m4"
-  # Root disk of a virtual machine, in GiB.
+  # Root disk, in GiB.
   diskGiB: 20
   # LXD profiles after capi-base and capi-controlplane, and device overrides
   # ("<name>,<key>=<value>,..."; not the network devices eth0 and eth1).
@@ -82,7 +87,8 @@ controlPlane:
 
 # Worker groups: machines of one size, one MachineDeployment each. `hostDisk` (a
 # virtual machine's) names a block device of the host (lxd_disk_sources of role
-# lxd) that the group's single machine gets as its disk `ceph`.
+# lxd) that the group's single machine gets as its disk `ceph`; `hostDiskMedia`,
+# `ssd` (the default) or `hdd`, is what it is on: Ceph tunes its OSD by that.
 workerGroups:
   - {name: default, flavor: "c2-m4", diskGiB: 20}
 
@@ -144,6 +150,9 @@ cluster:
   # off one network.
   network: ""
   hostDiskGroups: 0
+  # Required: GiB the root disks of all instances take at most, a rolling update
+  # included. The gate keeps the sum of all clusters below the size of the node pool.
+  diskGiB: 0
 
 # topology.version. It needs a `capi:kubeadm/<version>` image on CAPN's image
 # server (https://images.linuxcontainers.org/capn/streams/v1/images.json).
@@ -534,7 +543,15 @@ ceph-csi-drivers:
       nodePlugin: {priorityClassName: system-node-critical}
       controllerPlugin: {priorityClassName: system-cluster-critical}
   drivers:
-    rbd: {enabled: true, name: rook-ceph.rbd.csi.ceph.com}
+    rbd:
+      enabled: true
+      name: rook-ceph.rbd.csi.ceph.com
+      # It detaches the volumes of a node that goes, and the node waits for that. A change of the
+      # nodes' template drains every storage node at once: only the control plane has room then.
+      controllerPlugin:
+        replicas: 1
+        tolerations:
+          - {key: node-role.kubernetes.io/control-plane, operator: Exists, effect: NoSchedule}
     cephfs: {enabled: false}
     nfs: {enabled: false}
     nvmeof: {enabled: false}

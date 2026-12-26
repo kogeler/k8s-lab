@@ -28,7 +28,21 @@ k8s_lab_artifacts_dir: "{{ harness_repo_root }}/.artifacts/alt"
 lxd_uplink_interface: "ext6-alt"
 lxd_bridge_name: "br-alt6"
 lxd_bridge_mtu: 1450
-# lxd_storage_source: the host has one pool disk.
+lxd_pool:
+  vg: k8salt-vg
+  name: alt-nodes
+  type: striped
+  devices: [/dev/disk/by-id/virtio-k8slab-lxdpool-0, /dev/disk/by-id/virtio-k8slab-lxdpool-1]
+  size_gib: 20
+  max_size_gib: 250
+  autoextend: {threshold: 60, percent: 30}
+  stripes: 2
+  stripe_size_kib: 128
+  chunk_size_kib: 128
+  metadata_size_gib: 1
+  zero: false
+  discards: passdown
+  when_full: error
 lxd_network_ipv6_address: "fd42:88:1::1/64"
 lxd_network_dhcp_expiry: "72h"
 lxd_listener_port: 9443

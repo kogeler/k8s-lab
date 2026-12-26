@@ -18,7 +18,7 @@ STATE_DIR := $(REPO_ROOT)/.cache/molecule
 MOLECULE  ?= molecule
 VARS      ?=
 
-SCENARIOS := substrate substrate-prepared bootstrap management workload-lxc workload-vm routing isolation day2 ceph upgrade upgrade-ceph repair reboot gha
+SCENARIOS := substrate substrate-prepared pool bootstrap management workload-lxc workload-vm routing isolation day2 storage ceph ceph-disk upgrade upgrade-ceph repair reboot gha
 ACTIONS   := prepare converge idempotence verify test destroy
 EXTRA     := $(if $(VARS),-- -e @$(TESTS_DIR)/playbooks/$(VARS))
 

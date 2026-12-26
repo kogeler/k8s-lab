@@ -1,8 +1,14 @@
 ---
+# As doc/runbooks/ceph.md says: Ceph keeps copies of an OSD's label at 1, 10, 100 and 1000 GiB.
 - name: "Workload | ceph | empty volumes"
   ansible.builtin.shell: |
     set -eu
     wipefs -a {{ item }}
     dd if=/dev/zero of={{ item }} bs=1M count=100 oflag=direct status=none
+    for gib in 1 10 100 1000; do
+      if [ $((gib << 30)) -lt "$(blockdev --getsize64 {{ item }})" ]; then
+        dd if=/dev/zero of={{ item }} bs=1M seek=$((gib * 1024)) count=1 oflag=direct status=none
+      fi
+    done
   changed_when: true
   loop: "{{ lxd_disk_sources.values() | list }}"

@@ -1,14 +1,8 @@
 ---
 # New templates for every worker group at once: the storage nodes go one after
 # the other, whatever order the groups roll in, and every record stays.
-- name: "Verify | ceph | storage | count the storage nodes while they roll"
-  ansible.builtin.command:
-    argv: [python3, "{{ harness_repo_root }}/tests/molecule/shared/files/storage_nodes.py", "{{ _c.kubeconfig }}", "{{ k8s_lab_artifacts_dir }}/storage-nodes.json"]
-  async: 14400
-  poll: 0
-  register: _verify_watch
-  changed_when: true
-  delegate_to: localhost
+- name: "Verify | ceph | storage | watch the storage nodes and their OSDs"
+  ansible.builtin.include_tasks: ../../shared/load/storage-watch.yml
 
 - name: "Verify | ceph | storage | another worker template"
   ansible.builtin.command:
@@ -17,22 +11,8 @@
   changed_when: true
   delegate_to: localhost
 
-- name: "Verify | ceph | storage | stop counting"
-  ansible.builtin.file:
-    path: "{{ k8s_lab_artifacts_dir }}/storage-nodes.json.run"
-    state: absent
-  delegate_to: localhost
-
-- name: "Verify | ceph | storage | all four were replaced, never more than one was missing"
-  ansible.builtin.assert:
-    that:
-      - _counted.fewest_ready >= 3
-      # Four machines went, four came.
-      - _counted.nodes_seen | length == 8
-    fail_msg: "storage nodes: {{ _counted | to_json }}"
-    success_msg: "storage nodes: {{ _counted | to_json }}"
-  vars:
-    _counted: "{{ lookup('ansible.builtin.file', k8s_lab_artifacts_dir ~ '/storage-nodes.json') | from_json }}"
+- name: "Verify | ceph | storage | they went one at a time"
+  ansible.builtin.include_tasks: ../../shared/load/storage-rolled.yml
 
 - name: "Verify | ceph | storage | what the client saw"
   ansible.builtin.include_tasks: ../../shared/load/client.yml

@@ -1,0 +1,13 @@
+# Managed by the k8s-lab lxd role.
+[Unit]
+Description=k8s-lab: extends the LVM thin pool of the nodes' root disks
+Documentation=https://github.com/kogeler/k8s-lab/blob/main/doc/runbooks/host-and-lxd.md
+After=local-fs.target
+
+[Service]
+ExecStart=/usr/local/sbin/k8s-lab-pool watch
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

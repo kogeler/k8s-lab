@@ -22,6 +22,7 @@ _mgmt:
   range: "{{ management_cluster_metallb_vip_range_v6 }}"
   nodes: "{{ (management_cluster_controlplane_count | default(1)) + (management_cluster_worker_count | default(2)) }}"
   memory_gib: 4
+  disk_gib: 15
 # load/: an application in the cluster `_c` and a client on the host that never stops;
 # with Ceph the application stores what the client sends.
 _storage: "{{ _c.cluster.worker_groups.values() | selectattr('host_disk', 'defined') | list | length > 0 }}"

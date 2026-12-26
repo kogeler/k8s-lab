@@ -111,6 +111,12 @@ argument_specs:
       management_cluster_worker_flavor:
         type: str
         description: CPU and memory limits of a worker node, `c<CPUs>-m<GiB>`; a change replaces the machines.
+      management_cluster_controlplane_disk_gib:
+        type: int
+        description: Root disk of a control-plane node, in GiB; a change replaces the machines.
+      management_cluster_worker_disk_gib:
+        type: int
+        description: Root disk of a worker node, in GiB; a change replaces the machines.
       management_cluster_pod_cidrs:
         type: list
         elements: str

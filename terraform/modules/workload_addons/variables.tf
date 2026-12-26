@@ -67,9 +67,9 @@ variable "ceph" {
 }
 
 variable "helm_test_timeout" {
-  description = "Deadline of each `helm test` (the convergence check and the gates)."
+  description = "Deadline of each gate (`helm test`); the wait for the machines before them has 45 minutes."
   type        = string
-  default     = "15m"
+  default     = "30m"
 
   # Helm parses it as a Go duration only when the first check runs.
   validation {

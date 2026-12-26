@@ -9,7 +9,7 @@ the firewall.
 
 ## Requirements
 
-- An x86_64 Debian 13+ or Ubuntu 22.04+ host with swap off, reachable over SSH with
+- An x86_64 Debian 13+ or Ubuntu 22.04+ host, kernel 5.19 or newer, with swap off, reachable over SSH with
   `become`; facts gathered.
 - Collections `ansible.posix` and `community.general`.
 - No role dependencies.

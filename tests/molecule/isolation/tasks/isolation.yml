@@ -99,7 +99,8 @@
            "--network={{ item.network }}", "--namespace={{ _capi_namespace }}", "--mgmt-kubeconfig={{ _mgmt_kubeconfig }}",
            --api-host=127.0.0.1, "--target-version={{ _c.version }}", "--node-type={{ 'container' }}",
            "--cni={{ _c.cni }}", "--pod-cidrs={{ _c.cluster.pod_cidrs | join(',') }}",
-           "--service-cidrs={{ item.services | default(_c.cluster.service_cidrs) | join(',') }}", --worker-groups=none, "--backup-dir={{ k8s_lab_artifacts_dir }}/backup"]
+           "--service-cidrs={{ item.services | default(_c.cluster.service_cidrs) | join(',') }}", --worker-groups=none,
+           --disk-gib=1, "--node-disks-gib={{ lxd_pool.max_size_gib }}", "--backup-dir={{ k8s_lab_artifacts_dir }}/backup"]
   register: _verify_isolation_refused
   changed_when: false
   failed_when: _verify_isolation_refused.rc == 0 or item.message not in _verify_isolation_refused.stderr

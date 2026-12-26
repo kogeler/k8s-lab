@@ -1,0 +1,5 @@
+---
+- name: "Converge | storage | clusters"
+  ansible.builtin.import_playbook: ../shared/workloads.yml
+  vars:
+    harness_clusters: [lab-small, lab-second]

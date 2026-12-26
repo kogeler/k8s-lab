@@ -65,6 +65,7 @@ No modules.
 | [terraform_data.gate_metallb](https://registry.terraform.io/providers/hashicorp/terraform/latest/docs/resources/data) | resource |
 | [terraform_data.healthy](https://registry.terraform.io/providers/hashicorp/terraform/latest/docs/resources/data) | resource |
 | [terraform_data.metallb_webhook](https://registry.terraform.io/providers/hashicorp/terraform/latest/docs/resources/data) | resource |
+| [terraform_data.rook_crds](https://registry.terraform.io/providers/hashicorp/terraform/latest/docs/resources/data) | resource |
 
 ## Inputs
 
@@ -72,7 +73,7 @@ No modules.
 | ---- | ----------- | ---- | ------- | :------: |
 | <a name="input_ceph"></a> [ceph](#input\_ceph) | Ceph through Rook: block volumes (StorageClass `ceph-block`, the default) and S3 buckets (`ceph-bucket`) on the host disks of the cluster's worker groups. `values` are overrides of charts/rook-cluster; `timeout` is the deadline of Gate C, which waits until Ceph is healthy. Deleting the cluster deletes the data. | <pre>object({<br/>    enabled = optional(bool, false)<br/>    values  = optional(any, {})<br/>    timeout = optional(string, "60m")<br/>  })</pre> | `{}` | no |
 | <a name="input_cluster"></a> [cluster](#input\_cluster) | The workload Cluster as modules/access reads it: `name`, `namespace` (on the management cluster), `pod_cidrs` ([IPv4, IPv6]), `control_plane_endpoint` (`host`, `port`), `cni` (`calico` or `cilium`), `node_type`, `control_plane_count`, `host_disk_groups`, and `generation`, whose every change re-runs the convergence check and the gates. | <pre>object({<br/>    name                   = string<br/>    namespace              = string<br/>    pod_cidrs              = list(string)<br/>    control_plane_endpoint = object({ host = string, port = number })<br/>    cni                    = string<br/>    node_type              = string<br/>    control_plane_count    = number<br/>    host_disk_groups       = number<br/>    generation             = any<br/>  })</pre> | n/a | yes |
-| <a name="input_helm_test_timeout"></a> [helm\_test\_timeout](#input\_helm\_test\_timeout) | Deadline of each `helm test` (the convergence check and the gates). | `string` | `"15m"` | no |
+| <a name="input_helm_test_timeout"></a> [helm\_test\_timeout](#input\_helm\_test\_timeout) | Deadline of each gate (`helm test`); the wait for the machines before them has 45 minutes. | `string` | `"30m"` | no |
 | <a name="input_kubeconfig"></a> [kubeconfig](#input\_kubeconfig) | Admin kubeconfig of the workload cluster for the commands of the gates (modules/access). | `string` | n/a | yes |
 | <a name="input_metallb"></a> [metallb](#input\_metallb) | Values of charts/metallb-config: `pool.rangeV6` (required) is the cluster's VIP range on the external network. | `any` | n/a | yes |
 | <a name="input_mgmt_kubeconfig_path"></a> [mgmt\_kubeconfig\_path](#input\_mgmt\_kubeconfig\_path) | Kubeconfig of the management cluster, where the convergence check runs (the handoff's `mgmt_kubeconfig_path`). | `string` | n/a | yes |

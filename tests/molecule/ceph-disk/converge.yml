@@ -1,0 +1,15 @@
+---
+- name: "Converge | ceph-disk | three storage nodes"
+  hosts: k8slab_host
+  gather_facts: false
+  become: false
+  vars_files: [overrides.yml]
+  tasks:
+    - name: "Converge | ceph-disk | remember them"
+      ansible.builtin.set_fact:
+        harness_overrides: "{{ harness_overrides }}"
+
+- name: "Converge | ceph-disk | clusters"
+  ansible.builtin.import_playbook: ../shared/workloads.yml
+  vars:
+    harness_clusters: [lab-ceph]

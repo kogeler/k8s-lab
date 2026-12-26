@@ -1,0 +1,10 @@
+---
+# One pool for the disks of all nodes: a cluster that fills its own harms no other, a disk of
+# the mirror fails under all of them, a cluster the pool has no room for is refused.
+scenario:
+  test_sequence:
+    - create
+    - prepare
+    - converge
+    - verify
+    - destroy

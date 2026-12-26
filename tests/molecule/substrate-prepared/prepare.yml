@@ -4,13 +4,13 @@
   gather_facts: true
   become: true
   tasks:
-    - name: "Prepare | substrate-prepared | LXD, the bridge, the volume"
+    - name: "Prepare | substrate-prepared | LXD, the bridge, the volume group"
       ansible.builtin.include_tasks: ../shared/tasks/owner.yml
 
     # What the roles must leave as it is; verify.yml takes it again.
     - name: "Prepare | substrate-prepared | what is the owner's"
       ansible.builtin.script:
-        cmd: files/owned.sh {{ lxd_bridge_name }}
+        cmd: files/owned.sh {{ lxd_bridge_name }} {{ lxd_pool.vg }} {{ harness_owner_disks | last }}
       register: _owner_before
       changed_when: false
 

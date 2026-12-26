@@ -191,28 +191,30 @@ vm-destroy: ## Remove the local test VM, then everything `clean` removes
 # that needs mgmt-1 uses the one it finds or creates it, and removes its own workload
 # clusters. `make vm-destroy` first for test-substrate-prepared and test-upgrade, which
 # need a host nothing ran on, and when changing between the two sizes.
-SCENARIOS    := substrate bootstrap management workload-lxc isolation day2 repair substrate-prepared upgrade
-SCENARIOS_VM := workload-vm routing ceph upgrade-ceph reboot
+SCENARIOS    := substrate pool bootstrap management workload-lxc isolation day2 storage repair substrate-prepared upgrade
+SCENARIOS_VM := workload-vm routing ceph ceph-disk upgrade-ceph reboot
 
 # Virtual machines need a larger test host; `vm-up` takes the size when it creates it.
 $(SCENARIOS_VM:%=test-%): export K8SLAB_MEM_MB ?= 60416
 $(SCENARIOS_VM:%=test-%): export K8SLAB_VCPUS ?= 20
-$(SCENARIOS_VM:%=test-%): export K8SLAB_LXD_POOL_GB ?= 200
 $(SCENARIOS_VM:%=test-%): export K8SLAB_CEPH_DISKS ?= 4
 
 .PHONY: $(SCENARIOS:%=test-%) $(SCENARIOS_VM:%=test-%)
 test-substrate: ## Host and LXD from nothing, refusals [VARS=alt-vars.yml]
-test-substrate-prepared: ## The same on a host whose owner made LXD, the bridge and the volume
+test-substrate-prepared: ## The same on a host whose owner made LXD, the bridge and the volume group
+test-pool: ## The node pool alone: layouts, growth, refusals, a replaced disk, space that comes back
 test-bootstrap: ## The bootstrap cluster and its providers [VARS=alt-vars.yml]
 test-management: ## The whole management playbook twice; mgmt-1 from inside and outside
 test-workload-lxc: ## A workload cluster of containers with Calico
 test-isolation: ## Two workload clusters and mgmt-1: who reaches whom
 test-day2: ## Scaling, worker groups, host ports, another external prefix
+test-storage: ## A cluster fills its disks, a disk of the mirror fails, a cluster the pool has no room for
 test-repair: ## An apply that broke off, a broken template, a dead node
 test-upgrade: ## A minor version under load: refusals, a workload cluster, mgmt-1
 test-workload-vm: ## A workload cluster of virtual machines with Cilium, then Calico (60 GiB host)
 test-routing: ## Direct routes and VXLAN, switched on live clusters (60 GiB host)
 test-ceph: ## Ceph on host disks, every storage node replaced (60 GiB host)
+test-ceph-disk: ## A disk of Ceph dies under load and is replaced, with three storage nodes (60 GiB host)
 test-upgrade-ceph: ## A minor version of a cluster with data on Ceph (60 GiB host)
 test-reboot: ## The host goes down with everything on it (60 GiB host)
 
@@ -223,7 +225,7 @@ $(SCENARIOS:%=test-%) $(SCENARIOS_VM:%=test-%): vm-up
 .PHONY: test-all
 test-all: ## Every scenario on fresh test hosts, stops at the first failure (many hours)
 	@run() { $(MAKE) vm-destroy; for s in "$$@"; do $(MAKE) test-$$s; done; }
-	run substrate bootstrap management workload-lxc isolation day2 repair
+	run substrate pool bootstrap management workload-lxc isolation day2 storage repair
 	run substrate-prepared
 	run "substrate VARS=alt-vars.yml" "bootstrap VARS=alt-vars.yml"
 	run upgrade

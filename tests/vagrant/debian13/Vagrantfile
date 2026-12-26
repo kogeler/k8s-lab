@@ -1,7 +1,7 @@
 # -*- mode: ruby -*-
 # vi: set ft=ruby :
 #
-# The local test host: one Debian 13 VM with a spare disk for the LXD pool.
+# The local test host: one Debian 13 VM with two spare disks for the node pool.
 # SSH and egress use vagrant-libvirt's management network (the VM's only NIC);
 # the external IPv6 network is simulated inside the VM by the Molecule prepare
 # step. Driven by the Makefile next to this file. What is not set here is
@@ -35,13 +35,13 @@ Vagrant.configure("2") do |config|
     # images stay sparse.
     libvirt.disk_driver cache: "unsafe", discard: "unmap", detect_zeroes: "unmap"
 
-    # The LXD pool disk. Its serial names it in the guest:
-    # /dev/disk/by-id/virtio-k8slab-lxdpool (lxd_storage_source in
-    # tests/playbooks/group_vars/all.yml).
-    libvirt.storage :file,
-                    size: ENV.fetch("K8SLAB_LXD_POOL_GB", "40") + "G",
-                    serial: "k8slab-lxdpool",
-                    cache: "unsafe", discard: "unmap", detect_zeroes: "unmap"
+    # The disks of the node pool, a mirror. Their serials name them in the guest:
+    # /dev/disk/by-id/virtio-k8slab-lxdpool-<n> (lxd_pool in
+    # tests/playbooks/group_vars/all.yml). Sparse: a few dozen GB each are written.
+    2.times do |n|
+      libvirt.storage :file, size: ENV.fetch("K8SLAB_LXD_POOL_GB", "320") + "G", serial: "k8slab-lxdpool-#{n}",
+                      cache: "unsafe", discard: "unmap", detect_zeroes: "unmap"
+    end
 
     # Disks for the storage nodes (Ceph), one each: virtio-k8slab-ceph-<n>.
     Integer(ENV.fetch("K8SLAB_CEPH_DISKS", "0")).times do |n|

@@ -4,10 +4,10 @@ argument_specs:
     short_description: LXD and the objects Cluster API nodes run on
     description:
       - Installs LXD from its snap, bridges an uplink to the external network, and creates the
-        image registry, the restricted project, the btrfs pool, the internal networks, the API
+        image registry, the restricted project, the LVM thin pool of the nodes, the internal networks, the API
         listener and the node profiles.
       - Never restarts an instance. Refuses to re-address a network with instances on it and to
-        move an existing pool to another device.
+        change what a live pool keeps (its type, devices, stripes and chunk size).
     options:
       k8s_lab_project_name:
         type: str
@@ -38,12 +38,32 @@ argument_specs:
           - Host interface bridged to the external network (node eth1); required while the role
             creates that bridge. It loses its own addresses, so it must not be the interface of the
             default route.
-      lxd_storage_source:
-        type: str
+      lxd_pool:
+        type: dict
         required: true
         description:
-          - Block device of the btrfs pool, preferably a /dev/disk/by-id path. LXD formats it; it must
-            not be mounted. The pool keeps this device for its whole life.
+          - The LVM thin pool every node's root disk is in, made in a volume group of the host's owner.
+          - Sizes are usable capacity; a mirror takes twice as much of the devices. The pool starts with
+            `size_gib` and grows while it fills, on `devices` only, up to `max_size_gib`, for which the
+            devices must have room from the start.
+          - On a live pool `size_gib`, `max_size_gib` and `autoextend` change, and `media`, `slow_disk_tuning`, `zero`, `discards`, `when_full`.
+        options:
+          vg: {type: str, required: true, description: Existing volume group; never created or removed.}
+          name: {type: str, required: true, description: Name of the thin pool. A volume of that name which the role did not make is refused.}
+          type: {type: str, required: true, choices: [linear, striped, raid1, raid10], description: "Layout of the data; raid1 and raid10 mirror the metadata too."}
+          media: {type: str, choices: [ssd, hdd], description: "What the devices are, ssd by default. Virtual machines are told so, for they cannot see it; a change replaces those of a workload cluster at its next apply."}
+          slow_disk_tuning: {type: bool, description: "For a pool whose disks cannot keep up with etcd (its log warns of slow fsync, leaders change), false by default. etcd and the control plane's controllers wait longer before they elect another leader (a dead one is replaced after 10 seconds, not 1), the bitmap of a mirror is written less often, and the role waits until a new mirror is in sync. A change replaces the control-plane nodes of every cluster at its next apply"}
+          devices: {type: list, elements: str, required: true, description: "Physical volumes of the group the pool may use, preferably /dev/disk/by-id paths; on disks of their own unless the type is linear, and all SSD or all HDD."}
+          size_gib: {type: int, required: true, description: Initial size.}
+          max_size_gib: {type: int, required: true, description: "The size it never exceeds: all node disks of all clusters, their rolling updates and 20 GiB for images."}
+          autoextend: {type: dict, required: true, description: "`{threshold: <percent full>, percent: <growth>}`"}
+          stripes: {type: int, description: "Stripes of striped (default: all devices) and raid10 (default: half of them)."}
+          stripe_size_kib: {type: int, description: Stripe size.}
+          chunk_size_kib: {type: int, description: Chunk size of the thin pool.}
+          metadata_size_gib: {type: int, description: "Size of the metadata (default: enough for max_size_gib)."}
+          zero: {type: bool, description: Zero new blocks.}
+          discards: {type: str, choices: [passdown, nopassdown, ignore], description: What becomes of discards.}
+          when_full: {type: str, choices: [queue, error], description: What writes to a full pool do.}
       lxd_snap_channel:
         type: str
         description: Snap channel of LXD. Changing it refreshes LXD in place; there is no way back.
@@ -58,7 +78,7 @@ argument_specs:
         description: The LXD project.
       lxd_storage_pool_name:
         type: str
-        description: Name of the btrfs pool of the node root disks.
+        description: LXD's name for the pool of the node root disks.
       lxd_disk_sources:
         type: dict
         description: >-
@@ -108,7 +128,7 @@ argument_specs:
         description: The restricted project.
       lxd_flow_control_storage:
         type: bool
-        description: The btrfs pool.
+        description: The thin pool, its service, and LXD's pool on it.
       lxd_flow_control_network:
         type: bool
         description: The internal network.

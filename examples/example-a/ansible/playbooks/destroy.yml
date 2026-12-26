@@ -1,8 +1,10 @@
 ---
 # Removes what management.yml made: mgmt-1, the LXD project and its objects, the files on the
-# host. What the owner prepared stays: LXD, the bridge, the volumes, which are emptied, the
-# data of Ceph included. The workload clusters go first (`make destroy` does it in that order).
+# host, the thin pool the nodes were in. What the owner prepared stays: LXD, the bridge, the
+# volume group with all other volumes; those of Ceph are emptied. The workload clusters go
+# first (`make destroy` does it in that order).
 #   ansible-playbook playbooks/destroy.yml -e confirm=<k8s_lab_project_name>
+# With `--tags before -e going=<cluster>` it deletes nothing: may that one go, and all after it?
 - name: "Destroy | mgmt-1, the LXD objects, the files"
   hosts: lab
   become: true
@@ -11,22 +13,28 @@
     - name: "Destroy | the caller means it"
       ansible.builtin.assert:
         that: confirm | default('') == k8s_lab_project_name
-        fail_msg: "Pass -e confirm={{ k8s_lab_project_name }}: this removes mgmt-1 and every volume's data."
+        fail_msg: "Confirm with {{ k8s_lab_project_name }} (make: CONFIRM=, else -e confirm=): this removes mgmt-1 and every volume's data."
+      tags: [before]
 
     - name: "Destroy | instances left in the project"
       ansible.builtin.command:
-        argv: [/snap/bin/lxc, list, --project, "{{ k8s_lab_project_name }}", --format, csv, --columns, n]
+        argv: [/snap/bin/lxc, list, --project, "{{ k8s_lab_project_name }}", --format, json]
       register: _instances
       changed_when: false
       failed_when: _instances.rc != 0 and 'not found' not in _instances.stderr
+      tags: [before]
 
     # A workload cluster still holds the disks and is known to a Terraform state.
     - name: "Destroy | none of a workload cluster"
       ansible.builtin.assert:
-        that: _instances.stdout_lines | reject('match', _ours) | reject('eq', k8s_lab_bootstrap_instance_name) | list == []
-        fail_msg: "Destroy the workload clusters first: {{ _instances.stdout_lines }}"
+        that: _others == []
+        fail_msg: "Destroy these workload clusters first (make destroy-cluster CLUSTER=<name> CONFIRM=<name>), nothing was deleted: {{ _others }}"
       vars:
-        _ours: "^{{ k8s_lab_management_cluster_name }}-"
+        _others: >-
+          {{ (_instances.stdout | default('[]', true) | from_json if _instances.rc == 0 else []) | rejectattr('name', 'eq', k8s_lab_bootstrap_instance_name)
+             | map(attribute='config') | map('dict2items') | flatten | selectattr('key', 'eq', 'user.cluster-name') | map(attribute='value')
+             | unique | difference([k8s_lab_management_cluster_name, going | default('')]) }}
+      tags: [before]
 
     # mgmt-1 manages itself and cannot delete its own machines.
     - name: "Destroy | the project with its instances, images and profiles"
@@ -57,13 +65,24 @@
       environment: *path
       changed_when: true
 
-    - name: "Destroy | the unit of the host disks"
+    # Only the pool with the project's own tag: the group and what else is in it stay.
+    - name: "Destroy | the thin pool"
+      ansible.builtin.shell:
+        cmd: |
+          set -eu
+          if [ -e /etc/k8s-lab/pool.json ]; then k8s-lab-pool remove; fi
+      environment: {PATH: "/usr/local/sbin:/usr/sbin:/usr/bin:/sbin:/bin"}
+      register: _pool
+      changed_when: "'removed' in _pool.stdout"
+
+    - name: "Destroy | the services of the pool and the host disks"
       ansible.builtin.systemd:
-        name: k8s-lab-disks.service
+        name: "{{ item }}"
         enabled: false
         state: stopped
       register: _unit
       failed_when: _unit is failed and 'Could not find' not in _unit.msg
+      loop: [k8s-lab-pool.service, k8s-lab-disks.service]
 
     - name: "Destroy | files"
       ansible.builtin.file:
@@ -72,15 +91,24 @@
       loop:
         - /etc/systemd/system/k8s-lab-disks.service
         - /usr/local/sbin/k8s-lab-disks
+        - /etc/systemd/system/k8s-lab-pool.service
+        - /usr/local/sbin/k8s-lab-pool
+        - /etc/lvm/profile/k8s-lab-pool.profile
+        - /etc/k8s-lab
         - /dev/k8s-lab
         - "{{ k8s_lab_opt_root }}"
 
-    # Rook takes no volume with an OSD of an earlier cluster on it, LXD none with a file system.
-    - name: "Destroy | empty the volumes"
+    # Rook takes no volume with an OSD of an earlier cluster on it. Copies of its label are at 1, 10, 100 and 1000 GiB.
+    - name: "Destroy | empty Ceph's volumes"
       ansible.builtin.shell:
         cmd: |
           set -eu
           wipefs -a {{ item }}
           dd if=/dev/zero of={{ item }} bs=1M count=100 oflag=direct status=none
-      loop: "{{ [lxd_storage_source] + lxd_disk_sources.values() | list }}"
+          for gib in 1 10 100 1000; do
+            if [ $((gib << 30)) -lt "$(blockdev --getsize64 {{ item }})" ]; then
+              dd if=/dev/zero of={{ item }} bs=1M seek=$((gib * 1024)) count=1 oflag=direct status=none
+            fi
+          done
+      loop: "{{ lxd_disk_sources.values() | list }}"
       changed_when: true

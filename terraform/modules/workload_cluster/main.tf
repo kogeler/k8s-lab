@@ -10,23 +10,32 @@ locals {
   chart_version = { for c in ["capi-cluster-class", "capi-workload-cluster"] : c => yamldecode(file("${local.charts}/${c}/Chart.yaml")).version }
   host_disks    = length([for g in var.cluster.worker_groups : g if g.host_disk != null])
 
+  # The most its instances' root disks take: every node, one more of each group and
+  # of the control plane while they roll (a group with a host disk lets the old one go
+  # first), and the load balancer (5 GiB: profile capi-base of role lxd).
+  disk_gib = (var.cluster.control_plane.count + 1) * var.cluster.control_plane.disk_gib + 5 + sum(concat([0], [
+    for g in var.cluster.worker_groups : (g.count + (g.host_disk == null ? 1 : 0)) * g.disk_gib
+  ]))
+
   # Helm merges the list in order, so the values the module owns win.
   class_values = [
     yamlencode(var.cluster_class_values),
     yamlencode({
-      cluster     = { name = var.cluster.name }
-      capn        = { infrastructureSecretName = var.management.infrastructure_secret_name }
-      nodeType    = var.cluster.node_type
-      storagePool = var.management.storage_pool_name
-      network     = var.cluster.network
-      kubeProxy   = { enabled = var.cluster.cni != "cilium" }
+      cluster        = { name = var.cluster.name }
+      capn           = { infrastructureSecretName = var.management.infrastructure_secret_name }
+      nodeType       = var.cluster.node_type
+      storagePool    = var.management.storage_pool_name
+      rootDiskMedia  = var.management.node_disks_media
+      slowDiskTuning = var.management.slow_disk_tuning
+      network        = var.cluster.network
+      kubeProxy      = { enabled = var.cluster.cni != "cilium" }
       controlPlane = {
         flavor  = "c${var.cluster.control_plane.cpu}-m${var.cluster.control_plane.memory_gib}"
         diskGiB = var.cluster.control_plane.disk_gib
       }
       workerGroups = [for name, g in var.cluster.worker_groups : merge(
         { name = name, flavor = "c${g.cpu}-m${g.memory_gib}", diskGiB = g.disk_gib },
-        g.host_disk == null ? {} : { hostDisk = g.host_disk },
+        g.host_disk == null ? {} : { hostDisk = g.host_disk, hostDiskMedia = g.host_disk_media },
       )]
     }),
   ]
@@ -54,6 +63,8 @@ locals {
     "--pod-cidrs=${join(",", var.cluster.pod_cidrs)}",
     "--service-cidrs=${join(",", var.cluster.service_cidrs)}",
     "--worker-groups=${join(",", keys(var.cluster.worker_groups))}",
+    "--disk-gib=${local.disk_gib}",
+    "--node-disks-gib=${var.management.node_disks_gib}",
     "--backup-dir=${var.backup_dir}",
     "--converge-timeout=${coalesce(var.upgrade_timeout, local.host_disks > 0 ? "120m" : "45m")}",
   ], local.custom_image ? ["--custom-image"] : [])
@@ -116,6 +127,7 @@ resource "helm_release" "capi_workload_cluster" {
       cni            = var.cluster.cni
       network        = var.cluster.network
       hostDiskGroups = local.host_disks
+      diskGiB        = local.disk_gib
     }
     kubernetes = { version = var.cluster.kubernetes_version }
     topology = {

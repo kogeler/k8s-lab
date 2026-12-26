@@ -1,0 +1,13 @@
+---
+# The node pool without a cluster (ansible/roles/lxd/files/k8s-lab-pool), on loop devices in a
+# volume group of its own: every layout, growth under writes, refusals, a disk that failed.
+scenario:
+  test_sequence:
+    - create
+    - prepare
+    - converge
+    - verify
+    - destroy
+ansible:
+  playbooks:
+    converge: ../../playbooks/substrate.yml

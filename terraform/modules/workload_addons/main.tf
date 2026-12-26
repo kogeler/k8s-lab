@@ -38,7 +38,7 @@ resource "helm_release" "cni_calico" {
   create_namespace  = true
   dependency_update = true
   atomic            = true
-  timeout           = 900
+  timeout           = 1800
 }
 
 # The operator has no readiness probe: it is Available before it has created
@@ -56,7 +56,7 @@ resource "terraform_data" "calico_crds" {
       ${local.with_kubeconfig}
       for crd in installations.operator.tigera.io apiservers.operator.tigera.io; do
         kubectl wait --for=create --timeout=300s "crd/$crd"
-        kubectl wait --for=condition=Established --timeout=120s "crd/$crd"
+        kubectl wait --for=condition=Established --timeout=300s "crd/$crd"
       done
     EOT
   }
@@ -70,7 +70,7 @@ resource "helm_release" "cni_calico_config" {
   version   = local.chart_version["cni-calico-config"]
   namespace = helm_release.cni_calico[0].namespace
   atomic    = true
-  timeout   = 900
+  timeout   = 1800
   values    = [yamlencode({ calico = { pods = { cidrBlocks = var.cluster.pod_cidrs }, routing = var.pod_routing } })]
 
   depends_on = [terraform_data.calico_crds]
@@ -86,7 +86,7 @@ resource "helm_release" "cni_cilium" {
   namespace         = "kube-system"
   dependency_update = true
   atomic            = true
-  timeout           = 900
+  timeout           = 1800
   values = [yamlencode({ cilium = {
     k8sServiceHost        = var.cluster.control_plane_endpoint.host
     k8sServicePort        = var.cluster.control_plane_endpoint.port
@@ -116,7 +116,8 @@ resource "terraform_data" "cluster_converged" {
       RELEASE         = var.cluster.name
       NAMESPACE       = var.cluster.namespace
       MGMT_KUBECONFIG = var.mgmt_kubeconfig_path
-      TIMEOUT         = var.helm_test_timeout
+      # As long as the upgrade gate waits: machines that share slow disks take their time.
+      TIMEOUT = "45m"
     }
     command = "helm test \"$RELEASE\" --namespace \"$NAMESPACE\" --kubeconfig \"$MGMT_KUBECONFIG\" --timeout \"$TIMEOUT\" --logs"
   }
@@ -171,7 +172,7 @@ resource "helm_release" "metallb" {
   create_namespace  = true
   dependency_update = true
   atomic            = true
-  timeout           = 600
+  timeout           = 1800
 
   depends_on = [terraform_data.gate_cni]
 }
@@ -210,7 +211,7 @@ resource "helm_release" "metallb_config" {
   version   = local.chart_version["metallb-config"]
   namespace = helm_release.metallb.namespace
   atomic    = true
-  timeout   = 600
+  timeout   = 1800
   values    = [yamlencode(var.metallb)]
 
   depends_on = [terraform_data.metallb_webhook]
@@ -241,9 +242,26 @@ resource "helm_release" "rook_operator" {
   # No `wait`: the uninstall would wait for its CRDs, whose objects only the
   # operator that is being removed could release. Gate C shows that it runs.
   wait    = false
-  timeout = 900
+  timeout = 1800
 
   depends_on = [terraform_data.gate_metallb]
+}
+
+# Helm is done when it has sent the CRDs; the API serves them a moment later, on slow disks many seconds.
+resource "terraform_data" "rook_crds" {
+  count = var.ceph.enabled ? 1 : 0
+
+  triggers_replace = helm_release.rook_operator[0].metadata.revision
+
+  provisioner "local-exec" {
+    interpreter = ["bash", "-c"]
+    environment = local.environment
+    command     = <<-EOT
+      ${local.with_kubeconfig}
+      kubectl get crd --output name | grep -E '\.(ceph\.rook|csi\.ceph)\.io$' |
+        xargs kubectl wait --for=condition=Established --timeout=300s
+    EOT
+  }
 }
 
 # No `atomic`: a rollback is no way out of a failed change of a storage cluster.
@@ -261,6 +279,8 @@ resource "helm_release" "rook_cluster" {
   # Its hook waits until Ceph's monitors answer.
   timeout = 3000
   values  = [yamlencode(var.ceph.values)]
+
+  depends_on = [terraform_data.rook_crds]
 }
 
 # Gate C.

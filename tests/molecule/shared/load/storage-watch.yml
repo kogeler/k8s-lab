@@ -1,0 +1,17 @@
+---
+# Before every storage node of cluster `_c` is replaced; storage-rolled.yml judges it afterwards.
+- name: "Verify | load | storage | count the storage nodes while they roll"
+  ansible.builtin.command:
+    argv: [python3, "{{ harness_repo_root }}/tests/molecule/shared/files/storage_nodes.py", "{{ _c.kubeconfig }}", "{{ k8s_lab_artifacts_dir }}/storage-nodes.json"]
+  async: 14400
+  poll: 0
+  register: _verify_watch
+  changed_when: true
+  delegate_to: localhost
+
+- name: "Verify | load | storage | Ceph's clock"
+  ansible.builtin.command:
+    argv: [kubectl, --kubeconfig, "{{ _c.kubeconfig }}", -n, rook-ceph, exec, deploy/rook-ceph-tools, --, date, -u, +%FT%T]
+  register: _verify_roll_began
+  changed_when: false
+  delegate_to: localhost

@@ -18,6 +18,8 @@ path, web, api, store = *sys.argv[1:4], sys.argv[4] if len(sys.argv) > 4 else No
 TLS = ssl._create_unverified_context()
 state = {"confirmed": [], "requests": 0, "gaps": {}, "failures": {}, "answered": {}}
 last = {}
+# A client started later never writes the records of an earlier one again.
+base = int(time.time())
 
 
 def ask(name, url, method="GET"):
@@ -44,8 +46,8 @@ while True:
     state["requests"] += 1
     ask("web", web)
     ask("api", api)
-    if store and ask("store", f"{store}/{state['requests']}", "PUT"):
-        state["confirmed"].append(state["requests"])
+    if store and ask("store", f"{store}/{base + state['requests']}", "PUT"):
+        state["confirmed"].append(base + state["requests"])
     with open(path + ".new", "w", encoding="ascii") as handle:
         json.dump(state, handle)
     os.replace(path + ".new", path)

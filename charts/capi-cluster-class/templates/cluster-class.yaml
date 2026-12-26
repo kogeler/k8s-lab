@@ -62,7 +62,8 @@ spec:
     {{- include "capi-cluster-class.deletion" . | nindent 4 }}
     {{- include "capi-cluster-class.healthCheck" . | nindent 4 }}
   # One class per worker group, which the Cluster's topology refers to by name.
-  # They differ in the machine template; the bootstrap configuration is shared.
+  # They differ in the machine template; the bootstrap configuration is shared, but
+  # for the groups with a host disk.
   workers:
     machineDeployments:
       {{- range .Values.workerGroups }}
@@ -76,7 +77,7 @@ spec:
           templateRef:
             apiVersion: bootstrap.cluster.x-k8s.io/v1beta2
             kind: KubeadmConfigTemplate
-            name: {{ include "capi-cluster-class.templateName" (list $ "worker-boot") }}
+            name: {{ include "capi-cluster-class.templateName" (list $ (include "capi-cluster-class.bootKind" .)) }}
         {{- include "capi-cluster-class.deletion" $ | nindent 8 }}
         {{- if .hostDisk }}
         # The disk has one user at a time: the old machine goes before the new

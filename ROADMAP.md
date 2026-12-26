@@ -16,6 +16,8 @@ with a decision record if it changes the architecture.
   upgrade: not exercised yet for want of newer releases.
 - **LXD back on `6/stable`** in the reference values and the harness, once it has
   6.10.4 (canonical/lxd#19692).
+- **Backups of Ceph volumes off the host.** Three copies on one host survive a disk and a node, not
+  the host.
 - **Data in `backup_dir`** piles up: a retention that cannot delete the last good
   snapshot.
 - **The variable-contract check per entry point.** It merges the inputs of a

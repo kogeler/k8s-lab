@@ -38,6 +38,10 @@ management_cluster_worker_count: 2
 management_cluster_controlplane_flavor: "c2-m4"
 management_cluster_worker_flavor: "c2-m4"
 
+# Root disks of the nodes, in GiB.
+management_cluster_controlplane_disk_gib: 15
+management_cluster_worker_disk_gib: 15
+
 # Dual-stack networks as [IPv4, IPv6]; Calico's IP pools follow the pod CIDRs.
 management_cluster_pod_cidrs: ["10.244.0.0/16", "fd42:77:2::/56"]
 management_cluster_service_cidrs: ["10.96.0.0/16", "fd42:77:3::/112"]

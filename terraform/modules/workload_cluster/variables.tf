@@ -6,6 +6,9 @@ variable "management" {
     infrastructure_secret_name = string
     mgmt_kubeconfig_path       = string
     storage_pool_name          = string
+    node_disks_gib             = number
+    node_disks_media           = string
+    slow_disk_tuning           = bool
     vm_supported               = bool
     cluster_networks           = map(any)
   })
@@ -19,8 +22,9 @@ variable "cluster" {
     of the management side that no other cluster uses: the clusters do not reach each other, and
     `mgmt-1` reaches this one's API server only; it is fixed for the cluster's life. A worker group is a set of machines of one size; `host_disk`, the
     name of a block device in `lxd_disk_sources` of the LXD host, goes to the group's single virtual
-    machine (Ceph). `disk_gib` is a virtual
-    machine's root disk. CIDRs are [IPv4, IPv6].
+    machine (Ceph); `host_disk_media`, `ssd` or `hdd`, says what it is on, for a virtual machine cannot see it. `disk_gib` is a node's
+    root disk; all disks of all clusters, with one more node per group while it rolls, fit into the
+    host's node pool, or the plan is refused. CIDRs are [IPv4, IPv6].
   EOT
   type = object({
     name               = string
@@ -35,11 +39,12 @@ variable "cluster" {
       disk_gib   = optional(number, 20)
     }), {})
     worker_groups = optional(map(object({
-      count      = optional(number, 1)
-      cpu        = optional(number, 2)
-      memory_gib = optional(number, 4)
-      disk_gib   = optional(number, 20)
-      host_disk  = optional(string)
+      count           = optional(number, 1)
+      cpu             = optional(number, 2)
+      memory_gib      = optional(number, 4)
+      disk_gib        = optional(number, 20)
+      host_disk       = optional(string)
+      host_disk_media = optional(string, "ssd")
     })), { default = { count = 2 } })
     pod_cidrs     = list(string)
     service_cidrs = list(string)
@@ -87,8 +92,16 @@ variable "cluster" {
     error_message = "host_disk is a name of lxd_disk_sources (lower-case letters, digits, dashes), of a group with count = 1, on node_type virtual-machine."
   }
   validation {
+    condition     = alltrue([for g in var.cluster.worker_groups : contains(["ssd", "hdd"], g.host_disk_media)])
+    error_message = "host_disk_media is ssd or hdd."
+  }
+  validation {
     condition     = length(distinct([for g in var.cluster.worker_groups : g.host_disk if g.host_disk != null])) == length([for g in var.cluster.worker_groups : g.host_disk if g.host_disk != null])
     error_message = "Two worker groups name the same host_disk."
+  }
+  validation {
+    condition     = alltrue([for g in concat([var.cluster.control_plane], values(var.cluster.worker_groups)) : g.disk_gib >= 10 && floor(g.disk_gib) == g.disk_gib])
+    error_message = "disk_gib is a whole number, 10 or more: a node's image alone takes about 2 GiB, what runs on it comes on top."
   }
   # `try` turns a missing entry into false: `&&` does not short-circuit before
   # Terraform 1.12.

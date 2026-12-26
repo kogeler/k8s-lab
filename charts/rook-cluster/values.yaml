@@ -98,7 +98,15 @@ ceph-csi-drivers:
       nodePlugin: {priorityClassName: system-node-critical}
       controllerPlugin: {priorityClassName: system-cluster-critical}
   drivers:
-    rbd: {enabled: true, name: rook-ceph.rbd.csi.ceph.com}
+    rbd:
+      enabled: true
+      name: rook-ceph.rbd.csi.ceph.com
+      # It detaches the volumes of a node that goes, and the node waits for that. A change of the
+      # nodes' template drains every storage node at once: only the control plane has room then.
+      controllerPlugin:
+        replicas: 1
+        tolerations:
+          - {key: node-role.kubernetes.io/control-plane, operator: Exists, effect: NoSchedule}
     cephfs: {enabled: false}
     nfs: {enabled: false}
     nvmeof: {enabled: false}

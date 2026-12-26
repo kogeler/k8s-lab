@@ -27,6 +27,8 @@
       - _internal | reject('search', ':') | first is match(_c.network.ipv4_address | regex_replace('[0-9]+/.*$', '') | regex_escape)
       - _internal | select('search', ':') | first is match(_c.network.ipv6_address | regex_replace(':1/64$', '') | regex_escape)
       - item.status.capacity.memory | regex_replace('Ki$', '') | int <= _c.memory_gib * 1024 * 1024
+      # A root disk of its own, not the whole pool. The kubelet writes bytes, or Ki when they divide.
+      - (_disk | regex_replace('Ki$', '') | int) * (1024 if _disk is search('Ki$') else 1) <= _c.disk_gib * 1024 ** 3
       - item.spec.podCIDRs | reject('search', ':') | list | length == 1
       - item.spec.podCIDRs | select('search', ':') | list | length == 1
     fail_msg: >-
@@ -38,6 +40,7 @@
     label: "{{ item.metadata.name }}"
   vars:
     _internal: "{{ item.status.addresses | selectattr('type', 'eq', 'InternalIP') | map(attribute='address') | list }}"
+    _disk: "{{ item.status.capacity['ephemeral-storage'] | string }}"
 
 - name: "Verify | services | the default ServiceCIDR of the cluster | {{ _c.name }}"
   kubernetes.core.k8s_info:

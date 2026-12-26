@@ -7,21 +7,24 @@ provides the roles, charts and modules it uses, pinned to a release.
 
 ## The host
 
-- x86_64, Debian 13 or newer, or Ubuntu 22.04 or newer (role `host` checks
-  both), reachable over SSH by a user with sudo; swap off.
+- x86_64, Debian 13 or newer, or Ubuntu 22.04 or newer with kernel 5.19 or newer (on 22.04:
+  `linux-generic-hwe-22.04`); role `host` checks this. Reachable over SSH by a user with sudo; swap off.
 - Memory for every node of every cluster. A container uses what it needs, about
   1 GiB at rest, up to its limit (4 GiB by default); so does a virtual machine, which gives
   memory it frees back to the host within seconds (QEMU's free page reporting), though its page
   cache counts as used. Plan for the sum of the limits under load. `mgmt-1` (1 + 2) and one workload cluster of containers (3 + 2)
   fit in 16 GiB; a cluster of virtual machines with Ceph wants 60 GiB.
 - For virtual machines: `/dev/kvm`.
-- A dedicated block device for the LXD pool, a disk given as
-  `/dev/disk/by-id/…` or a logical volume: nothing mounted from it, no filesystem
-  signature (`wipefs -a` it once). LXD formats it with btrfs. Every node's root
-  disk lives on it: the local lab's 40 GiB hold `mgmt-1` and one workload
-  cluster of containers.
-- For Ceph: three or more block devices, one per storage node, each on a disk of its
-  own ([ceph.md](runbooks/ceph.md)).
+- An LVM volume group. Role `lxd` makes one thin pool in it for the root disks of all nodes
+  (`lxd_pool`); the group and its physical volumes stay yours, the role creates and extends neither. etcd of
+  every cluster is on the pool, so SSDs are better; on hard disks set `media: hdd` and expect slower
+  control planes; if etcd cannot keep up, `slow_disk_tuning: true` ([host-and-lxd.md](runbooks/host-and-lxd.md#the-node-pool)); a pool on two disks is a mirror with `type: raid1`.
+  `max_size_gib` must be free on each device the pool names (for a mirror on both), though the pool
+  starts smaller: it holds the sum of all node disks
+  ([how to count](runbooks/workload-clusters.md#disks)).
+- For Ceph: three or more logical volumes or disks, one per storage node, each on a disk of its
+  own. A linear volume pinned to its SSD, not a mirror: Ceph makes the copies (`lvcreate --size 500G
+  --name ceph-a <vg> /dev/disk/by-id/<ssd>`). It may be in the same volume group, on other disks than the node pool ([ceph.md](runbooks/ceph.md)).
 - An uplink interface to the external network, other than the interface of
   the default route: it becomes a port of the bridge `br-ext6` and loses its
   own addresses. Role `lxd` enables systemd-networkd and hands it the uplink:
@@ -65,11 +68,12 @@ With LXD and the external bridge in place, the roles leave both alone:
 |---|---|
 | `lxd_flow_control_snap`, `lxd_flow_control_bridge` | `false` |
 | `lxd_bridge_name` | your bridge: no address of the host on it, `MulticastSnooping=no`, the external network behind one of its ports |
-| `lxd_storage_source` | the pool's device, e.g. a logical volume `/dev/<vg>/<lv>` |
+| `lxd_pool` | your volume group, and which of its devices the node pool may use |
 | `lxd_disk_sources` | the devices for Ceph, if any: `{ceph-a: /dev/<vg>/<lv>, …}`; a worker group names one as its `host_disk` |
 
 LXD must be 6.10.4 or later: 6.10.2 and 6.10.3 create no node from CAPN's images,
-and the role refuses them. The snap's channel, its refreshes and the systemd-networkd
+and the role refuses them. It must use the host's LVM: `snap set lxd lvm.external=true`, then
+`systemctl reload snap.lxd.daemon`, which restarts no instance. The snap's channel, its refreshes and the systemd-networkd
 files stay yours. Of the daemon's settings the role changes one: a listener on a
 single address becomes one on every address, on the same port. Before you refresh
 the snap, run `make test-substrate-prepared` with the same release (the scenario's
@@ -92,7 +96,8 @@ chart repositories: `docs.tigera.io`, `metallb.github.io`, `helm.cilium.io`,
 ## The consumer repository
 
 [`examples/example-a`](../examples/example-a/README.md) is one, complete: `mgmt-1` in containers, a
-workload cluster of virtual machines with Calico and Ceph on four SSDs. Copy the directory and
+workload cluster of virtual machines with Calico and Ceph; one volume group on six disks, two for the
+node pool and four for Ceph. Copy the directory and
 follow its README: which values are the host's, and which lines take the roles, charts and modules
 from a release of this repository instead of the checkout the example is in.
 
@@ -125,7 +130,7 @@ here in full on the documentation site:
 
 **The variables.** Every common variable is required and is described in the
 [variable contract](variable-contract.md); three role inputs describe the host:
-`lxd_uplink_interface`, `lxd_storage_source` and
+`lxd_uplink_interface`, `lxd_pool` and
 `management_cluster_metallb_vip_range_v6`. The reference values below are the
 local lab's, in
 [`tests/playbooks/group_vars/all.yml`](../tests/playbooks/group_vars/all.yml):

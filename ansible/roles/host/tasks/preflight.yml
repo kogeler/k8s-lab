@@ -12,6 +12,15 @@
       {{ ansible_facts['distribution'] }} {{ ansible_facts['distribution_version'] }}
       on {{ ansible_facts['architecture'] }}.
 
+# Older kernels cannot stack overlayfs, containerd's layers, on the id-mapped
+# file system of an unprivileged container.
+- name: "host | preflight | the kernel runs containerd in an unprivileged container"
+  ansible.builtin.assert:
+    that: ansible_facts['kernel'] is version('5.19', '>=')
+    fail_msg: >-
+      Kernel {{ ansible_facts['kernel'] }} is older than 5.19. Ubuntu 22.04 has a newer one in
+      linux-generic-hwe-22.04.
+
 - name: "host | preflight | read active swap"
   ansible.builtin.slurp:
     src: /proc/swaps

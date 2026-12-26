@@ -1,0 +1,47 @@
+---
+# After it: they went one at a time, and so did their OSDs.
+- name: "Verify | load | storage | stop counting"
+  ansible.builtin.file:
+    path: "{{ k8s_lab_artifacts_dir }}/storage-nodes.json.run"
+    state: absent
+  delegate_to: localhost
+
+- name: "Verify | load | storage | all four were replaced, never more than one was missing"
+  ansible.builtin.assert:
+    that:
+      - _counted.fewest_ready >= 3
+      # Four machines went, four came.
+      - _counted.nodes_seen | length == 8
+    fail_msg: "storage nodes: {{ _counted | to_json }}"
+    success_msg: "storage nodes: {{ _counted | to_json }}"
+  vars:
+    _counted: "{{ lookup('ansible.builtin.file', k8s_lab_artifacts_dir ~ '/storage-nodes.json') | from_json }}"
+
+# A node may be Ready long before its OSD is up.
+- name: "Verify | load | storage | never were two OSDs down"
+  ansible.builtin.shell:
+    executable: /bin/bash
+    cmd: |
+      set -euo pipefail
+      kubectl --kubeconfig {{ _c.kubeconfig }} -n rook-ceph exec deploy/rook-ceph-tools -- ceph log last 10000 info cluster |
+        awk -v since={{ _verify_roll_began.stdout }} '$1 >= since && /osds? down/ { seen = 1; print } END { exit !seen }'
+  register: _verify_roll_osds
+  changed_when: false
+  failed_when: _verify_roll_osds.rc != 0 or _verify_roll_osds.stdout is search('[2-9] osds down')
+  delegate_to: localhost
+
+# Once is the move to the new node. A second start, Rook's, may meet the next node's drain.
+- name: "Verify | load | storage | every OSD was started once"
+  kubernetes.core.k8s_info:
+    kubeconfig: "{{ _c.kubeconfig }}"
+    api_version: apps/v1
+    kind: ReplicaSet
+    namespace: rook-ceph
+    label_selectors: [app=rook-ceph-osd]
+  register: _verify_osd_starts
+  failed_when: >-
+    _verify_osd_starts.resources | selectattr('metadata.creationTimestamp', '>=', _verify_roll_began.stdout)
+    | map(attribute='metadata.labels.ceph-osd-id') | sort != ['0', '1', '2', '3']
+  delegate_to: localhost
+  vars:
+    ansible_python_interpreter: "{{ ansible_playbook_python }}"

@@ -73,6 +73,9 @@
           infrastructure_secret_name: "{{ k8s_lab_infrastructure_secret_name }}"
           mgmt_kubeconfig_path: "{{ _mgmt_kubeconfig }}"
           storage_pool_name: "{{ k8s_lab_storage_pool_name }}"
+          node_disks_gib: "{{ lxd_pool.max_size_gib - 20 }}"
+          node_disks_media: ssd
+          slow_disk_tuning: false
           cluster_networks: "{{ k8s_lab_cluster_networks }}"
           vm_supported: "{{ _handoff.vm_supported }}"
 

@@ -15,6 +15,18 @@
 
     - name: "Verify | reboot | the host"
       ansible.builtin.include_tasks: tasks/reboot.yml
+      vars: {_power_cut: false}
+
+    - name: "Verify | reboot | the client again"
+      ansible.builtin.include_tasks: ../shared/load/probe.yml
+
+    # The kernel writes its page cache out after half a minute at the latest.
+    - name: "Verify | reboot | the client writes for a while"
+      ansible.builtin.pause: {seconds: 40}
+
+    - name: "Verify | reboot | a power cut"
+      ansible.builtin.include_tasks: tasks/reboot.yml
+      vars: {_power_cut: true}
 
     - name: "Verify | reboot | destroy"
       ansible.builtin.include_tasks: ../shared/tasks/destroy.yml
