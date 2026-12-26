@@ -57,10 +57,13 @@ COLLECTIONS_LOCK := $(ANSIBLE_DIR)/requirements.lock.yml
 
 .PHONY: deps
 deps: ## Install the locked Ansible collections and the Helm chart dependencies
-	# Installed collections of the locked versions need no server; the servers answer 503 now and then.
+	# Collections of the locked versions that are installed need no server. The servers answer 503 now
+	# and then, Galaxy for hours: then the same versions come from the repositories they are built from.
 	retry() { "$$@" || { sleep 15; "$$@"; } || { sleep 45; "$$@"; }; }
-	retry $(ANSIBLE_GALAXY) collection install --no-deps \
-		-r $(COLLECTIONS_LOCK) -p $(ANSIBLE_COLLECTIONS_DIR)
+	install() { $(ANSIBLE_GALAXY) collection install --no-deps -r $$1 -p $(ANSIBLE_COLLECTIONS_DIR); }
+	from_git=$(REPO_ROOT)/.cache/collections-from-git.yml; mkdir -p $(REPO_ROOT)/.cache
+	sed -E 's|name: (.*)|name: https://github.com/ansible-collections/\1.git\n    type: git|; s|_v1\.git|.git|' $(COLLECTIONS_LOCK) > $$from_git
+	install $(COLLECTIONS_LOCK) || retry install $$from_git
 	for c in $(REPO_ROOT)/charts/*/; do
 	  if grep -q '^dependencies:' $$c/Chart.yaml; then retry $(HELM) dependency update $$c; fi
 	done
