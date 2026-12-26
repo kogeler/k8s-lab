@@ -55,6 +55,7 @@ Every version the project pins, read from the file that pins it. Binaries the ho
 | collection `kubernetes.core` | `6.6.0` | `ansible/requirements.lock.yml` |
 | harness VM box `debian/trixie64` | `13.20260519.1` | `tests/vagrant/debian13/Vagrantfile` |
 | GitHub Actions runner | `ubuntu-26.04` | `.github/workflows/` |
+| action `actions/cache` | `v6.1.0 (55cc8345863c)` | `.github/workflows/` |
 | action `actions/checkout` | `v7.0.1 (3d3c42e5aac5)` | `.github/workflows/` |
 | action `actions/deploy-pages` | `v5.0.1 (368f82528645)` | `.github/workflows/` |
 | action `actions/upload-artifact` | `v7.0.2 (cf430e030ddb)` | `.github/workflows/` |
