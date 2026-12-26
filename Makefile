@@ -57,10 +57,12 @@ COLLECTIONS_LOCK := $(ANSIBLE_DIR)/requirements.lock.yml
 
 .PHONY: deps
 deps: ## Install the locked Ansible collections and the Helm chart dependencies
-	$(ANSIBLE_GALAXY) collection install --force --no-deps \
+	# Installed collections of the locked versions need no server; the servers answer 503 now and then.
+	retry() { "$$@" || { sleep 15; "$$@"; } || { sleep 45; "$$@"; }; }
+	retry $(ANSIBLE_GALAXY) collection install --no-deps \
 		-r $(COLLECTIONS_LOCK) -p $(ANSIBLE_COLLECTIONS_DIR)
 	for c in $(REPO_ROOT)/charts/*/; do
-	  if grep -q '^dependencies:' $$c/Chart.yaml; then $(HELM) dependency update $$c; fi
+	  if grep -q '^dependencies:' $$c/Chart.yaml; then retry $(HELM) dependency update $$c; fi
 	done
 
 .PHONY: deps-upgrade

@@ -110,6 +110,12 @@ jobs:
           terraform_version: ${{ steps.tools.outputs.terraform }}
           terraform_wrapper: false
 
+      - name: Collections of the lock file
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
+        with:
+          path: ansible/collections
+          key: collections-${{ hashFiles('ansible/requirements.lock.yml') }}
+
       - name: Dependencies (collections, chart dependencies)
         run: uv run --no-sync make deps
 
