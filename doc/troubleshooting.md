@@ -23,13 +23,24 @@ registries in its `restricted.registries`; CAPN asks for
 Role `lxd` creates both; re-run the playbook. A registry named `capn` with
 another URL is set back to CAPN's.
 
-### Storage pool: the role refuses the device
+### Node pool: `REFUSED: …` from role `lxd`
 
-**Cause.** `lxd_storage_source` must be a block device with nothing mounted
-from it and no filesystem signature on the first run; afterwards the pool
-keeps the device for its whole life. **Fix.** `wipefs -a <device>` (host) on
-a new device; for an existing pool, set `lxd_storage_source` back to the
-device it was created on.
+**Cause.** `lxd_pool` asks for something the host does not have (a volume group, a device in it,
+room for `max_size_gib`), for what a live pool cannot change, or a volume of that name is somebody
+else's. Nothing was changed. **Fix.** The message names the value; what a live pool allows is in
+[host-and-lxd.md](runbooks/host-and-lxd.md#the-node-pool).
+
+### `terraform plan`: "the node pool has … GiB for all clusters"
+
+**Cause.** The disks of this cluster, one more per group while it rolls included, do not fit next to
+those of the other clusters. **Fix.** Smaller or fewer disks, or a larger `lxd_pool.max_size_gib`
+([workload-clusters.md](runbooks/workload-clusters.md#disks)).
+
+### A node has `DiskPressure`, its disk is full
+
+**Cause.** Images, logs or `emptyDir` volumes filled the node's own disk (`disk_gib`); other
+clusters do not notice. **Fix.** Delete what fills it, or set a larger `disk_gib`: the group
+rolls. **Check** (host): `k8s-lab-pool status`.
 
 ### "Refusing to bootstrap over a live cluster"
 
@@ -51,17 +62,59 @@ Kubernetes patch releases. **Check.**
 **Fix.** Pick a published version
 ([upgrade-kubernetes.md](runbooks/upgrade-kubernetes.md)).
 
+### A Machine never gets an instance: "LVM volume already exists"
+
+**Symptom.** After the host went down while a node was being created, CAPN's log repeats
+`Failed creating instance from image: LVM volume already exists "<project>_<node>"`. **Cause.** LXD had
+made the node's volume but not yet recorded it, and does not know it any more. Cluster API gives the
+Machine up 30 minutes after its creation and makes another one, under another name; what stays is the
+volume. **Check** (host): volumes of nodes that LXD does not know. Run it while no node is being
+created, a new one is on this list for a moment.
+
+```bash
+comm -23 \
+  <(sudo lvs --noheadings -o lv_name <vg> | tr -d ' ' | grep -E '^(containers|virtual-machines)_' | sed 's/\.block$//' | sort -u) \
+  <(sudo lxc query '/1.0/instances?all-projects=true&recursion=1' | python3 -c '
+import json, sys
+for i in json.load(sys.stdin):
+    kind = "containers" if i["type"] == "container" else "virtual-machines"
+    print("_".join([kind] + [i[k].replace("-", "--") for k in ("project", "name")]))' | sort)
+```
+
+**Fix.** Once the Machine is replaced, `sudo lvremove <vg>/<name>`, for a virtual machine
+`<vg>/<name>.block` too.
+
+### Machines stay `Provisioning`: "Untrusted file tree contains device node"
+
+**Symptom.** No node instance appears; CAPN's log repeats `Failed creating instance
+from image: Untrusted file tree contains device node …`. **Cause.** LXD 6.10.2 and
+6.10.3 take the overlay whiteouts in CAPN's container images for device nodes
+(canonical/lxd#19692). Role `lxd` refuses these releases, but a snap refreshed later
+is not checked before the next run. **Fix.** LXD 6.10.4 or later:
+`snap refresh lxd --channel=<channel that has it>` (`snap info lxd`). Running nodes are
+not affected, new ones are.
+
 ### A node never joins: "Dependency failed for kubelet.service"
 
 **Symptom.** The Machine stays `Provisioning`; in the node
 (`lxc exec --project capi-lab <node> -- systemctl status kubelet`) the kubelet
 did not start because `k8s-lab-ext-reply.service` failed. **Cause.** The node
-could not load its `eth1` reply marks, and the kubelet requires them;
+could not load its `eth1` rules, and the kubelet requires them;
 `journalctl -u k8s-lab-ext-reply` names the reason: the image has no
 `ip6tables-nft-restore`, or the host has not loaded `nft_compat`,
-`xt_connmark`, `xt_mark`. **Fix.** An image with `ip6tables-nft` (CAPN's have
+`xt_connmark`, `xt_mark`, `xt_conntrack`. **Fix.** An image with `ip6tables-nft` (CAPN's have
 it), or the modules on the host (role `host` loads them persistently); then
 delete the Machine or let Cluster API replace it.
+
+### A new cluster's API never answers, its first control-plane node runs
+
+**Symptom.** The cluster root waits at `[4/4] /livez`; kubeadm has finished in the node.
+**Cause.** CAPN writes the first address it sees of a new node into the load balancer;
+if that was the one of `eth1` (a router advertisement in the first milliseconds of the
+node's life, before DHCP answered), the load balancer talks to a closed port. **Check.**
+`lxc exec --project capi-lab <cluster>-…-lb -- grep 'server ' /etc/haproxy/haproxy.cfg`
+shows an address of the external prefix. **Fix.** Delete the Machine; its replacement is
+registered anew.
 
 ### A node has no global address on `eth1`
 
@@ -101,16 +154,45 @@ minute). **Fix.** Both drivers wait with a server-side dry run of an
 `IPAddressPool` that must reach the webhook; if it never answers, read the
 controller's logs in `metallb-system`.
 
+### Pods of other nodes do not answer for a while after `networkctl reconfigure eth0`
+
+Configuring `eth0` again takes its IPv4 address away for a moment, and the kernel drops the CNI's
+IPv4 routes with it; so does a restart of systemd-networkd in a virtual machine. Calico
+sets them again within 90 seconds, Cilium in one to three minutes, later the more nodes there are
+(`ip route` on the node). IPv6 routes stay. Nothing in a
+node does this by itself.
+
 ### Gate B fails
 
-**Cause.** Pods on two workers cannot reach each other over IPv4 or IPv6, or
-Calico did not finish rolling out at the chart's version (the gate's first
-step waits for it). **Check** (workload kubeconfig):
+**Cause.** Pods on two workers cannot reach each other over IPv4 or IPv6, or not
+only on the port the NetworkPolicy allows. That the CNI has rolled out is the test
+of `cni-calico-config` or `cni-cilium`, which runs before. **Check** (workload kubeconfig):
 `kubectl -n calico-system logs ds/calico-node --tail=200`,
 `kubectl get installation default -o jsonpath='{.status.calicoVersion}'`,
 `kubectl get tigerastatus`, `kubectl get pods -A -o wide | grep -v Running`;
 on the host `lxc info --project capi-lab <node> --show-log`. Missing kernel
 modules (`vxlan`, `nf_tables`) and AppArmor denials show there.
+
+With direct routes (`pod_routing`, the default) Pod addresses cross the cluster's bridge.
+`ip route get <address of a Pod>` on another node must name its node's address
+and `eth0`; if it does and nothing arrives, the host's firewall drops frames of
+that bridge ([architecture](architecture.md#network)). "translates Pod
+addresses" in the gate's message: a NAT rule of the host applies to traffic
+inside the bridge; limit it to other output interfaces, as LXD's own rule is.
+
+### A node cannot reach another cluster, `mgmt-1` or LXD's API
+
+**Cause.** Intended: the internal networks are isolated
+([0019](decisions/0019-one-network-per-cluster.md)). Only `mgmt-1` reaches a
+workload cluster, on TCP 6443. **Check.** `lxc network acl show <network>` on the
+host. **Fix.** Publish what another cluster needs as a Service with a VIP; it is
+reached through `eth1`'s segment.
+
+### "network … belongs to cluster …"
+
+**Cause.** `cluster.network` names the network of another cluster. **Fix.** Take
+one no cluster uses, or add one to `k8s_lab_cluster_networks` and run the
+playbook ([workload-clusters.md](runbooks/workload-clusters.md)).
 
 ### Gate A fails: "no address assigned yet"
 
@@ -130,15 +212,16 @@ forwarded traffic; the pool is outside the prefix the router advertises.
 `kubectl -n metallb-system get l2advertisement -o yaml` (interfaces `[eth1]`);
 in the announcing node `tcpdump -ni eth1 'icmp6 and (ip6[40] == 135 or ip6[40] == 136)'`
 (neighbor solicitations and advertisements for the VIP),
-`ip -6 rule` (the `fwmark 0x100/0x100 lookup 4200` rule), `ip -6 route show table 4200`;
+`ip -6 rule` (`fwmark 0x1000/0x1000 lookup 4200` for the replies, `oif eth1 lookup
+4200` for MetalLB's neighbor advertisements), `ip -6 route show table 4200`;
 on the host the forward chains of every nftables table. **Fix.** As found;
 the host firewall's requirements are in [architecture](architecture.md#network).
 
-### A NodePort answers nowhere after the external prefix changed
+### A port of a node does not answer on its external address
 
-**Cause.** Only `kubeadm init` writes kube-proxy's ConfigMap, so
-`nodePortAddresses` still holds the old prefix. **Fix.** The kube-proxy step
-of [change-external-prefix.md](runbooks/change-external-prefix.md).
+**Cause.** None: `eth1` serves VIPs and NodePorts only, everything else a node
+listens on answers on `eth0` ([architecture](architecture.md#network)). A daemon
+that must be reached from outside gets a Service.
 
 ## Terraform
 
@@ -149,26 +232,18 @@ namespace in the two roots' `terraform.tfvars` differs, or Cluster API has not
 written the cluster's kubeconfig Secret yet. **Fix.** Apply the cluster root
 first and keep `name` and `namespace` equal in both roots.
 
-### Add-on root wants to create releases that exist: "cannot re-use a name that is still in use"
+### Add-on root: "The API server … does not answer"
 
-**Symptom.** The plan reports `helm_release.… has been deleted` and wants to
-create `cni_calico`, `cni_calico_config`, `metallb` and `metallb_config`
-although the cluster runs them; `terraform state list` no longer shows them.
-**Cause.** The root was refreshed — by an applied plan or `apply
--refresh-only` — while the cluster's API did not answer (a stopped load
-balancer, a host out of memory). The Helm provider reads a release it cannot
-reach as deleted. A plan made while the API is down shows this before anything
-is lost: do not apply it. **Fix.** When the API answers again, import the
-releases, then apply (the releases change nothing, the checks run again):
+**Cause.** The plan stops on purpose: the Helm provider takes a release of a cluster
+it cannot reach for deleted. **Fix.** Repair the cluster's API
+([repair-cluster.md](runbooks/repair-cluster.md#control-plane)). To remove a cluster
+whose API is gone, destroy its cluster root and delete the add-on root's state.
 
-```sh
-terraform -chdir=<root>/addons import module.workload_addons.helm_release.cni_calico tigera-operator/cni-calico
-terraform -chdir=<root>/addons import module.workload_addons.helm_release.cni_calico_config tigera-operator/cni-calico-config
-terraform -chdir=<root>/addons import module.workload_addons.helm_release.metallb metallb-system/metallb
-terraform -chdir=<root>/addons import module.workload_addons.helm_release.metallb_config metallb-system/metallb-config
-terraform -chdir=<root>/addons apply
-terraform -chdir=<root>/addons plan -detailed-exitcode
-```
+### Cluster root: "FAIL: …" from the upgrade gate
+
+**Cause.** The cluster is not in a state to be changed, or did not come through the
+change; the message says which finding. **Fix.**
+[repair-cluster.md](runbooks/repair-cluster.md). There is no way around the gate.
 
 ### Add-on destroy: "Unable to uninstall Helm release cni-calico-config: … context deadline exceeded"
 

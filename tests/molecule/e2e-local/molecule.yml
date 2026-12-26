@@ -1,5 +1,0 @@
----
-# The whole flow on the local VM: management.yml, the workload cluster through
-# the Terraform fixture, a second run that must change nothing, verify (with
-# the re-run and ownership checks). Everything else comes from
-# .config/molecule/config.yml.

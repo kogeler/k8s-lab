@@ -42,6 +42,35 @@ data "kubernetes_secret_v1" "kubeconfig" {
   }
 }
 
+# The Helm provider takes a release of a cluster it cannot reach for deleted and
+# drops it from the state. Everything the root's provider is configured from
+# passes through this check, so an API that does not answer stops the plan.
+data "external" "api" {
+  program = ["python3", "-c", <<-EOT
+    import json, ssl, sys, time, urllib.error, urllib.request
+    url = json.load(sys.stdin)["url"]
+    # Any HTTP status, 401 included, means the API server answers.
+    tls = ssl._create_unverified_context()
+    for _ in range(6):
+        try:
+            urllib.request.urlopen(url + "/readyz", timeout=10, context=tls)
+        except urllib.error.HTTPError as error:
+            if error.code < 500:
+                break
+            last = error
+        except OSError as error:
+            last = error
+        else:
+            break
+        time.sleep(5)
+    else:
+        sys.exit(f"The API server {url} does not answer ({last}): repair the cluster first (doc/runbooks/repair-cluster.md); nothing was planned.")
+    print(json.dumps({"url": url}))
+  EOT
+  ]
+  query = { url = local.server }
+}
+
 locals {
   cluster = data.kubernetes_resources.cluster.objects[0]
   server  = "https://${var.api_host}:${local.cluster.metadata.annotations["k8s-lab.io/api-proxy-port"]}"

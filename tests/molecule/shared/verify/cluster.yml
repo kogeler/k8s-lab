@@ -1,0 +1,16 @@
+---
+# Everything a healthy workload cluster `_name` shows from outside.
+- name: "Verify | describe | {{ _name }}"
+  ansible.builtin.include_tasks: ../tasks/describe.yml
+
+- name: "Verify | no change in a second plan of either root | {{ _name }}"
+  ansible.builtin.command:
+    argv: "{{ ['terraform', '-chdir=' ~ _roots ~ '/' ~ item, 'plan', '-detailed-exitcode'] + _c.args[item] }}"
+  environment: "{{ _c.env }}"
+  changed_when: false
+  loop: [cluster, addons]
+  delegate_to: localhost
+
+- name: "Verify | from inside and outside | {{ _name }}"
+  ansible.builtin.include_tasks: "{{ item }}.yml"
+  loop: [nodes, routes, paths, external-probe, external-pods, gates]

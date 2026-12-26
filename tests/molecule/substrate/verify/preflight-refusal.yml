@@ -1,0 +1,27 @@
+---
+# The lxd role's preflight with `_refusal.vars` must stop with `_refusal.message`.
+- name: "Verify | substrate | lxd | refusal | {{ _refusal.what }}"
+  become: true
+  block:
+    - name: "Verify | substrate | lxd | refusal | run the preflight"
+      ansible.builtin.include_role:
+        name: lxd
+        tasks_from: preflight
+      vars:
+        lxd_bridge_name: "{{ _refusal.vars.lxd_bridge_name | default(_verify_lxd_names.bridge) }}"
+        lxd_network_name: "{{ _refusal.vars.lxd_network_name | default(_verify_lxd_names.network) }}"
+        lxd_network_ipv4_address: "{{ _refusal.vars.lxd_network_ipv4_address | default(k8s_lab_internal_ipv4_address) }}"
+        lxd_cluster_networks: "{{ _refusal.vars.lxd_cluster_networks | default(k8s_lab_cluster_networks) }}"
+        lxd_pool: "{{ _refusal.vars.lxd_pool | default(_verify_lxd_names.pool) }}"
+        _lxd_minimum_version: "{{ _refusal.vars._lxd_minimum_version | default('6.10') }}"
+
+    - name: "Verify | substrate | lxd | refusal | it should have refused"
+      ansible.builtin.fail:
+        msg: "the preflight accepted {{ _refusal.what }}"
+  rescue:
+    - name: "Verify | substrate | lxd | refusal | it named the cause"
+      ansible.builtin.assert:
+        # A loop has its messages in the results.
+        that: ansible_failed_result | to_json is search(_refusal.message)
+        fail_msg: "unexpected: {{ ansible_failed_result }}"
+        quiet: true

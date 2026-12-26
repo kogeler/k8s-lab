@@ -1,14 +1,15 @@
 apiVersion: v2
 name: capi-cluster-class
 description: |
-  The ClusterClass of one cluster and its five templates for CAPN's unprivileged
-  kubeadm path: LXCClusterTemplate, KubeadmControlPlaneTemplate, KubeadmConfigTemplate
-  and the control-plane and worker LXCMachineTemplates.
+  The ClusterClass of one cluster and its templates for CAPN's kubeadm path on
+  unprivileged containers or virtual machines: LXCClusterTemplate,
+  KubeadmControlPlaneTemplate, KubeadmConfigTemplate, and an LXCMachineTemplate for
+  the control plane and for each worker group.
 type: application
 
 # Object names do not depend on this version: templates are named after a hash of
 # their content (templates/_helpers.tpl).
-version: 2.0.0
+version: 3.0.0
 
 # The CAPN provider the chart is tested against.
 appVersion: "0.9.1"

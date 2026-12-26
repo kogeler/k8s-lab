@@ -1,32 +1,9 @@
 ---
-# `helm test` has no module; the test Pods are removed on success, so the
-# command changes nothing.
-- name: "management-cluster | gates | helm test"
+# The gate after a change, on every run: Cluster API has converged on the
+# current templates, every node runs the target version, the platform is healthy
+# (after an upgrade: as recorded before it), the add-ons' own gates pass. The
+# command reads and runs `helm test`, whose Pods go away on success.
+- name: "management-cluster | gates | converged, healthy, every gate"
   ansible.builtin.command:
-    argv:
-      - helm
-      - test
-      - "{{ item.release }}"
-      - --namespace
-      - "{{ item.namespace }}"
-      - --kubeconfig
-      - "{{ item.kubeconfig }}"
-      - --logs
-      - --timeout
-      - "{{ item.timeout }}"
+    argv: "{{ [ansible_playbook_python, _management_cluster_upgrade_tool, 'after'] + _management_cluster_upgrade_arguments }}"
   changed_when: false
-  loop:
-    - release: "{{ management_cluster_name }}"
-      namespace: "{{ management_cluster_namespace }}"
-      kubeconfig: "{{ management_cluster_kubeconfig }}"
-      timeout: "{{ management_cluster_cluster_test_timeout }}"
-    - release: cni-calico-config
-      namespace: "{{ _management_cluster_calico_namespace }}"
-      kubeconfig: "{{ _management_cluster_kubeconfig_runner }}"
-      timeout: "{{ management_cluster_gates_timeout }}"
-    - release: metallb-config
-      namespace: "{{ _management_cluster_metallb_namespace }}"
-      kubeconfig: "{{ _management_cluster_kubeconfig_runner }}"
-      timeout: "{{ management_cluster_gates_timeout }}"
-  loop_control:
-    label: "{{ item.release }}"

@@ -1,0 +1,114 @@
+---
+# The clusters do not reach each other: each has an LXD network of its own, and
+# only the API server of the workload cluster answers mgmt-1.
+- name: "Verify | isolation | read the instances"
+  ansible.builtin.uri:
+    url: "http://localhost/1.0/instances?project={{ k8s_lab_project_name }}&recursion=2"
+    unix_socket: /var/snap/lxd/common/lxd/unix.socket
+  register: _verify_isolation_instances
+  become: true
+
+- name: "Verify | isolation | every instance is on its cluster's network and on no other"
+  ansible.builtin.assert:
+    that:
+      - item.expanded_devices.eth0.parent == _network
+      - item.expanded_devices.values() | selectattr('type', 'eq', 'nic') | map(attribute='parent') | difference([_network, lxd_bridge_name | default('br-ext6')]) == []
+    fail_msg: "{{ item.name }}: {{ item.expanded_devices }}"
+    quiet: true
+  loop: "{{ _verify_isolation_instances.json.metadata }}"
+  loop_control:
+    label: "{{ item.name }}"
+  vars:
+    _network: >-
+      {{ 'capi-default' if item.name is match('^lab-small-') else 'capi-second' if item.name is match('^lab-second-') else k8s_lab_internal_network_name }}
+
+# The host as a node meets it: the bridges' gateways, the router's link-local
+# address, the host's own. LXD's API and sshd listen on all of them.
+- name: "Verify | isolation | the host's addresses and LXD's port"
+  ansible.builtin.command:
+    argv: [python3, -c, "{{ _addresses }}", "{{ _c.cluster.network }}"]
+  register: _verify_isolation_host
+  changed_when: false
+  vars:
+    _addresses: |-
+      import json, subprocess, sys
+      links = json.loads(subprocess.run(["ip", "-j", "address", "show"], capture_output=True, text=True, check=True).stdout)
+      found = [a["local"] for l in links for a in l.get("addr_info", []) if a["scope"] == "global" and l["ifname"] != "k8slab-offlink"]
+      found += [a["local"] + "%eth0" for l in links if l["ifname"] == sys.argv[1] for a in l["addr_info"] if a["scope"] == "link"]
+      print(json.dumps(found))
+
+- name: "Verify | isolation | LXD's listener"
+  ansible.builtin.uri:
+    url: http://localhost/1.0
+    unix_socket: /var/snap/lxd/common/lxd/unix.socket
+  register: _verify_isolation_lxd
+  become: true
+
+# <address> <port or ping> <open or closed>, asked from inside a node.
+- name: "Verify | isolation | what a node reaches"
+  ansible.builtin.command:
+    argv: [/snap/bin/lxc, exec, --project, "{{ k8s_lab_project_name }}", "{{ item.from }}", --, bash, -c, "{{ _script }}"]
+  register: _verify_isolation_paths
+  changed_when: false
+  failed_when: _verify_isolation_paths.rc != 0 or 'WRONG' in _verify_isolation_paths.stdout
+    or _verify_isolation_paths.stdout_lines | select('search', '^[0-9.]+ .* open as expected') | list == []
+    or _verify_isolation_paths.stdout_lines | select('search', '^f[cd].* open as expected') | list == []
+    or _verify_isolation_paths.stdout_lines | select('search', 'closed as expected') | list == []
+  loop:
+    - {what: "mgmt-1 to the workload cluster", from: "{{ _mgmt_node.name }}", targets: "{{ _into_workload }}"}
+    - {what: "a workload cluster to mgmt-1, the other one, the host and its own nodes", from: "{{ _workload_node.name }}", targets: "{{ _from_workload }}"}
+  loop_control:
+    label: "{{ item.what }}"
+  become: true
+  vars:
+    _all: "{{ _verify_isolation_instances.json.metadata }}"
+    _workload: "{{ _all | selectattr('name', 'match', '^lab-small-') | list }}"
+    _management: "{{ _all | selectattr('name', 'match', '^' ~ k8s_lab_management_cluster_name ~ '-') | list }}"
+    _other: "{{ _all | selectattr('name', 'match', '^lab-second-') | list }}"
+    _other_lb: "{{ _other | selectattr('name', 'search', '-lb$') | first }}"
+    _other_node: "{{ _other | rejectattr('name', 'search', '-lb$') | first }}"
+    _workload_lb: "{{ _workload | selectattr('name', 'search', '-lb$') | first }}"
+    _management_lb: "{{ _management | selectattr('name', 'search', '-lb$') | first }}"
+    _workload_nodes: "{{ _workload | rejectattr('name', 'search', '-lb$') | list }}"
+    _workload_node: "{{ _workload_nodes | first }}"
+    _mgmt_node: "{{ _management | rejectattr('name', 'search', '-lb$') | first }}"
+    _lxd_port: "{{ _verify_isolation_lxd.json.metadata.config['core.https_address'].split(':') | last }}"
+    _host: "{{ _verify_isolation_host.stdout | from_json }}"
+    _into_workload: >-
+      {% for a in _workload_lb.state.network.eth0.addresses if a.scope == 'global' %}{{ a.address }} 6443 open {{ a.address }} ping closed {% endfor
+      %}{% for a in _workload_node.state.network.eth0.addresses if a.scope == 'global' %}{{ a.address }} 10250 closed {{ a.address }} ping closed {% endfor
+      %}{{ k8s_lab_internal_ipv4_address | split('/') | first }} {{ _lxd_port }} open {% for a in _mgmt_node.state.network.eth0.addresses if a.scope == 'global' %}{{ a.address }} ping open {% endfor %}
+    _from_workload: >-
+      {% for i in [_management_lb, _mgmt_node, _other_lb, _other_node] %}{% for a in i.state.network.eth0.addresses if a.scope == 'global'
+      %}{{ a.address }} 6443 closed {{ a.address }} 10250 closed {{ a.address }} ping closed {% endfor %}{% endfor
+      %}{% for a in _host %}{{ a }} {{ _lxd_port }} closed {{ a }} 22 closed {% endfor
+      %}{% for a in _workload_nodes[1].state.network.eth0.addresses if a.scope == 'global' %}{{ a.address }} 10250 open {{ a.address }} ping open {% endfor
+      %}{% for a in _workload_nodes[1].state.network.eth0.addresses if a.scope == 'link' %}{{ a.address }}%eth0 ping open {% endfor
+      %}{{ k8s_lab_cluster_networks[_c.cluster.network].ipv4_address | split('/') | first }} 53 open
+    _script: >-
+      set -- {{ item.targets | trim }};
+      while [ $# -ge 3 ]; do
+      if [ "$2" = ping ]; then timeout 3 ping -c1 -W2 "$1" >/dev/null 2>&1 && got=open || got=closed;
+      else timeout 3 bash -c "exec 3<>/dev/tcp/$1/$2" 2>/dev/null && got=open || got=closed; fi;
+      if [ $got = "$3" ]; then echo "$1 $2 $got as expected"; else echo "WRONG $1 $2 is $got"; fi; shift 3; done
+
+# The gate refuses both before anything changes.
+- name: "Verify | isolation | no second cluster on a network, no move to another"
+  ansible.builtin.command:
+    argv: ["{{ ansible_playbook_python }}", "{{ harness_repo_root }}/tools/cluster_upgrade.py", before, "--cluster={{ item.cluster }}",
+           "--network={{ item.network }}", "--namespace={{ _capi_namespace }}", "--mgmt-kubeconfig={{ _mgmt_kubeconfig }}",
+           --api-host=127.0.0.1, "--target-version={{ _c.version }}", "--node-type={{ 'container' }}",
+           "--cni={{ _c.cni }}", "--pod-cidrs={{ _c.cluster.pod_cidrs | join(',') }}",
+           "--service-cidrs={{ item.services | default(_c.cluster.service_cidrs) | join(',') }}", --worker-groups=none,
+           --disk-gib=1, "--node-disks-gib={{ lxd_pool.max_size_gib }}", "--backup-dir={{ k8s_lab_artifacts_dir }}/backup"]
+  register: _verify_isolation_refused
+  changed_when: false
+  failed_when: _verify_isolation_refused.rc == 0 or item.message not in _verify_isolation_refused.stderr
+  delegate_to: localhost
+  loop:
+    - {cluster: "k8s-lab-second", network: "{{ _c.cluster.network }}", message: "belongs to cluster {{ _capi_namespace }}/{{ _c.name }}"}
+    - {cluster: "k8s-lab-second", network: "{{ k8s_lab_internal_network_name }}", message: "belongs to cluster {{ _capi_namespace }}/{{ k8s_lab_management_cluster_name }}"}
+    - {cluster: "{{ _c.name }}", network: "k8s-lab-other", message: "a live cluster cannot move"}
+    - {cluster: "{{ _c.name }}", network: "{{ _c.cluster.network }}", services: ["10.250.0.0/16", "fd42:250::/112"], message: "service_cidrs of"}
+  loop_control:
+    label: "{{ item.message }}"

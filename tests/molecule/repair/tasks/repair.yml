@@ -1,0 +1,54 @@
+---
+# A template that cannot start a node, then its correction: the second apply
+# ends the stuck rollout, and the gate accepts the cluster.
+- name: "Verify | repair | a node image that does not exist"
+  ansible.builtin.command:
+    argv: "{{ _cluster_apply + ['-var=upgrade_timeout=2m', '-var=cluster_class_values=' ~ ({'worker': {'image': {'ref': 'capi:kubeadm/k8s-lab-none'}}} | to_json)] }}"
+  environment: "{{ _c.env }}"
+  register: _verify_broken
+  changed_when: true
+  failed_when: _verify_broken.rc == 0 or (_verify_broken.stdout ~ _verify_broken.stderr) is not search('has not converged')
+  delegate_to: localhost
+
+- name: "Verify | repair | the correct template again"
+  ansible.builtin.command:
+    argv: "{{ _cluster_apply }}"
+  environment: "{{ _c.env }}"
+  changed_when: true
+  delegate_to: localhost
+
+# One dead worker: replaced without anyone's help (MachineHealthCheck, 15 min).
+- name: "Verify | repair | a worker"
+  kubernetes.core.k8s_info: &workers
+    kubeconfig: "{{ _c.kubeconfig }}"
+    kind: Node
+    label_selectors: ["node.cluster.x-k8s.io/group in (default, general)"]
+  register: _verify_workers
+  delegate_to: localhost
+  vars: &runner_python
+    ansible_python_interpreter: "{{ ansible_playbook_python }}"
+
+- name: "Verify | repair | stop its instance"
+  ansible.builtin.command:
+    argv: [/snap/bin/lxc, stop, --force, --project, "{{ k8s_lab_project_name }}", "{{ _verify_workers.resources[0].metadata.name }}"]
+  changed_when: true
+  become: true
+
+- name: "Verify | repair | it is replaced by itself"
+  kubernetes.core.k8s_info: *workers
+  register: _verify_replaced
+  retries: 100
+  delay: 15
+  until: >-
+    _verify_replaced is succeeded
+    and _dead not in _verify_replaced.resources | map(attribute='metadata.name')
+    and _verify_replaced.resources | length == _verify_workers.resources | length
+    and _verify_replaced.resources | map(attribute='status.conditions') | map('selectattr', 'type', 'eq', 'Ready') | map('first')
+        | map(attribute='status') | unique | list == ['True']
+  delegate_to: localhost
+  vars:
+    <<: *runner_python
+    _dead: "{{ _verify_workers.resources[0].metadata.name }}"
+
+- name: "Verify | repair | what the client saw"
+  ansible.builtin.include_tasks: ../../shared/load/client.yml

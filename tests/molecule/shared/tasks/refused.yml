@@ -1,0 +1,12 @@
+---
+# Terraform breaks the lines of an error where it likes.
+- name: "Verify | refusals | {{ _refusal.message }}"
+  ansible.builtin.command:
+    argv: "{{ _cluster_apply + ['-var=cluster=' ~ (_c.cluster | combine(_refusal.cluster if _refusal.cluster is defined else {'kubernetes_version': _refusal.version}) | to_json)] }}"
+  environment: "{{ _c.env }}"
+  register: _verify_refused
+  changed_when: false
+  failed_when: >-
+    _verify_refused.rc == 0
+    or (_verify_refused.stdout ~ _verify_refused.stderr) | regex_replace('\s+', ' ') is not search(_refusal.message)
+  delegate_to: localhost

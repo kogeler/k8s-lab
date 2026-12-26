@@ -1,6 +1,8 @@
 # LXD: refresh, daemon reload, channel change
 
-LXD comes from the `lxd` snap on the channel `lxd_snap_channel` (`6/stable`).
+LXD comes from the `lxd` snap on the channel `lxd_snap_channel` (`6/stable`). On a
+host whose owner runs LXD (`lxd_flow_control_snap: false`) the channel, the hold and
+the refreshes are theirs; the preconditions below hold all the same.
 Role `lxd` holds the snap's automatic refreshes (`snap refresh --hold lxd`,
 the `lxd` snap only): an update happens when an operator runs it.
 
@@ -19,6 +21,9 @@ the `lxd` snap only): an update happens when an operator runs it.
   published API ports are not affected.
 - **Never** `snap stop lxd`, and never `snap restart lxd` without `--reload`:
   both stop every instance — every node of every cluster at once.
+- The new release is known to work with CAPN's images: run
+  `make test-substrate-prepared` and `make test-management` with it first. 6.10.2 and 6.10.3 do not ([troubleshooting](../troubleshooting.md)); role
+  `lxd` refuses them, but only on its next run.
 - A channel change is one way: LXD upgrades its database on start and cannot
   go back to an older track.
 

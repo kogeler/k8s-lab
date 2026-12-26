@@ -1,0 +1,24 @@
+---
+# mgmt-1 for a scenario that is about something else: the reference playbook, unless
+# this test host has a healthy one already. Scenario `management` always runs it.
+- name: "Converge | management | is there a mgmt-1"
+  hosts: k8slab_host
+  gather_facts: false
+  become: false
+  tasks:
+    - name: "Converge | management | ask it"
+      ansible.builtin.command:
+        argv: [kubectl, --kubeconfig, "{{ k8s_lab_artifacts_dir }}/mgmt.kubeconfig", --request-timeout=10s, --namespace, "{{ k8s_lab_cluster_namespace }}",
+               wait, "clusters.cluster.x-k8s.io/{{ k8s_lab_management_cluster_name }}", --for=condition=Available, --timeout=5s]
+      register: _converge_management
+      changed_when: false
+      failed_when: false
+      delegate_to: localhost
+
+    - name: "Converge | management | remember it"
+      ansible.builtin.set_fact:
+        harness_has_management: "{{ _converge_management.rc == 0 and (k8s_lab_artifacts_dir ~ '/handoff.json') is file }}"
+
+- name: "Converge | management | the reference playbook"
+  ansible.builtin.import_playbook: ../../playbooks/management.yml
+  when: not harness_has_management | bool

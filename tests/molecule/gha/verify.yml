@@ -1,6 +1,0 @@
----
-- name: "Verify | gha | refuse outside GitHub Actions"
-  ansible.builtin.import_playbook: ci-only.yml
-
-- name: "Verify | gha | the e2e-local verify"
-  ansible.builtin.import_playbook: ../e2e-local/verify.yml

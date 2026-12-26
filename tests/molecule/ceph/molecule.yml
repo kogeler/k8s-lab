@@ -1,0 +1,11 @@
+---
+# Ceph on host disks: four storage nodes, each with a logical volume of its own; volumes and
+# buckets (Gate C ran in the add-on root), new templates for every storage group at once under a
+# client that writes; the volumes after the cluster is gone.
+scenario:
+  test_sequence:
+    - create
+    - prepare
+    - converge
+    - verify
+    - destroy

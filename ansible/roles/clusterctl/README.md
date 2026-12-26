@@ -42,4 +42,4 @@ Nothing removes this; `clusterctl delete --all` would remove the providers.
 ## Tested by
 
 `tests/molecule/bootstrap` (providers on the bootstrap cluster) and
-`tests/molecule/e2e-local` (the pivot, providers on mgmt-1, the re-run).
+`tests/molecule/management` (the pivot, providers on mgmt-1, the re-run).

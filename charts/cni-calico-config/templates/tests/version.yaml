@@ -1,0 +1,73 @@
+{{- /*
+`helm test`: Calico runs everywhere at this chart's appVersion. The Installation
+reports the version only once every calico-node runs it; an upgraded operator
+rolls the DaemonSet after its own release is ready. Then charts/cni-gate checks
+the traffic. Everything but the ClusterRole is removed when the test passes.
+*/}}
+{{- $name := printf "%s-version" .Release.Name -}}
+{{- $labels := include "cni-calico-config.labels" . -}}
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- $labels | nindent 4 }}
+rules:
+  - apiGroups: ["operator.tigera.io"]
+    resources: ["installations"]
+    verbs: ["get", "list", "watch"]
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: {{ $name }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- $labels | nindent 4 }}
+  annotations:
+    {{- include "cni-calico-config.testHook" -10 | nindent 4 }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- $labels | nindent 4 }}
+  annotations:
+    {{- include "cni-calico-config.testHook" -10 | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: {{ $name }}
+subjects:
+  - kind: ServiceAccount
+    name: {{ $name }}
+    namespace: {{ .Release.Namespace }}
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: {{ $name }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- $labels | nindent 4 }}
+  annotations:
+    {{- include "cni-calico-config.testHook" 0 | nindent 4 }}
+spec:
+  serviceAccountName: {{ $name }}
+  restartPolicy: Never
+  containers:
+    - name: calico-version
+      image: {{ .Values.tests.kubectlImage | quote }}
+      args: ["wait", "installations.operator.tigera.io/default",
+             "--for=jsonpath={.status.calicoVersion}={{ .Chart.AppVersion }}",
+             "--timeout={{ .Values.tests.timeoutSeconds }}s", "--cache-dir=/tmp/kube"]
+      securityContext:
+        {{- include "cni-calico-config.containerSecurity" . | nindent 8 }}
+      resources:
+        {{- include "cni-calico-config.testResources" . | nindent 8 }}
+      volumeMounts:
+        - {name: tmp, mountPath: /tmp}
+  volumes:
+    - name: tmp
+      emptyDir: {}

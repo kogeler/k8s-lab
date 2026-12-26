@@ -1,0 +1,27 @@
+---
+- name: "Verify | routing | direct and tunnel"
+  hosts: all
+  gather_facts: true
+  become: false
+  vars_files: [../shared/vars.yml]
+  tasks:
+    - name: "Verify | routing | as created: direct"
+      ansible.builtin.include_tasks: tasks/paths.yml
+      loop: [lab-small, lab-vm, "{{ k8s_lab_management_cluster_name }}"]
+      loop_control: {loop_var: _name}
+      vars: {_routing: direct}
+
+    # With Calico a Pod keeps the MTU it started with, so what started in the tunnel's
+    # time keeps the smaller one afterwards.
+    - name: "Verify | routing | on live clusters"
+      ansible.builtin.include_tasks: tasks/switch.yml
+      loop: [tunnel, direct]
+      loop_control: {loop_var: _routing}
+      vars:
+        _any_mtu: true
+        harness_overrides: {lab-small: {addons_vars: {pod_routing: "{{ _routing }}"}}, lab-vm: {addons_vars: {pod_routing: "{{ _routing }}"}}}
+
+    - name: "Verify | routing | destroy"
+      ansible.builtin.include_tasks: ../shared/tasks/destroy.yml
+      loop: [lab-small, lab-vm]
+      loop_control: {loop_var: _name}

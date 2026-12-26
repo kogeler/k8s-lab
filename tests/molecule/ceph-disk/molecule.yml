@@ -1,0 +1,10 @@
+---
+# A disk of Ceph's dies under load, on the harder case: three storage nodes for three copies, so
+# nothing can be healthy before the new disk is in. doc/runbooks/ceph.md, "Replace a disk", as it is.
+scenario:
+  test_sequence:
+    - create
+    - prepare
+    - converge
+    - verify
+    - destroy

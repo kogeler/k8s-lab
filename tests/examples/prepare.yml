@@ -1,0 +1,13 @@
+---
+# What the owner of an example's host has done before: LXD, the bridge, the volumes the
+# example's variables name; and the router of the external network.
+- name: "Prepare | example | the owner"
+  hosts: all
+  gather_facts: true
+  become: true
+  tasks:
+    - name: "Prepare | example | LXD, the bridge, the volume group"
+      ansible.builtin.include_tasks: ../molecule/shared/tasks/owner.yml
+
+- name: "Prepare | example | the external network, the volumes for Ceph"
+  ansible.builtin.import_playbook: ../molecule/shared/prepare.yml

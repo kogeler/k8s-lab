@@ -1,0 +1,35 @@
+---
+- name: "Verify | upgrade-ceph | under load"
+  hosts: all
+  gather_facts: true
+  become: false
+  vars_files: [../shared/vars.yml]
+  # CAPN has its image, this Cilium does not support it.
+  vars: {_unsupported: "v1.37.0"}
+  tasks:
+    - name: "Verify | upgrade-ceph | describe"
+      ansible.builtin.include_tasks: ../shared/tasks/describe.yml
+      vars:
+        _name: lab-ceph
+
+    - name: "Verify | upgrade-ceph | an application and its client"
+      ansible.builtin.include_tasks: ../shared/load/probe.yml
+
+    - name: "Verify | upgrade-ceph | watch the storage nodes and their OSDs"
+      ansible.builtin.include_tasks: ../shared/load/storage-watch.yml
+
+    - name: "Verify | upgrade-ceph | the cluster"
+      ansible.builtin.include_tasks: ../upgrade/tasks/workload.yml
+
+    - name: "Verify | upgrade-ceph | they went one at a time"
+      ansible.builtin.include_tasks: ../shared/load/storage-rolled.yml
+
+    - name: "Verify | upgrade-ceph | destroy"
+      ansible.builtin.include_tasks: ../shared/tasks/destroy.yml
+      loop: [lab-ceph]
+      loop_control: {loop_var: _name}
+
+    - name: "Verify | upgrade-ceph | empty its volumes for the next scenario"
+      ansible.builtin.include_tasks:
+        file: ../shared/tasks/wipe-ceph-disks.yml
+        apply: {become: true}

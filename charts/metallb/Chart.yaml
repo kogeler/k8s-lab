@@ -7,10 +7,13 @@ description: |
   release would not validate at install time.
 type: application
 
-version: 2.0.0
+version: 3.0.0
 
 # The MetalLB release pinned through the dependency.
 appVersion: v0.16.2
+
+# MetalLB names no upper bound.
+kubeVersion: ">=1.19.0-0"
 
 dependencies:
   - name: metallb

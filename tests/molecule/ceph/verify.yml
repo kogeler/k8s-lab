@@ -1,0 +1,59 @@
+---
+- name: "Verify | ceph | lab-ceph"
+  hosts: all
+  gather_facts: true
+  become: false
+  vars_files: [../shared/vars.yml]
+  tasks:
+    - name: "Verify | ceph | the cluster"
+      ansible.builtin.include_tasks: ../shared/verify/cluster.yml
+      vars:
+        _name: lab-ceph
+
+    - name: "Verify | ceph | describe"
+      ansible.builtin.include_tasks: ../shared/tasks/describe.yml
+      vars:
+        _name: lab-ceph
+
+    - name: "Verify | ceph | an application and its client"
+      ansible.builtin.include_tasks: ../shared/load/probe.yml
+
+    - name: "Verify | ceph | the disks of the machines"
+      ansible.builtin.include_tasks: ../shared/verify/machine-disks.yml
+
+    - name: "Verify | ceph | the classes of the OSDs"
+      ansible.builtin.command:
+        argv: [kubectl, --kubeconfig, "{{ _c.kubeconfig }}", -n, rook-ceph, exec, deploy/rook-ceph-tools, --, ceph, osd, tree, -f, json]
+      register: _verify_classes
+      changed_when: false
+      failed_when: >-
+        _verify_classes.rc != 0
+        or (_verify_classes.stdout | from_json).nodes | selectattr('type', 'eq', 'osd') | map(attribute='device_class') | sort != ['hdd', 'ssd', 'ssd', 'ssd']
+      delegate_to: localhost
+
+    - name: "Verify | ceph | memory"
+      ansible.builtin.include_tasks: tasks/memory.yml
+
+    - name: "Verify | ceph | every storage node replaced"
+      ansible.builtin.include_tasks: tasks/storage.yml
+
+    - name: "Verify | ceph | destroy"
+      ansible.builtin.include_tasks: ../shared/tasks/destroy.yml
+      loop: [lab-ceph]
+      loop_control: {loop_var: _name}
+
+    # Deleting a cluster wipes no disk of the owner's.
+    - name: "Verify | ceph | the host's volumes still hold their OSDs"
+      ansible.builtin.command:
+        argv: [dd, "if={{ item }}", bs=22, count=1, status=none]
+      register: _verify_disks
+      changed_when: false
+      failed_when: "'bluestore block device' not in _verify_disks.stdout"
+      loop: "{{ lxd_disk_sources.values() | list }}"
+      become: true
+
+    # As the owner does before the next cluster (doc/runbooks/ceph.md): for the next scenario.
+    - name: "Verify | ceph | wipe them"
+      ansible.builtin.include_tasks:
+        file: ../shared/tasks/wipe-ceph-disks.yml
+        apply: {become: true}

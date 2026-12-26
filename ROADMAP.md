@@ -6,30 +6,20 @@ with a decision record if it changes the architecture.
 
 ## Robustness found by the day-2 drills
 
-- **Guard the add-on root against an unreachable cluster.** The Helm
-  Terraform provider reads a release it cannot reach as deleted; an add-on
-  apply while the cluster's API is down loses the releases from the state
-  (recovery: [troubleshooting](doc/troubleshooting.md)). A plan-time check that
-  the API answers would stop it before anything is lost.
 - **Recovery from losing `mgmt-1` as a whole**, workload clusters still
   running: a new `mgmt-1`, `clusterctl move --from-directory` of the workload
   clusters' objects, re-adoption of their Helm releases. Outlined in
   [backup-restore.md](doc/runbooks/backup-restore.md), never exercised.
 - **Scheduled backups** of `mgmt-1`'s etcd and its Cluster API objects instead
   of the manual runbook.
-- **MachineHealthChecks** with a threshold that tolerates a host reboot (every
-  node NotReady at once).
-- **Tie the convergence check to a template change.** A change of the class
-  values leaves the Cluster's generation as it is (only its class-revision
-  annotation changes), so the check's conditions are already current for the
-  old templates: it can pass in the moment before the topology controller has
-  written the new template names into the control plane and the
-  MachineDeployments. The time a Helm upgrade and the next apply take closes
-  that gap in practice. Putting the class revision into the Cluster's spec
-  (a field that raises its generation) or waiting for the template names
-  closes it by design.
-- **A Calico upgrade with Gate B's version wait in place**, and a MetalLB
+- **A Calico upgrade with its version wait in place**, and a MetalLB
   upgrade: not exercised yet for want of newer releases.
+- **LXD back on `6/stable`** in the reference values and the harness, once it has
+  6.10.4 (canonical/lxd#19692).
+- **Backups of Ceph volumes off the host.** Three copies on one host survive a disk and a node, not
+  the host.
+- **Data in `backup_dir`** piles up: a retention that cannot delete the last good
+  snapshot.
 - **The variable-contract check per entry point.** It merges the inputs of a
   role's entry points, so an entry point that reads an input only another one
   declares passes; and it compares names, not an input's declared type with its
@@ -56,10 +46,12 @@ with a decision record if it changes the architecture.
   limits.
 - **An alternative bootstrap cluster** (kind or a plain k3s container) where an
   LXC instance is not wanted.
-- **Several MachineDeployments per cluster**: worker pools with their own
-  size, image, labels and taints, upgraded one pool at a time.
-- **Add-ons**: an ingress controller, a storage provisioner, cert-manager
-  issuers for workloads, an observability stack — each its own chart.
+- **Labels and taints of worker groups**, and the version upgrade of one group at
+  a time.
+- **Add-ons**: an ingress controller, cert-manager issuers for workloads, an
+  observability stack — each its own chart.
+- **Virtual machines and Ceph in CI**: the hosted runners have neither the memory
+  nor the disks.
 - **Routed networks**: Pod IPv6 routed to the host instead of outgoing NAT
   (per-Pod traceability on the host); a BGP-routed external network with
   MetalLB in BGP mode instead of a router advertising one prefix.

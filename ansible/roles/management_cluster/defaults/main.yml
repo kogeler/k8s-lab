@@ -13,10 +13,19 @@ management_cluster_api_listen_address: "{{ k8s_lab_api_listen_address }}"
 # The handoff file Terraform roots read.
 management_cluster_handoff_path: "{{ management_cluster_artifacts_dir }}/handoff.json"
 
+# Runner directory of the etcd snapshots taken before every upgrade
+# (<dir>/<cluster>/); it holds every Secret of the cluster, and nothing in it is
+# ever deleted.
+management_cluster_backup_dir: "{{ management_cluster_artifacts_dir }}/backup"
+
 management_cluster_name: "{{ k8s_lab_management_cluster_name }}"
 management_cluster_namespace: "{{ k8s_lab_cluster_namespace }}"
 management_cluster_kubernetes_version: "{{ k8s_lab_kubernetes_version }}"
 management_cluster_infrastructure_secret_name: "{{ k8s_lab_infrastructure_secret_name }}"
+management_cluster_storage_pool: "{{ k8s_lab_storage_pool_name }}"
+# LXD network of the nodes, and the workload clusters' networks for the handoff.
+management_cluster_network: "{{ k8s_lab_internal_network_name }}"
+management_cluster_workload_networks: "{{ k8s_lab_cluster_networks }}"
 management_cluster_lxd_project: "{{ k8s_lab_project_name }}"
 management_cluster_bootstrap_instance: "{{ k8s_lab_bootstrap_instance_name }}"
 
@@ -24,13 +33,22 @@ management_cluster_bootstrap_instance: "{{ k8s_lab_bootstrap_instance_name }}"
 management_cluster_controlplane_count: 1
 management_cluster_worker_count: 2
 
+# CPU and memory limits of the nodes, `c<CPUs>-m<GiB>`: without one a node sees
+# (and its kubelet advertises) the whole host.
+management_cluster_controlplane_flavor: "c2-m4"
+management_cluster_worker_flavor: "c2-m4"
+
+# Root disks of the nodes, in GiB.
+management_cluster_controlplane_disk_gib: 15
+management_cluster_worker_disk_gib: 15
+
 # Dual-stack networks as [IPv4, IPv6]; Calico's IP pools follow the pod CIDRs.
 management_cluster_pod_cidrs: ["10.244.0.0/16", "fd42:77:2::/56"]
 management_cluster_service_cidrs: ["10.96.0.0/16", "fd42:77:3::/112"]
 
-# The external IPv6 network the nodes' eth1 is on (required, no default):
-# NodePorts answer there only; Terraform roots get it through the handoff.
-# management_cluster_external_ipv6_prefix:
+# Pods of different nodes: `direct` routes over the internal network, or `tunnel`
+# (VXLAN).
+management_cluster_pod_routing: direct
 
 # MetalLB: IPv6 VIP range on the external network, `<first>-<last>` (required,
 # no default); the workers announce it on eth1.
@@ -48,5 +66,4 @@ management_cluster_enabled: true
 management_cluster_flow_control_cluster: true
 management_cluster_flow_control_kubeconfig: true
 management_cluster_flow_control_addons: true
-management_cluster_flow_control_gates: true
 management_cluster_flow_control_handoff: true

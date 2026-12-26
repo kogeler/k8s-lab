@@ -1,0 +1,3 @@
+---
+# The reference playbook: the bootstrap cluster, mgmt-1, the pivot; a second run that must
+# change nothing; mgmt-1 from inside and outside, its ownership and re-run safety.

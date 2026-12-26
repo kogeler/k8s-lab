@@ -1,12 +1,15 @@
 ---
 # snapd: LXD comes as a snap. python3-cryptography: the community.crypto tasks
-# of role capn_identity run on the host.
+# of role capn_identity run on the host. lvm2 and thin-provisioning-tools: the
+# node pool of role lxd.
 - name: "host | packages | install"
   ansible.builtin.apt:
     name:
       - snapd
       - ca-certificates
       - python3-cryptography
+      - lvm2
+      - thin-provisioning-tools
     state: present
     install_recommends: false
     update_cache: true

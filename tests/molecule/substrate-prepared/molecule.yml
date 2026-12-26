@@ -1,0 +1,11 @@
+---
+# The substrate playbook on a host whose owner made LXD, the external bridge and the volume group:
+# the roles add their objects and leave the rest alone. No cluster.
+ansible:
+  playbooks:
+    prepare: prepare.yml
+    converge: ../../playbooks/substrate.yml
+provisioner:
+  inventory:
+    links:
+      host_vars: host_vars

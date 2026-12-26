@@ -1,0 +1,64 @@
+---
+# The nodes of the cluster `_c` (tasks/describe.yml, or `_mgmt` of vars.yml): all there, Ready, with
+# the addresses of the cluster's own network and the limits of their size. Leaves
+# `_verify_nodes` for the files that follow.
+- name: "Verify | nodes | every node Ready | {{ _c.name }}"
+  kubernetes.core.k8s_info:
+    kubeconfig: "{{ _c.kubeconfig }}"
+    kind: Node
+  register: _verify_nodes
+  retries: 12
+  delay: 5
+  until: >-
+    _verify_nodes.resources | default([]) | length == _c.nodes
+    and _verify_nodes.resources | map(attribute='status.conditions') | map('selectattr', 'type', 'eq', 'Ready')
+        | map('first') | map(attribute='status') | unique | list == ['True']
+  delegate_to: localhost
+  vars: &runner
+    ansible_python_interpreter: "{{ ansible_playbook_python }}"
+
+- name: "Verify | nodes | provider ID, IPv4 and IPv6 InternalIPs and pod CIDRs | {{ _c.name }}"
+  ansible.builtin.assert:
+    that:
+      - item.spec.providerID == 'lxc:///' ~ item.metadata.name
+      - _internal | reject('search', ':') | list | length == 1
+      - _internal | select('search', ':') | list | length == 1
+      # The internal network of its own cluster, and the limit of its size as the kubelet sees it.
+      - _internal | reject('search', ':') | first is match(_c.network.ipv4_address | regex_replace('[0-9]+/.*$', '') | regex_escape)
+      - _internal | select('search', ':') | first is match(_c.network.ipv6_address | regex_replace(':1/64$', '') | regex_escape)
+      - item.status.capacity.memory | regex_replace('Ki$', '') | int <= _c.memory_gib * 1024 * 1024
+      # A root disk of its own, not the whole pool. The kubelet writes bytes, or Ki when they divide.
+      - (_disk | regex_replace('Ki$', '') | int) * (1024 if _disk is search('Ki$') else 1) <= _c.disk_gib * 1024 ** 3
+      - item.spec.podCIDRs | reject('search', ':') | list | length == 1
+      - item.spec.podCIDRs | select('search', ':') | list | length == 1
+    fail_msg: >-
+      {{ item.metadata.name }}: providerID {{ item.spec.providerID | default('') }},
+      InternalIPs {{ _internal }}, podCIDRs {{ item.spec.podCIDRs | default([]) }}
+    quiet: true
+  loop: "{{ _verify_nodes.resources }}"
+  loop_control:
+    label: "{{ item.metadata.name }}"
+  vars:
+    _internal: "{{ item.status.addresses | selectattr('type', 'eq', 'InternalIP') | map(attribute='address') | list }}"
+    _disk: "{{ item.status.capacity['ephemeral-storage'] | string }}"
+
+- name: "Verify | services | the default ServiceCIDR of the cluster | {{ _c.name }}"
+  kubernetes.core.k8s_info:
+    kubeconfig: "{{ _c.kubeconfig }}"
+    api_version: networking.k8s.io/v1
+    kind: ServiceCIDR
+    name: kubernetes
+  register: _verify_service_cidrs
+  delegate_to: localhost
+  vars:
+    ansible_python_interpreter: "{{ ansible_playbook_python }}"
+
+- name: "Verify | services | Services get an IPv4 and an IPv6 ClusterIP | {{ _c.name }}"
+  ansible.builtin.assert:
+    that:
+      - _cidrs | reject('search', ':') | list | length == 1
+      - _cidrs | select('search', ':') | list | length == 1
+    fail_msg: "ServiceCIDR kubernetes: {{ _cidrs }}"
+    quiet: true
+  vars:
+    _cidrs: "{{ (_verify_service_cidrs.resources | first | default({})).spec.cidrs | default([]) }}"

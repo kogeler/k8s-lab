@@ -14,12 +14,13 @@ make deps
 make check                 # the Lint workflow runs the same
 make test-substrate        # a role changed: its scenario, with idempotence
 make test-bootstrap
-make vm-destroy && make test-e2e   # roles, playbooks, charts, modules or the harness changed
+make vm-destroy && make test-management test-workload-lxc test-isolation test-day2   # charts, modules, playbooks, the harness
 ```
 
-Quote the recap of the runs in the pull request. The `e2e` workflow runs the
-same flow on a GitHub Actions runner (`make test-gha`); it changes the machine
-it runs on and refuses to run anywhere else — use `make test-e2e` locally.
+Quote the recap of the runs in the pull request. The `e2e` workflow runs
+every scenario that fits on GitHub Actions runners (`make test-gha`), which changes the machine
+it runs on and refuses to run anywhere else. Which scenarios a change needs:
+[done](doc/development.md#done).
 
 A pull request also updates the docs of what it changes, regenerates the
 generated pages, and adds an entry under `## [Unreleased]` at the top of

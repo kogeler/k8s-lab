@@ -1,0 +1,9 @@
+# On slow hard disks, with everything a machine can have.
+rootDiskMedia: hdd
+slowDiskTuning: true
+nodeType: virtual-machine
+kubeProxy: {enabled: false}
+workerGroups:
+  - {name: general, flavor: "c4-m4", diskGiB: 30}
+  - {name: storage-a, flavor: "c4-m6", diskGiB: 30, hostDisk: "ceph-0"}
+  - {name: storage-b, flavor: "c4-m6", diskGiB: 30, hostDisk: "ceph-1", hostDiskMedia: hdd}

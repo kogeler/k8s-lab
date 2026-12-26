@@ -15,6 +15,22 @@
   when: [lxd_enabled | bool, lxd_flow_control_bridge | bool]
   tags: ["lxd", "lxd-bridge", "lxd_bridge"]
 
+- name: "lxd | preflight"
+  ansible.builtin.include_tasks:
+    file: preflight.yml
+    apply:
+      tags: ["lxd", "lxd-preflight", "lxd_preflight"]
+  when: [lxd_enabled | bool, lxd_flow_control_preflight | bool]
+  tags: ["lxd", "lxd-preflight", "lxd_preflight"]
+
+- name: "lxd | disks"
+  ansible.builtin.include_tasks:
+    file: disks.yml
+    apply:
+      tags: ["lxd", "lxd-disks", "lxd_disks"]
+  when: [lxd_enabled | bool, lxd_flow_control_disks | bool]
+  tags: ["lxd", "lxd-disks", "lxd_disks"]
+
 - name: "lxd | registry"
   ansible.builtin.include_tasks:
     file: registry.yml
@@ -47,7 +63,6 @@
   when: [lxd_enabled | bool, lxd_flow_control_network | bool]
   tags: ["lxd", "lxd-network", "lxd_network"]
 
-# After the network: LXD binds only to an address that exists on the host.
 - name: "lxd | listener"
   ansible.builtin.include_tasks:
     file: listener.yml

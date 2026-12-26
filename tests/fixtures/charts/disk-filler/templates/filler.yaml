@@ -1,0 +1,26 @@
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: disk-filler
+  namespace: {{ .Release.Namespace }}
+spec:
+  selector:
+    matchLabels: {app: disk-filler}
+  template:
+    metadata:
+      labels: {app: disk-filler}
+    spec:
+      terminationGracePeriodSeconds: 0
+      containers:
+        - name: filler
+          image: {{ .Values.image | quote }}
+          # Past the page cache, which counts against the memory limit.
+          command: [sh, -c, "dd if=/dev/zero of=/fill/file bs=4M oflag=direct; sleep infinity"]
+          resources:
+            requests: {cpu: 10m, memory: 32Mi}
+            limits: {memory: 256Mi}
+          volumeMounts:
+            - {name: fill, mountPath: /fill}
+      volumes:
+        - name: fill
+          emptyDir: {}

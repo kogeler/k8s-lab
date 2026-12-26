@@ -2,7 +2,8 @@
 
 Runs as the chart's post-install/post-upgrade hook. Four gates, each with its
 own deadline: CAPN created the load-balancer instance; Cluster API wrote the
-kubeconfig Secret; the instance runs and carries the `api-proxy` device; the API
+kubeconfig Secret; the instance runs and carries the `api-proxy` device and
+exactly the `ingress-*` devices of the chart's values; the API
 server answers /livez through the load balancer. Every connection verifies its
 peer: LXD against the server certificate in the CAPN identity Secret, the
 management API against the service-account CA, the workload API against the CA
@@ -26,6 +27,16 @@ CLUSTER = os.environ["CLUSTER_NAME"]
 NAMESPACE = os.environ["CLUSTER_NAMESPACE"]
 SECRET = os.environ["KUBECONFIG_SECRET"]
 DEVICE = {"type": "proxy", "listen": os.environ["PROXY_LISTEN"], "connect": "tcp:127.0.0.1:6443", "bind": "host"}
+
+INGRESS = json.loads(os.environ["INGRESS_PROXY"])
+
+
+def ingress_devices():
+    device = {"type": "proxy", "bind": "host"}
+    if INGRESS["proxyProtocol"]:
+        device["proxy_protocol"] = "true"
+    return {f"ingress-{name}": device | {"listen": f"tcp:{INGRESS['listenAddress']}:{port}", "connect": f"tcp:{INGRESS['targetAddress']}:{port}"}
+            for name, port in INGRESS["ports"].items()}
 
 
 class NotYet(Exception):
@@ -53,14 +64,14 @@ KUBE_TLS = ssl.create_default_context(cafile=f"{ACCOUNT}/ca.crt")
 TOKEN = read(f"{ACCOUNT}/token")
 
 
-def call(url, context, method="GET", body=None, headers=None):
+def call(url, context, method="GET", body=None, headers=None, etag=False):
     request = urllib.request.Request(url, method=method, headers=headers or {})
     if body is not None:
         request.data = json.dumps(body).encode()
         request.add_header("Content-Type", "application/json")
     try:
         with urllib.request.urlopen(request, context=context, timeout=15) as response:
-            return json.load(response)
+            return (json.load(response), response.headers.get("ETag")) if etag else json.load(response)
     except urllib.error.HTTPError as error:
         # LXD and Kubernetes say why in the body ({"error": …} / {"message": …}).
         try:
@@ -74,6 +85,23 @@ def call(url, context, method="GET", body=None, headers=None):
 def lxd(path, method="GET", body=None):
     separator = "&" if "?" in path else "?"
     return call(f"{LXD}{path}{separator}project={PROJECT}", LXD_TLS, method, body)["metadata"]
+
+
+def set_devices(name, wanted):
+    """Replace the instance's `ingress-*` devices by `wanted`; everything else stays."""
+    url = f"{LXD}/1.0/instances/{name}?project={PROJECT}"
+    answer, etag = call(url, LXD_TLS, etag=True)
+    instance = answer["metadata"]
+    devices = {k: v for k, v in instance["devices"].items() if not k.startswith("ingress-")} | wanted
+    if devices == instance["devices"]:
+        return
+    print(f"    ingress devices of {name}: {', '.join(f'{k} {v['listen']} -> {v['connect']}' for k, v in wanted.items()) or 'none'}", flush=True)
+    # PATCH cannot remove a device. If-Match: nobody changed the instance since.
+    body = {k: instance[k] for k in ("architecture", "config", "ephemeral", "profiles", "stateful", "description")} | {"devices": devices}
+    operation = call(url, LXD_TLS, "PUT", body, {"If-Match": etag})
+    result = lxd(f"{operation['operation']}/wait?timeout=30")
+    if result["status_code"] != 200:
+        raise OSError(f"LXD refused the ingress devices (is the host port in use?): {result['err']}")
 
 
 def gate(title, seconds, check):
@@ -122,6 +150,7 @@ def proxy(name):
     if lxd(f"/1.0/instances/{name}")["devices"].get("api-proxy") != DEVICE:
         print(f"    adding api-proxy to {name}: {DEVICE['listen']} -> {DEVICE['connect']}", flush=True)
         lxd(f"/1.0/instances/{name}", "PATCH", {"devices": {"api-proxy": DEVICE}})
+    set_devices(name, ingress_devices())
     for address in state["network"]["eth0"]["addresses"]:
         if address["family"] == "inet" and address["scope"] == "global":
             return address["address"]

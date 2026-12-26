@@ -42,6 +42,21 @@ argument_specs:
         type: str
         required: true
         description: Name of the CAPN identity Secret.
+      k8s_lab_internal_network_name:
+        type: str
+        required: true
+        description: LXD bridge of the management cluster's nodes and of the bootstrap instance (their eth0).
+      k8s_lab_cluster_networks:
+        type: dict
+        required: true
+        description: >-
+          The internal networks of the workload clusters, one per cluster and isolated from each other:
+          `<name>: {ipv4_address: <gateway>/<prefix>, ipv6_address: <gateway>/64}`, optionally
+          `ipv4_dhcp_ranges`. The name (2-15 characters) is the LXD bridge and what a cluster root names as `network`.
+      k8s_lab_storage_pool_name:
+        type: str
+        required: true
+        description: LXD pool of the nodes' root disks.
       management_cluster_kubeconfig:
         type: path
         description: Runner kubeconfig of the API that holds the Cluster object.
@@ -60,6 +75,9 @@ argument_specs:
       management_cluster_handoff_path:
         type: path
         description: Runner path of handoff.json, which Terraform roots read.
+      management_cluster_backup_dir:
+        type: path
+        description: Runner directory of the etcd snapshots taken before an upgrade; secret material, never deleted.
       management_cluster_name: &mc_name
         type: str
         description: Name of the Cluster and prefix of its instances.
@@ -72,24 +90,47 @@ argument_specs:
       management_cluster_infrastructure_secret_name:
         type: str
         description: The CAPN identity Secret the LXCCluster references.
+      management_cluster_storage_pool:
+        type: str
+        description: LXD pool of the nodes' root disks; Terraform roots get it through the handoff.
+      management_cluster_network:
+        type: str
+        description: LXD network of the nodes; no other cluster is on it.
+      management_cluster_workload_networks:
+        type: dict
+        description: The workload clusters' networks, as `k8s_lab_cluster_networks`; Terraform roots get them through the handoff.
       management_cluster_controlplane_count:
         type: int
         description: Control-plane nodes (odd, stacked etcd).
       management_cluster_worker_count:
         type: int
         description: Worker nodes (Gate B needs two).
+      management_cluster_controlplane_flavor:
+        type: str
+        description: CPU and memory limits of a control-plane node, `c<CPUs>-m<GiB>`; a change replaces the machines.
+      management_cluster_worker_flavor:
+        type: str
+        description: CPU and memory limits of a worker node, `c<CPUs>-m<GiB>`; a change replaces the machines.
+      management_cluster_controlplane_disk_gib:
+        type: int
+        description: Root disk of a control-plane node, in GiB; a change replaces the machines.
+      management_cluster_worker_disk_gib:
+        type: int
+        description: Root disk of a worker node, in GiB; a change replaces the machines.
       management_cluster_pod_cidrs:
         type: list
         elements: str
         description: Pod networks as [IPv4, IPv6].
+      management_cluster_pod_routing:
+        type: str
+        choices: [direct, tunnel]
+        description: >-
+          How Pods of different nodes reach each other: `direct` (routes over the internal network, no
+          encapsulation) or `tunnel` (VXLAN).
       management_cluster_service_cidrs:
         type: list
         elements: str
         description: Service networks as [IPv4, IPv6].
-      management_cluster_external_ipv6_prefix:
-        type: str
-        required: true
-        description: The external IPv6 network of the nodes' eth1, `<prefix>/<length>`; NodePorts answer only there.
       management_cluster_metallb_vip_range_v6:
         type: str
         required: true
@@ -105,10 +146,10 @@ argument_specs:
         description: Helm timeout of the add-on releases.
       management_cluster_cluster_test_timeout:
         type: str
-        description: Timeout of the Cluster release test.
+        description: How long Cluster API may take to converge (the Cluster release test).
       management_cluster_gates_timeout:
         type: str
-        description: Timeout of the Gate A and Gate B chart tests.
+        description: Timeout of each other gate (cluster-doctor, Gate B, Gate A).
       management_cluster_enabled:
         type: bool
         description: Run the role at all.
@@ -121,9 +162,6 @@ argument_specs:
       management_cluster_flow_control_addons:
         type: bool
         description: Calico and MetalLB.
-      management_cluster_flow_control_gates:
-        type: bool
-        description: Gate B and Gate A.
       management_cluster_flow_control_handoff:
         type: bool
         description: handoff.json.

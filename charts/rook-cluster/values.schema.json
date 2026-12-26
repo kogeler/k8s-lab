@@ -1,0 +1,231 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "rook-ceph-cluster",
+    "ceph-csi-drivers",
+    "daemonFollower",
+    "tests"
+  ],
+  "properties": {
+    "global": {
+      "type": "object"
+    },
+    "rook-ceph-cluster": {
+      "type": "object",
+      "description": "Values of the upstream chart; what keeps the data through the replacement of nodes is fixed.",
+      "required": [
+        "operatorNamespace",
+        "cephClusterSpec",
+        "cephBlockPools",
+        "cephObjectStores"
+      ],
+      "properties": {
+        "cephClusterSpec": {
+          "type": "object",
+          "required": [
+            "mon",
+            "mgr",
+            "storage",
+            "disruptionManagement",
+            "cleanupPolicy",
+            "removeOSDsIfOutAndSafeToRemove",
+            "skipUpgradeChecks",
+            "continueUpgradeAfterChecksEvenIfNotHealthy"
+          ],
+          "properties": {
+            "skipUpgradeChecks": {
+              "const": false
+            },
+            "continueUpgradeAfterChecksEvenIfNotHealthy": {
+              "const": false
+            },
+            "removeOSDsIfOutAndSafeToRemove": {
+              "const": false
+            },
+            "mon": {
+              "type": "object",
+              "properties": {
+                "count": {
+                  "const": 3
+                },
+                "allowMultiplePerNode": {
+                  "const": false
+                }
+              }
+            },
+            "mgr": {
+              "type": "object",
+              "properties": {
+                "count": {
+                  "const": 2
+                },
+                "allowMultiplePerNode": {
+                  "const": false
+                }
+              }
+            },
+            "storage": {
+              "type": "object",
+              "properties": {
+                "useAllNodes": {
+                  "const": true
+                },
+                "useAllDevices": {
+                  "const": false
+                },
+                "devicePathFilter": {
+                  "const": "^/dev/disk/by-id/scsi-0QEMU_QEMU_HARDDISK_lxd_ceph$"
+                }
+              }
+            },
+            "disruptionManagement": {
+              "type": "object",
+              "properties": {
+                "managePodBudgets": {
+                  "const": true
+                }
+              }
+            },
+            "cleanupPolicy": {
+              "type": "object",
+              "properties": {
+                "confirmation": {
+                  "const": ""
+                },
+                "allowUninstallWithVolumes": {
+                  "const": true
+                }
+              }
+            }
+          }
+        },
+        "cephBlockPools": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "properties": {
+              "spec": {
+                "$ref": "#/$defs/pool"
+              }
+            }
+          }
+        },
+        "cephObjectStores": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "spec": {
+                "type": "object",
+                "properties": {
+                  "metadataPool": {
+                    "$ref": "#/$defs/pool"
+                  },
+                  "dataPool": {
+                    "$ref": "#/$defs/pool"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "ceph-csi-drivers": {
+      "type": "object",
+      "description": "Values of the upstream chart; what lets a drained node go is fixed.",
+      "required": [
+        "drivers"
+      ],
+      "properties": {
+        "drivers": {
+          "type": "object",
+          "required": [
+            "rbd"
+          ],
+          "properties": {
+            "rbd": {
+              "type": "object",
+              "required": [
+                "controllerPlugin"
+              ],
+              "properties": {
+                "controllerPlugin": {
+                  "type": "object",
+                  "required": [
+                    "tolerations"
+                  ],
+                  "properties": {
+                    "tolerations": {
+                      "const": [
+                        {
+                          "key": "node-role.kubernetes.io/control-plane",
+                          "operator": "Exists",
+                          "effect": "NoSchedule"
+                        }
+                      ]
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "daemonFollower": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "image"
+      ],
+      "properties": {
+        "image": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    },
+    "tests": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "image",
+        "timeoutSeconds"
+      ],
+      "properties": {
+        "image": {
+          "type": "string",
+          "minLength": 1
+        },
+        "timeoutSeconds": {
+          "type": "integer",
+          "minimum": 30,
+          "maximum": 7200
+        }
+      }
+    }
+  },
+  "$defs": {
+    "pool": {
+      "type": "object",
+      "properties": {
+        "failureDomain": {
+          "const": "host"
+        },
+        "replicated": {
+          "type": "object",
+          "properties": {
+            "size": {
+              "type": "integer",
+              "minimum": 3
+            }
+          }
+        }
+      }
+    }
+  }
+}

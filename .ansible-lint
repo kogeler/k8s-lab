@@ -15,10 +15,13 @@ exclude_paths:
   - collections/
   - tests/fixtures/
 
-# A vars file next to the reference playbooks (applied with `-e @file`), not a
-# playbook.
+# Vars files next to playbooks, not playbooks.
 kinds:
   - vars: "**/tests/playbooks/alt-vars.yml"
+  - vars: "**/tests/molecule/shared/vars.yml"
+  - vars: "**/tests/molecule/*/overrides.yml"
+  - vars: "**/tests/molecule/gha/runner.yml"
+  - vars: "**/tests/examples/*-host.yml"
 
 use_default_rules: true
 

@@ -8,8 +8,9 @@
     "calico": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["pods"],
+      "required": ["pods", "routing"],
       "properties": {
+        "routing": { "enum": ["direct", "tunnel"] },
         "pods": {
           "type": "object",
           "additionalProperties": false,
@@ -32,11 +33,9 @@
     "tests": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["image", "kubectlImage", "probePort", "timeoutSeconds"],
+      "required": ["kubectlImage", "timeoutSeconds"],
       "properties": {
-        "image": { "type": "string", "minLength": 1 },
         "kubectlImage": { "type": "string", "minLength": 1 },
-        "probePort": { "type": "integer", "minimum": 1, "maximum": 65535 },
         "timeoutSeconds": { "type": "integer", "minimum": 30, "maximum": 3600 }
       }
     }

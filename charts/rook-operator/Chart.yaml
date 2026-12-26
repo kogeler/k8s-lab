@@ -1,0 +1,23 @@
+apiVersion: v2
+name: rook-operator
+description: |
+  The Rook operator and the Ceph CSI operator with their CRDs. The Ceph cluster and
+  its CSI driver are in charts/rook-cluster, installed after this release.
+type: application
+
+version: 3.0.0
+
+# The Rook release pinned through the dependency.
+appVersion: v1.21.5
+
+# The Kubernetes versions this Rook release supports.
+kubeVersion: ">=1.32.0-0 <1.38.0-0"
+
+dependencies:
+  - name: rook-ceph
+    version: v1.21.5
+    repository: https://charts.rook.io/release
+
+sources:
+  - https://github.com/rook/rook
+  - https://rook.io/docs/rook/v1.21/

@@ -5,7 +5,7 @@
     snap_url: "unix:{{ _bootstrap_lxd_socket }}"
     project: "{{ bootstrap_project }}"
     name: "{{ bootstrap_instance_name }}"
-    profiles: [capi-base, capi-bootstrap]
+    profiles: [capi-base, "capi-net-{{ bootstrap_network }}", capi-bootstrap]
     source:
       type: image
       mode: pull
@@ -13,6 +13,7 @@
       protocol: simplestreams
       alias: "{{ bootstrap_image_alias }}"
     devices:
+      root: {type: disk, path: /, pool: "{{ bootstrap_storage_pool }}", size: 15GiB}
       k3s-api:
         type: proxy
         listen: "tcp:{{ bootstrap_api_listen_address }}:{{ bootstrap_api_port }}"

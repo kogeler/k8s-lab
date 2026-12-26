@@ -2,8 +2,9 @@
 
 ## When to use
 
-A machine setting changes: kubelet arguments, kubeadm commands, LXD profiles,
-devices, flavors or images of the control plane or the workers — the values of
+A machine setting changes: the size of the control plane or of a worker group
+(`control_plane`, `worker_groups`), kubelet arguments, kubeadm commands, LXD
+profiles, devices or images (`cluster_class_values`) — the values of
 `charts/capi-cluster-class`. Cluster API never edits a running machine: a
 changed template is a new template object, and every machine made from the old
 one is replaced.
@@ -18,7 +19,7 @@ cluster created afterwards.
   substrate needs — the kubelet's `feature-gates`, `node-ip` and `provider-id`,
   and the API server and controller-manager flags its `values.yaml` lists —
   and these are not inputs.
-- The cluster is `Available`, and a rolling replacement of the affected
+- The [upgrade gate](../architecture.md#upgrades) passes (the apply runs it), and a rolling replacement of the affected
   machines is acceptable now (a control-plane change replaces every
   control-plane machine, one at a time).
 - One change per apply.
@@ -40,8 +41,8 @@ cluster created afterwards.
    class release and the Cluster release (the class revision it records); the
    template whose spec changed gets a new name, the ClusterClass points at it,
    the old template is removed, and Cluster API replaces the machines made from
-   it. The add-on root's convergence check waits for the replacement, then both
-   gates run.
+   it. The apply saves etcd first and returns when the machines are replaced and the
+   gate has passed. Storage nodes go one at a time, however many groups change.
 
    ```bash
    terraform -chdir=<root>/cluster plan
@@ -51,11 +52,10 @@ cluster created afterwards.
 
 ## Steps — `mgmt-1`
 
-The role passes no class values: `mgmt-1`'s templates change with a new
-version of this repository's chart or with the role inputs that reach them
-(`management_cluster_external_ipv6_prefix` —
-[change-external-prefix.md](change-external-prefix.md)). Run `<playbook>`; its
-gates wait for the replacement.
+`mgmt-1`'s templates change with a new version of this repository's chart or with
+its sizes (`management_cluster_controlplane_flavor`,
+`management_cluster_worker_flavor`). Run `<playbook>`: the gate runs before and
+after.
 
 ## Verify
 
@@ -79,16 +79,10 @@ Set the previous values and apply both roots again: the template gets its
 previous name back (the name is a hash of its spec) and the machines are
 replaced once more.
 
-In an emergency, before the roots can be applied, Helm can roll the class
-release back on its own — the one step outside Terraform on a release it owns:
-
-```bash
-helm rollback <cluster>-class -n $NS --kubeconfig $MGMT
-```
-
-Revert `cluster_class_values` in `<root>/cluster/terraform.tfvars` before the
-next apply of that root: the apply re-applies whatever the root says, the bad
-values included.
+A rollout that is stuck on the new template is corrected the same way: the gate
+lets the templates change while the rollout is under way
+([repair-cluster.md](repair-cluster.md#stuck-rollout)). `helm rollback` of the class
+release would pass by the gate: do not use it.
 
 ## Tested
 
@@ -96,6 +90,4 @@ values included.
 `lab-default-md-0-boot-19b89306` → `…-83edcc44`, only the two workers replaced
 (the convergence check waited 2 min), the nodes reported 120 pods; reverted —
 the name `…-19b89306` back, the workers replaced again (2 min 18 s), 110 pods,
-both plans clean. `helm rollback` of the class release was drilled on
-2026-11-16: the previous template returned and the
-control plane rolled back.
+both plans clean.

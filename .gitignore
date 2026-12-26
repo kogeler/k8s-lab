@@ -19,8 +19,9 @@ terraform/modules/**/.terraform.lock.hcl
 **/crash.log
 **/*.tfvars
 **/*.tfvars.json
-# The test fixture's per-cluster values (no secrets).
-!tests/fixtures/terraform/**/terraform.tfvars
+# The test clusters' and the examples' values (no secrets).
+!tests/fixtures/terraform/**/*.tfvars.json
+!examples/**/terraform.tfvars
 
 # Ansible (collections installed by `make deps`; ansible-lint's work directory)
 *.retry

@@ -1,0 +1,73 @@
+{{- /*
+`helm test`: the agent of this release runs on every node (a node that joins
+later included: the DaemonSet's rollout is complete only then). charts/cni-gate
+checks the traffic. Everything but the Role is removed when the test passes.
+*/}}
+{{- $name := printf "%s-version" .Release.Name -}}
+{{- $labels := include "cni-cilium.labels" . -}}
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ $name }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- $labels | nindent 4 }}
+rules:
+  - apiGroups: ["apps"]
+    resources: ["daemonsets"]
+    verbs: ["get", "list", "watch"]
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: {{ $name }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- $labels | nindent 4 }}
+  annotations:
+    {{- include "cni-cilium.testHook" -10 | nindent 4 }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ $name }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- $labels | nindent 4 }}
+  annotations:
+    {{- include "cni-cilium.testHook" -10 | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: {{ $name }}
+subjects:
+  - kind: ServiceAccount
+    name: {{ $name }}
+    namespace: {{ .Release.Namespace }}
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: {{ $name }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- $labels | nindent 4 }}
+  annotations:
+    {{- include "cni-cilium.testHook" 0 | nindent 4 }}
+spec:
+  serviceAccountName: {{ $name }}
+  restartPolicy: Never
+  containers:
+    - name: cilium-version
+      image: {{ .Values.tests.kubectlImage | quote }}
+      args: ["rollout", "status", "daemonset/cilium", "--namespace={{ .Release.Namespace }}",
+             "--timeout={{ .Values.tests.timeoutSeconds }}s", "--cache-dir=/tmp/kube"]
+      securityContext:
+        {{- include "cni-cilium.containerSecurity" . | nindent 8 }}
+      resources:
+        {{- include "cni-cilium.testResources" . | nindent 8 }}
+      volumeMounts:
+        - {name: tmp, mountPath: /tmp}
+  volumes:
+    - name: tmp
+      emptyDir: {}

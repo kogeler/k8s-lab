@@ -24,8 +24,9 @@ changes replica counts only: no template rotation, no other machine replaced.
 
 ## Steps — workload cluster
 
-1. Set `worker_count` or `control_plane_count` in
-   `<root>/cluster/terraform.tfvars`. One count per apply.
+1. Set the `count` of a worker group or of `control_plane` in
+   `<root>/cluster/terraform.tfvars`, or add a group. One change per apply. A group
+   with a `host_disk` has one machine: more storage is another group.
 2. Apply both roots:
 
    ```bash
@@ -33,9 +34,13 @@ changes replica counts only: no template rotation, no other machine replaced.
    terraform -chdir=<root>/addons apply
    ```
 
-   The cluster root changes the Cluster release only; the add-on root's
-   convergence check waits until the new machines are in (or the removed
-   ones gone) and both gates run again.
+   A count changes the Cluster release only, and the apply returns when the new
+   machines are in (or the removed ones gone); the add-on root runs every gate
+   again. A group that is added, removed or resized changes the class and
+   passes the [upgrade gate](../architecture.md#upgrades); the machines of the
+   other groups stay. A rename is two applies: first the new group next to the old
+   one, then without the old one. A storage group goes only after its OSD
+   ([ceph.md](ceph.md)).
 
 ## Steps — `mgmt-1`
 

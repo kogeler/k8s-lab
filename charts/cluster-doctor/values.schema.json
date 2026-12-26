@@ -1,0 +1,18 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["tests"],
+  "properties": {
+    "global": { "type": "object" },
+    "tests": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["image", "timeoutSeconds"],
+      "properties": {
+        "image": { "type": "string", "minLength": 1 },
+        "timeoutSeconds": { "type": "integer", "minimum": 10, "maximum": 7200 }
+      }
+    }
+  }
+}

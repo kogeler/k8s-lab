@@ -1,0 +1,41 @@
+---
+# mgmt.kubeconfig points at mgmt-1 after the pivot: every cluster in `_managed` is managed there,
+# every Machine has its Node, every LXC object is ready.
+- name: "Verify | Cluster API | Cluster API objects"
+  kubernetes.core.k8s_info:
+    kubeconfig: "{{ _mgmt_kubeconfig }}"
+    api_version: "{{ item.api_version }}"
+    kind: "{{ item.kind }}"
+    namespace: "{{ _capi_namespace }}"
+  loop: "{{ _capi_kinds }}"
+  loop_control:
+    label: "{{ item.kind }}"
+  register: _capi_objects
+  delegate_to: localhost
+  vars:
+    ansible_python_interpreter: "{{ ansible_playbook_python }}"
+
+- name: "Verify | Cluster API | every cluster managed there, every machine has its node"
+  ansible.builtin.assert:
+    that:
+      - _clusters | map(attribute='metadata.name') | sort == ([k8s_lab_management_cluster_name] + _managed) | sort
+      - _unavailable | length == 0
+      - _machines | length > 0
+      - _without_node | length == 0
+      - _unprovisioned | length == 0
+    fail_msg: >-
+      Clusters {{ _clusters | map(attribute='metadata.name') | list }}, not Available {{ _unavailable }};
+      Machines without a node {{ _without_node }}; LXC objects not provisioned {{ _unprovisioned }}
+  vars:
+    _clusters: "{{ _capi_objects.results[0].resources }}"
+    _machines: "{{ _capi_objects.results[1].resources }}"
+    _lxc: "{{ _capi_objects.results[2].resources + _capi_objects.results[3].resources }}"
+    _unavailable: >-
+      {{ _clusters | map(attribute='metadata.name')
+         | zip(_clusters | map(attribute='status.conditions', default=[])
+               | map('selectattr', 'type', 'eq', 'Available') | map('map', attribute='status') | map('list'))
+         | rejectattr('1', 'eq', ['True']) | map(attribute='0') | list }}
+    _without_node: "{{ _machines | rejectattr('status.nodeRef', 'defined') | map(attribute='metadata.name') | list }}"
+    _unprovisioned: >-
+      {{ _lxc | map(attribute='status.initialization.provisioned', default=false)
+         | zip(_lxc | map(attribute='metadata.name')) | rejectattr('0', 'eq', true) | map(attribute='1') | list }}

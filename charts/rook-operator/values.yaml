@@ -1,0 +1,3 @@
+# Upstream's defaults: the operator and the Ceph CSI operator. The CSI driver is
+# declared in charts/rook-cluster.
+rook-ceph: {}

@@ -1,0 +1,66 @@
+---
+# Each of these must stop in the gate, with its reason, before any release of
+# the cluster changes.
+- name: "Verify | upgrade | refusals | releases before"
+  ansible.builtin.command: &releases
+    argv: [helm, list, --namespace, "{{ k8s_lab_cluster_namespace }}", --kubeconfig, "{{ _mgmt_kubeconfig }}", --output, json]
+  register: _verify_releases_before
+  changed_when: false
+  delegate_to: localhost
+
+- name: "Verify | upgrade | refusals | by what changes"
+  ansible.builtin.include_tasks: ../../shared/tasks/refused.yml
+  loop:
+    - {version: "v1.{{ (_minor | int) + 2 }}.0", message: "one minor version at a time"}
+    - {version: "v1.{{ (_minor | int) - 1 }}.0", message: "cannot be downgraded"}
+    - {version: "v1.{{ _minor }}.99", message: "has no .* image"}
+    - {cluster: {kubernetes_version: "{{ _from }}", pod_cidrs: ["10.250.0.0/16", "fd42:250::/56"]}, message: "pod_cidrs of .* a live cluster cannot change"}
+  loop_control:
+    loop_var: _refusal
+    label: "{{ _refusal.message }}"
+  vars:
+    _minor: "{{ _c.version.split('.')[1] }}"
+
+- name: "Verify | upgrade | refusals | an unhealthy platform"
+  block:
+    - name: "Verify | upgrade | refusals | a budget that allows no eviction"
+      ansible.builtin.command:
+        argv: [kubectl, --kubeconfig, "{{ _c.kubeconfig }}", -n, k8s-lab-upgrade, create, poddisruptionbudget, blocked,
+               --selector=app=k8s-lab-upgrade-probe-web, --min-available=2]
+      changed_when: true
+      delegate_to: localhost
+
+    - name: "Verify | upgrade | refusals | a cordoned node"
+      ansible.builtin.shell: |
+        set -o pipefail
+        kubectl --kubeconfig {{ _c.kubeconfig | quote }} cordon \
+          "$(kubectl --kubeconfig {{ _c.kubeconfig | quote }} get nodes -l '!node-role.kubernetes.io/control-plane' -o name | head -1)"
+      args: {executable: /bin/bash}
+      changed_when: true
+      delegate_to: localhost
+
+    - name: "Verify | upgrade | refusals | both are named"
+      ansible.builtin.include_tasks: ../../shared/tasks/refused.yml
+      vars:
+        _refusal:
+          version: "{{ _c.version }}"
+          message: "(?s)is cordoned.*PodDisruptionBudget k8s-lab-upgrade/blocked allows no eviction"
+  always:
+    - name: "Verify | upgrade | refusals | remove the budget"
+      ansible.builtin.command:
+        argv: [kubectl, --kubeconfig, "{{ _c.kubeconfig }}", -n, k8s-lab-upgrade, delete, poddisruptionbudget, blocked, --ignore-not-found]
+      changed_when: true
+      delegate_to: localhost
+
+    - name: "Verify | upgrade | refusals | uncordon"
+      ansible.builtin.command:
+        argv: [kubectl, --kubeconfig, "{{ _c.kubeconfig }}", uncordon, --selector=kubernetes.io/os=linux]
+      changed_when: true
+      delegate_to: localhost
+
+- name: "Verify | upgrade | refusals | releases after"
+  ansible.builtin.command: *releases
+  register: _verify_releases_after
+  changed_when: false
+  failed_when: _verify_releases_after.stdout != _verify_releases_before.stdout
+  delegate_to: localhost

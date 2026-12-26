@@ -6,10 +6,13 @@ description: |
   answers). Installed after charts/metallb, which registers the CRDs.
 type: application
 
-version: 2.0.0
+version: 3.0.0
 
 # The MetalLB API the objects target (metallb.io/v1beta1).
 appVersion: v0.16.2
+
+# MetalLB names no upper bound.
+kubeVersion: ">=1.19.0-0"
 
 sources:
   - https://github.com/metallb/metallb

@@ -1,0 +1,10 @@
+---
+# What an operator changes on a running cluster: the number of workers, worker groups, host
+# ports into the cluster, the external prefix. Ends with the prefix it began with.
+scenario:
+  test_sequence:
+    - create
+    - prepare
+    - converge
+    - verify
+    - destroy

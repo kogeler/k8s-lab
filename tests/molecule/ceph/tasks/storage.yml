@@ -1,0 +1,31 @@
+---
+# New templates for every worker group at once: the storage nodes go one after
+# the other, whatever order the groups roll in, and every record stays.
+- name: "Verify | ceph | storage | watch the storage nodes and their OSDs"
+  ansible.builtin.include_tasks: ../../shared/load/storage-watch.yml
+
+- name: "Verify | ceph | storage | another worker template"
+  ansible.builtin.command:
+    argv: "{{ _cluster_apply + ['-var=cluster_class_values=' ~ ({'worker': {'postKubeadmCommands': ['true']}} | to_json)] }}"
+  environment: "{{ _c.env }}"
+  changed_when: true
+  delegate_to: localhost
+
+- name: "Verify | ceph | storage | they went one at a time"
+  ansible.builtin.include_tasks: ../../shared/load/storage-rolled.yml
+
+- name: "Verify | ceph | storage | what the client saw"
+  ansible.builtin.include_tasks: ../../shared/load/client.yml
+
+# Replacing a storage node is a decision: no health check watches one.
+- name: "Verify | ceph | health checks of the worker groups"
+  kubernetes.core.k8s_info:
+    kubeconfig: "{{ _mgmt_kubeconfig }}"
+    api_version: cluster.x-k8s.io/v1beta2
+    kind: MachineHealthCheck
+    namespace: "{{ k8s_lab_cluster_namespace }}"
+  register: _verify_checks
+  failed_when: _verify_checks.resources | map(attribute='metadata.name') | select('match', '^' ~ _c.name ~ '-storage-') | list != []
+  delegate_to: localhost
+  vars:
+    ansible_python_interpreter: "{{ ansible_playbook_python }}"

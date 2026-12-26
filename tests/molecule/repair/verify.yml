@@ -1,0 +1,25 @@
+---
+- name: "Verify | repair | lab-small"
+  hosts: all
+  gather_facts: true
+  become: false
+  vars_files: [../shared/vars.yml]
+  tasks:
+    - name: "Verify | repair | describe"
+      ansible.builtin.include_tasks: ../shared/tasks/describe.yml
+      vars:
+        _name: lab-small
+
+    - name: "Verify | repair | an application and its client"
+      ansible.builtin.include_tasks: ../shared/load/probe.yml
+
+    - name: "Verify | repair | an apply that breaks off"
+      ansible.builtin.include_tasks: tasks/interrupted.yml
+
+    - name: "Verify | repair | a broken template and a dead worker"
+      ansible.builtin.include_tasks: tasks/repair.yml
+
+    - name: "Verify | repair | destroy"
+      ansible.builtin.include_tasks: ../shared/tasks/destroy.yml
+      loop: [lab-small]
+      loop_control: {loop_var: _name}

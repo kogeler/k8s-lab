@@ -6,11 +6,12 @@ Every chart's metadata and its `values.yaml` with the comments that document eac
 
 ## capi-cluster-class
 
-The ClusterClass of one cluster and its five templates for CAPN's unprivileged
-kubeadm path: LXCClusterTemplate, KubeadmControlPlaneTemplate, KubeadmConfigTemplate
-and the control-plane and worker LXCMachineTemplates.
+The ClusterClass of one cluster and its templates for CAPN's kubeadm path on
+unprivileged containers or virtual machines: LXCClusterTemplate,
+KubeadmControlPlaneTemplate, KubeadmConfigTemplate, and an LXCMachineTemplate for
+the control plane and for each worker group.
 
-Version `2.0.0`, appVersion `0.9.1`. `values.schema.json` validates the values (`additionalProperties: false`).
+Version `3.0.0`, appVersion `0.9.1`. `values.schema.json` validates the values (`additionalProperties: false`).
 
 ```yaml
 # capi-cluster-class — the ClusterClass of one cluster.
@@ -19,8 +20,8 @@ Version `2.0.0`, appVersion `0.9.1`. `values.schema.json` validates the values (
 # <cluster>-<kind>-<8 hex of the sha256 of its spec>: changing a value that
 # reaches a template gives that template a new name, the ClusterClass points at
 # it, Cluster API rolls the affected machines, and Helm removes the old
-# template. What the unprivileged LXC substrate requires (container instances,
-# the capi-* profiles, the kubelet flags, dual-stack node addresses) is in the
+# template. What the nodes require (unprivileged containers, the capi-* profiles,
+# the kubelet flags, dual-stack node addresses, the rules on eth1) is in the
 # templates and cannot be switched off here.
 
 # The cluster this class serves (required); also the ClusterClass name.
@@ -31,20 +32,40 @@ cluster:
 capn:
   infrastructureSecretName: ""
 
-# The external IPv6 network the nodes' eth1 is on (required): NodePorts answer
-# only there. Its router's advertisements give eth1 its address and routes.
-externalNetwork:
-  ipv6Prefix: ""
+# What every node of the cluster is: `container` (an unprivileged LXC system
+# container) or `virtual-machine` (LXD's QEMU/KVM). The load balancer is always
+# a container. Not changed on a live cluster.
+nodeType: container
+
+# The LXD pool of the nodes' root disks.
+storagePool: "capi-fast"
+# What that pool is on, `ssd` or `hdd`. A virtual machine takes every disk for a rotating
+# one unless it is told; a container sees the host's disks.
+rootDiskMedia: ssd
+# For a pool whose disks cannot keep up with etcd: etcd and the controllers of the control
+# plane wait longer before they elect another leader.
+slowDiskTuning: false
+
+# The internal LXD network of every node and of the load balancer, their eth0
+# (required): the profile capi-net-<network> of role lxd. One cluster per
+# network. Not changed on a live cluster.
+network: ""
+
+# false for a CNI that replaces kube-proxy (Cilium). Only `kubeadm init` reads it.
+kubeProxy:
+  enabled: true
 
 controlPlane:
   # CAPN replaces VERSION with the machine's Kubernetes version.
   image:
     ref: "capi:kubeadm/VERSION"
     fingerprint: ""
-  # LXD instance flavor (CPU and memory preset); empty = LXD's default.
-  flavor: ""
+  # CPU and memory: `c<CPUs>-m<GiB>`. Without a limit a container sees the whole host.
+  flavor: "c2-m4"
+  # Root disk, in GiB.
+  diskGiB: 20
   # LXD profiles after capi-base and capi-controlplane, and device overrides
-  # ("<name>,<key>=<value>,...").
+  # ("<name>,<key>=<value>,..."; not the network devices eth0 and eth1).
   profilesExtra: []
   devicesExtra: []
   # kubeadm ClusterConfiguration and kubelet extras: lists of {name, value}.
@@ -64,11 +85,18 @@ controlPlane:
   certificateValidityPeriodDays: 1095
   certificatesExpiryDays: 60
 
+# Worker groups: machines of one size, one MachineDeployment each. `hostDisk` (a
+# virtual machine's) names a block device of the host (lxd_disk_sources of role
+# lxd) that the group's single machine gets as its disk `ceph`; `hostDiskMedia`,
+# `ssd` (the default) or `hdd`, is what it is on: Ceph tunes its OSD by that.
+workerGroups:
+  - {name: default, flavor: "c2-m4", diskGiB: 20}
+
+# What all worker groups share.
 worker:
   image:
     ref: "capi:kubeadm/VERSION"
     fingerprint: ""
-  flavor: ""
   # After capi-base and capi-worker.
   profilesExtra: []
   devicesExtra: []
@@ -95,7 +123,7 @@ One Cluster API Cluster in topology mode, on the ClusterClass of the same name
 (charts/capi-cluster-class), and the hook that publishes its API server on the
 LXD host.
 
-Version `2.0.0`, appVersion `1.14.4`. `values.schema.json` validates the values (`additionalProperties: false`).
+Version `3.0.0`, appVersion `1.14.4`. `values.schema.json` validates the values (`additionalProperties: false`).
 
 ```yaml
 # capi-workload-cluster — one Cluster in topology mode.
@@ -112,6 +140,19 @@ cluster:
   # Revision of the ClusterClass release, recorded in the Cluster's
   # `k8s-lab.io/class-revision` annotation; 0 = none.
   classRevision: 0
+  # Terraform's record of the upgrade gate (`k8s-lab.io/gate`); empty = none.
+  gate: ""
+  # Recorded in annotations for the add-on root: the class's node type, the CNI
+  # (`calico` or `cilium`), how many worker groups have a host disk.
+  nodeType: container
+  cni: calico
+  # Required: the class's `network`. The upgrade gate reads it to keep two clusters
+  # off one network.
+  network: ""
+  hostDiskGroups: 0
+  # Required: GiB the root disks of all instances take at most, a rolling update
+  # included. The gate keeps the sum of all clusters below the size of the node pool.
+  diskGiB: 0
 
 # topology.version. It needs a `capi:kubeadm/<version>` image on CAPN's image
 # server (https://images.linuxcontainers.org/capn/streams/v1/images.json).
@@ -122,8 +163,9 @@ topology:
   # Odd (stacked etcd).
   controlPlane:
     replicas: 3
-  workers:
-    replicas: 2
+  # The class chart's worker groups, by name.
+  workerGroups:
+    - {name: default, replicas: 2}
 
 # [IPv4, IPv6] each.
 clusterNetwork:
@@ -155,6 +197,18 @@ apiProxy:
     proxy: 300
     livez: 600
 
+# Host ports that lead to an address inside the cluster, through proxy devices
+# `ingress-<name>` of the load-balancer instance: listenAddress:<port> of the
+# host to targetAddress:<port>. Off while `ports` is empty.
+ingressProxy:
+  # IPv4 address of the host, and of the cluster's internal MetalLB range.
+  listenAddress: ""
+  targetAddress: ""
+  # Send the client's address in a PROXY protocol header.
+  proxyProtocol: false
+  # <name>: <port>
+  ports: {}
+
 # `helm test`: waits until the Cluster has converged (topology applied, nothing
 # rolling out or scaling, Available).
 tests:
@@ -164,13 +218,30 @@ tests:
   timeoutSeconds: 7200
 ```
 
+## cluster-doctor
+
+The health check of a cluster's platform, as `helm test` Pods: `check` looks,
+`record` also notes which workloads are ready, `compare` requires them again
+after an upgrade. Installed in every cluster; the upgrade gate runs them.
+
+Version `3.0.0`, appVersion ``. `values.schema.json` validates the values (`additionalProperties: false`).
+
+```yaml
+# The test Pods.
+tests:
+  # Python 3 standard library only.
+  image: "python:3.14.10-alpine3.24@sha256:5862d971d1f0ae26b258cefa4e893556b1d3aba81bd2ff30888704ad378bab67"
+  # How long a finding may take to settle, in seconds; Ceph alone gets 20 minutes.
+  timeoutSeconds: 600
+```
+
 ## cni-calico
 
 The Calico tigera-operator. It creates the Calico and operator.tigera.io CRDs
-itself (`manageCRDs`, the upstream default); the Installation, the APIServer
-and Gate B are in charts/cni-calico-config, installed after this release.
+itself (`manageCRDs`, the upstream default); the Installation and
+the APIServer are in charts/cni-calico-config, installed after this release.
 
-Version `2.0.0`, appVersion `v3.33.1`. Dependency `tigera-operator` `v3.33.1` from https://docs.tigera.io/calico/charts. No schema: the values pass through to the upstream chart.
+Version `3.0.0`, appVersion `v3.33.1`. Dependency `tigera-operator` `v3.33.1` from https://docs.tigera.io/calico/charts. No schema: the values pass through to the upstream chart.
 
 ```yaml
 # The operator release renders no custom resources: they need the CRDs the
@@ -209,11 +280,11 @@ tigera-operator:
 
 ## cni-calico-config
 
-Calico configuration: the dual-stack Installation and the APIServer, and Gate B
-as `helm test` (every node Ready; pods on two workers reachable over IPv4 and
-IPv6). Installed after charts/cni-calico, whose operator creates the CRDs.
+Calico configuration: the dual-stack Installation and the APIServer, and a
+`helm test` that waits until every node runs this Calico version. Installed
+after charts/cni-calico, whose operator creates the CRDs.
 
-Version `2.0.0`, appVersion `v3.33.1`. `values.schema.json` validates the values (`additionalProperties: false`).
+Version `3.0.0`, appVersion `v3.33.1`. `values.schema.json` validates the values (`additionalProperties: false`).
 
 ```yaml
 # Pod CIDRs as [IPv4, IPv6]; they must be the Cluster's pod network.
@@ -222,7 +293,79 @@ calico:
     cidrBlocks:
       - "10.244.0.0/16"
       - "fd42:77:2::/56"
+  # Between nodes: `direct` (each node has a route to every other node's Pods; all
+  # nodes share one L2 network) or `tunnel` (VXLAN).
+  routing: direct
 
+# `helm test`: the operator has rolled out this chart's Calico version everywhere.
+tests:
+  kubectlImage: "registry.k8s.io/kubectl:v1.37.2@sha256:fe049faa65ae483ac200009a949a68fa4c9985daea12c9cb1195c9c7965301fc"
+  timeoutSeconds: 600
+```
+
+## cni-cilium
+
+Cilium for a workload cluster on virtual machines: dual-stack, routes
+between the nodes on eth0 (VXLAN on request), in place of kube-proxy; a `helm test` that waits until every
+node runs this version. MetalLB announces the VIPs.
+
+Version `3.0.0`, appVersion `1.20.6`. Dependency `cilium` `1.20.6` from https://helm.cilium.io/. `values.schema.json` validates the values (`additionalProperties: false`).
+
+```yaml
+cilium:
+  # The API server as the nodes reach it, the Cluster's control-plane endpoint
+  # (required): without kube-proxy nothing else leads to it before Cilium runs.
+  k8sServiceHost: ""
+  k8sServicePort: 6443
+
+  kubeProxyReplacement: true
+  ipv4: {enabled: true}
+  ipv6: {enabled: true}
+  # Pod CIDRs per node from the controller manager, as for kubeadm's defaults.
+  ipam: {mode: kubernetes}
+  # Node to node over eth0, where the nodes' InternalIPs are: a route to every
+  # other node's Pods (all nodes share one L2 network). The CIDRs are the Cluster's
+  # pod network, which is not masqueraded. With `routingMode: tunnel`:
+  # `tunnelProtocol: vxlan`, `autoDirectNodeRoutes: false`, no CIDRs.
+  routingMode: native
+  autoDirectNodeRoutes: true
+  ipv4NativeRoutingCIDR: "10.244.0.0/16"
+  ipv6NativeRoutingCIDR: "fd42:77:2::/56"
+  # The agents read their configuration only at start.
+  rollOutCiliumPods: true
+  # Services are served on both interfaces, NodePorts on every address.
+  devices: [eth0, eth1]
+  nodePort:
+    addresses: ["0.0.0.0/0", "::/0"]
+  # Pod egress leaves through eth0 only; eth1 answers what arrived on it.
+  egressMasqueradeInterfaces: eth0
+  # Pod traffic passes the node's routing rules and netfilter, where the
+  # connections of eth1 are marked (charts/capi-cluster-class).
+  bpf:
+    hostLegacyRouting: true
+    # Programs as traffic-control filters, after the node's own first filter on
+    # eth1 (charts/capi-cluster-class): it drops what a neighbour sends to a Pod's address.
+    enableTCX: false
+  extraConfig:
+    bpf-filter-priority: "2"
+  # MetalLB announces.
+  l2announcements: {enabled: false}
+  operator: {rollOutPods: true}
+
+# `helm test`: every node runs this chart's Cilium.
+tests:
+  kubectlImage: "registry.k8s.io/kubectl:v1.37.2@sha256:fe049faa65ae483ac200009a949a68fa4c9985daea12c9cb1195c9c7965301fc"
+  timeoutSeconds: 600
+```
+
+## cni-gate
+
+Gate B as `helm test`: every node Ready, pods on two workers reachable over
+IPv4 and IPv6, a NetworkPolicy enforced. The same check for every CNI, installed after it.
+
+Version `3.0.0`, appVersion ``. `values.schema.json` validates the values (`additionalProperties: false`).
+
+```yaml
 # Gate B (`helm test`).
 tests:
   # The servers and the client (Kubernetes' e2e test image: netexec, sh, dig, curl).
@@ -243,7 +386,7 @@ L2 advertisement and Gate A are in charts/metallb-config, installed after this
 release: the upstream chart ships its CRDs as templates, so a pool in the same
 release would not validate at install time.
 
-Version `2.0.0`, appVersion `v0.16.2`. Dependency `metallb` `0.16.2` from https://metallb.github.io/metallb. No schema: the values pass through to the upstream chart.
+Version `3.0.0`, appVersion `v0.16.2`. Dependency `metallb` `0.16.2` from https://metallb.github.io/metallb. No schema: the values pass through to the upstream chart.
 
 ```yaml
 # Native mode: the speaker answers ARP/NDP itself; neither FRR nor frr-k8s (the
@@ -262,7 +405,7 @@ The IPv6 address pool and its L2 advertisement (workers only, one interface),
 and Gate A as `helm test` (a LoadBalancer Service gets a pool address and
 answers). Installed after charts/metallb, which registers the CRDs.
 
-Version `2.0.0`, appVersion `v0.16.2`. `values.schema.json` validates the values (`additionalProperties: false`).
+Version `3.0.0`, appVersion `v0.16.2`. `values.schema.json` validates the values (`additionalProperties: false`).
 
 ```yaml
 pool:
@@ -270,6 +413,10 @@ pool:
   # external network is IPv6 only; a range rather than a prefix keeps the
   # prefix's subnet-router address (`<prefix>::`) out of the pool.
   rangeV6: ""
+  # IPv4 addresses on the internal network (`<first>-<last>`, outside of LXD's
+  # DHCP ranges) for Services that ask for one by annotation, announced on eth0:
+  # the target of host ports that lead into the cluster. Empty = none.
+  internalRangeV4: ""
 
 l2:
   # Only workers announce, on eth1 (the network contract); `extraNodeSelectors`
@@ -284,4 +431,154 @@ tests:
   # makes the gate fail (a negative test).
   probePort: 80
   timeoutSeconds: 300
+```
+
+## rook-cluster
+
+A Ceph cluster on the disks named `ceph` that worker groups with a host disk
+have: block volumes (StorageClass ceph-block, the default) and S3 buckets
+(ceph-bucket), three copies on three nodes; and Gate C as `helm test`.
+Installed after charts/rook-operator.
+
+Version `3.0.0`, appVersion `v1.21.5`. Dependency `rook-ceph-cluster` `v1.21.5` from https://charts.rook.io/release. Dependency `ceph-csi-drivers` `1.1.1` from https://ceph.github.io/ceph-csi-operator. `values.schema.json` validates the values (`additionalProperties: false`).
+
+```yaml
+rook-ceph-cluster:
+  operatorNamespace: rook-ceph
+  # `ceph` commands for the runbook: kubectl -n rook-ceph exec deploy/rook-ceph-tools -- ceph status
+  toolbox:
+    enabled: true
+
+  cephClusterSpec:
+    dataDirHostPath: /var/lib/rook
+    # A new Rook or Ceph version starts only on a healthy cluster.
+    skipUpgradeChecks: false
+    continueUpgradeAfterChecksEvenIfNotHealthy: false
+    security:
+      cephx:
+        csi:
+          # The newer key type needs a kernel >= 7.0; the node image has 6.8.
+          keyType: aes
+    mon: {count: 3, allowMultiplePerNode: false}
+    mgr: {count: 2, allowMultiplePerNode: false}
+    # The nodes come and go with every upgrade: storage nodes are recognized by
+    # their disk, never listed by name.
+    storage:
+      useAllNodes: true
+      useAllDevices: false
+      # LXD names the disk of a device after it.
+      devicePathFilter: "^/dev/disk/by-id/scsi-0QEMU_QEMU_HARDDISK_lxd_ceph$"
+    # An OSD whose node is replaced comes back on the new node with its disk.
+    removeOSDsIfOutAndSafeToRemove: false
+    disruptionManagement:
+      managePodBudgets: true
+      osdMaintenanceTimeout: 30
+    # Deleting the cluster never waits for its volumes and never wipes a disk:
+    # its owner does (doc/runbooks/ceph.md).
+    cleanupPolicy:
+      confirmation: ""
+      allowUninstallWithVolumes: true
+
+  cephBlockPools:
+    - name: ceph-blockpool
+      spec:
+        failureDomain: host
+        replicated: {size: 3}
+      storageClass:
+        enabled: true
+        name: ceph-block
+        isDefault: true
+        reclaimPolicy: Delete
+        allowVolumeExpansion: true
+        volumeBindingMode: Immediate
+        parameters:
+          imageFormat: "2"
+          imageFeatures: layering
+          csi.storage.k8s.io/provisioner-secret-name: rook-csi-rbd-provisioner
+          csi.storage.k8s.io/provisioner-secret-namespace: "{{ .Release.Namespace }}"
+          csi.storage.k8s.io/controller-expand-secret-name: rook-csi-rbd-provisioner
+          csi.storage.k8s.io/controller-expand-secret-namespace: "{{ .Release.Namespace }}"
+          csi.storage.k8s.io/controller-publish-secret-name: rook-csi-rbd-provisioner
+          csi.storage.k8s.io/controller-publish-secret-namespace: "{{ .Release.Namespace }}"
+          csi.storage.k8s.io/node-stage-secret-name: rook-csi-rbd-node
+          csi.storage.k8s.io/node-stage-secret-namespace: "{{ .Release.Namespace }}"
+          csi.storage.k8s.io/node-publish-secret-name: rook-csi-rbd-node
+          csi.storage.k8s.io/node-publish-secret-namespace: "{{ .Release.Namespace }}"
+          csi.storage.k8s.io/fstype: ext4
+
+  cephFileSystems: []
+
+  cephObjectStores:
+    - name: ceph-objectstore
+      spec:
+        metadataPool:
+          failureDomain: host
+          replicated: {size: 3}
+        dataPool:
+          failureDomain: host
+          replicated: {size: 3}
+        preservePoolsOnDelete: false
+        gateway:
+          port: 80
+          instances: 2
+          resources:
+            limits: {memory: "2Gi"}
+            requests: {cpu: 100m, memory: 512Mi}
+      storageClass:
+        enabled: true
+        name: ceph-bucket
+        reclaimPolicy: Delete
+        volumeBindingMode: Immediate
+        parameters: {region: us-east-1}
+      ingress: {enabled: false}
+      route: {enabled: false}
+
+# The RBD driver only, as Rook's own values for this chart have it; the image set is
+# the ConfigMap the Rook operator writes.
+ceph-csi-drivers:
+  operatorConfig:
+    namespace: rook-ceph
+    driverSpecDefaults:
+      imageSet: {name: rook-csi-operator-image-set-configmap}
+      nodePlugin: {priorityClassName: system-node-critical}
+      controllerPlugin: {priorityClassName: system-cluster-critical}
+  drivers:
+    rbd:
+      enabled: true
+      name: rook-ceph.rbd.csi.ceph.com
+      # It detaches the volumes of a node that goes, and the node waits for that. A change of the
+      # nodes' template drains every storage node at once: only the control plane has room then.
+      controllerPlugin:
+        replicas: 1
+        tolerations:
+          - {key: node-role.kubernetes.io/control-plane, operator: Exists, effect: NoSchedule}
+    cephfs: {enabled: false}
+    nfs: {enabled: false}
+    nvmeof: {enabled: false}
+
+# Moves an OSD and a monitor to the machine that replaced their node
+# (files/daemon_follower.py).
+daemonFollower:
+  # Python 3 standard library only.
+  image: "python:3.14.10-alpine3.24@sha256:5862d971d1f0ae26b258cefa4e893556b1d3aba81bd2ff30888704ad378bab67"
+
+# Gate C (`helm test`).
+tests:
+  # Python 3 standard library only.
+  image: "python:3.14.10-alpine3.24@sha256:5862d971d1f0ae26b258cefa4e893556b1d3aba81bd2ff30888704ad378bab67"
+  # Until Ceph is healthy, a volume attached, a bucket served; in seconds.
+  timeoutSeconds: 3000
+```
+
+## rook-operator
+
+The Rook operator and the Ceph CSI operator with their CRDs. The Ceph cluster and
+its CSI driver are in charts/rook-cluster, installed after this release.
+
+Version `3.0.0`, appVersion `v1.21.5`. Dependency `rook-ceph` `v1.21.5` from https://charts.rook.io/release. `values.schema.json` validates the values (`additionalProperties: false`).
+
+```yaml
+# Upstream's defaults: the operator and the Ceph CSI operator. The CSI driver is
+# declared in charts/rook-cluster.
+rook-ceph: {}
 ```

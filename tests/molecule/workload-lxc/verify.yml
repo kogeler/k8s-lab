@@ -1,0 +1,21 @@
+---
+- name: "Verify | workload-lxc | lab-default"
+  hosts: all
+  gather_facts: false
+  become: false
+  vars_files: [../shared/vars.yml]
+  tasks:
+    - name: "Verify | workload-lxc | the cluster"
+      ansible.builtin.include_tasks: ../shared/verify/cluster.yml
+      vars:
+        _name: lab-default
+
+    - name: "Verify | workload-lxc | managed by mgmt-1"
+      ansible.builtin.include_tasks: ../shared/verify/cluster-api.yml
+      vars:
+        _managed: [lab-default]
+
+    - name: "Verify | workload-lxc | destroy"
+      ansible.builtin.include_tasks: ../shared/tasks/destroy.yml
+      loop: [lab-default]
+      loop_control: {loop_var: _name}

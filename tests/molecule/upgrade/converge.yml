@@ -1,0 +1,7 @@
+---
+- name: "Converge | upgrade | a mgmt-1 to upgrade"
+  ansible.builtin.import_playbook: ../shared/workloads.yml
+  vars:
+    k8s_lab_kubernetes_version: "v1.36.4"
+    harness_clusters: [lab-default]
+    harness_overrides: {lab-default: {cluster: {kubernetes_version: "v1.36.4"}}}

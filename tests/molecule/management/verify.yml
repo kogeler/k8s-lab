@@ -1,0 +1,220 @@
+---
+- name: "Verify | management | mgmt-1"
+  hosts: all
+  gather_facts: false
+  become: false
+  vars_files: [../shared/vars.yml]
+  tasks:
+    - name: "Verify | management | mgmt-1 from inside and outside"
+      ansible.builtin.include_tasks: "../shared/verify/{{ item }}.yml"
+      loop: [nodes, routes, paths, external-probe, external-pods, gates]
+      vars:
+        _c: "{{ _mgmt }}"
+
+    - name: "Verify | management | it manages itself, and nothing else"
+      ansible.builtin.include_tasks: ../shared/verify/cluster-api.yml
+      vars:
+        _managed: []
+
+# Re-run safety and ownership: after the idempotence step (a second full run)
+# nothing was re-created or restarted, mgmt-1 is owned by Helm releases on
+# itself, and the roles refuse or do nothing where they must.
+- name: "Verify | management | re-run safety and ownership"
+  hosts: all
+  # The roles below read the host address, which the harness takes from facts.
+  gather_facts: true
+  become: false
+  vars:
+    _socket: /var/snap/lxd/common/lxd/unix.socket
+    _mgmt_kubeconfig: "{{ k8s_lab_artifacts_dir }}/mgmt.kubeconfig"
+    _mgmt_kubeconfig_host: "{{ k8s_lab_opt_root }}/etc/mgmt.kubeconfig"
+    _bootstrap_url: >-
+      http://localhost/1.0/instances/{{ k8s_lab_bootstrap_instance_name }}?project={{ k8s_lab_project_name }}
+  tasks:
+    - name: "Verify | management | rerun | the bootstrap instance is gone"
+      ansible.builtin.uri:
+        url: "{{ _bootstrap_url }}"
+        unix_socket: "{{ _socket }}"
+        status_code: 404
+      become: true
+
+    - name: "Verify | management | rerun | releases on mgmt-1"
+      ansible.builtin.command:
+        argv: [helm, list, --namespace, "{{ k8s_lab_cluster_namespace }}", --kubeconfig, "{{ _mgmt_kubeconfig }}", --output, json]
+      register: _verify_rerun_releases
+      changed_when: false
+      delegate_to: localhost
+
+    - name: "Verify | management | rerun | mgmt-1 owns its ClusterClass and Cluster releases"
+      ansible.builtin.assert:
+        that:
+          - _releases | selectattr('name', 'equalto', k8s_lab_management_cluster_name) | map(attribute='status') | list == ['deployed']
+          - _releases | selectattr('name', 'equalto', k8s_lab_management_cluster_name ~ '-class') | map(attribute='status') | list == ['deployed']
+        fail_msg: "releases on mgmt-1: {{ _releases | map(attribute='name') | list }}"
+      vars:
+        _releases: "{{ _verify_rerun_releases.stdout | from_json }}"
+
+    # ---- handoff and identity hygiene ---------------------------------------
+    - name: "Verify | management | handoff | read handoff.json"
+      ansible.builtin.slurp:
+        src: "{{ k8s_lab_artifacts_dir }}/handoff.json"
+      register: _verify_handoff
+      delegate_to: localhost
+
+    - name: "Verify | management | handoff | handoff.json holds exactly the management-side values"
+      ansible.builtin.assert:
+        that: _handoff == _expected
+        fail_msg: "handoff {{ _handoff }}, expected {{ _expected }}"
+      vars:
+        _handoff: "{{ _verify_handoff.content | b64decode | from_json }}"
+        _expected:
+          lxd_host_address: "{{ k8s_lab_lxd_host_address }}"
+          cluster_namespace: "{{ k8s_lab_cluster_namespace }}"
+          infrastructure_secret_name: "{{ k8s_lab_infrastructure_secret_name }}"
+          mgmt_kubeconfig_path: "{{ _mgmt_kubeconfig }}"
+          storage_pool_name: "{{ k8s_lab_storage_pool_name }}"
+          node_disks_gib: "{{ lxd_pool.max_size_gib - 20 }}"
+          node_disks_media: ssd
+          slow_disk_tuning: false
+          cluster_networks: "{{ k8s_lab_cluster_networks }}"
+          vm_supported: "{{ _handoff.vm_supported }}"
+
+    - name: "Verify | management | identity | read the CAPN identity Secret on mgmt-1"
+      kubernetes.core.k8s_info:
+        kubeconfig: "{{ _mgmt_kubeconfig }}"
+        kind: Secret
+        namespace: "{{ k8s_lab_cluster_namespace }}"
+        name: "{{ k8s_lab_infrastructure_secret_name }}"
+      register: _verify_identity_secret
+      delegate_to: localhost
+      vars:
+        ansible_python_interpreter: "{{ ansible_playbook_python }}"
+      # The Secret carries the client key.
+      no_log: true
+
+    - name: "Verify | management | identity | stat the client key"
+      ansible.builtin.stat:
+        path: "{{ k8s_lab_opt_root }}/etc/capn_identity/client.key"
+      register: _verify_identity_key
+      become: true
+
+    - name: "Verify | management | identity | LXD trust entries"
+      ansible.builtin.uri:
+        url: http://localhost/1.0/certificates?recursion=1
+        unix_socket: "{{ _socket }}"
+      register: _verify_identity_trust
+      become: true
+
+    # Server-side apply leaves no last-applied annotation that would carry the key.
+    - name: "Verify | management | identity | key private, Secret applied server-side, one trusted identity"
+      ansible.builtin.assert:
+        that:
+          - _verify_identity_key.stat.mode == '0600'
+          - "'kubectl.kubernetes.io/last-applied-configuration' not in _meta.annotations | default({})"
+          - "'k8s-lab' in _meta.managedFields | map(attribute='manager')"
+          - _meta.labels['clusterctl.cluster.x-k8s.io/move'] | default('') == 'true'
+          - _trust | length == 1
+        fail_msg: >-
+          key mode {{ _verify_identity_key.stat.mode }}, annotations {{ (_meta.annotations | default({})).keys() | list }},
+          managers {{ _meta.managedFields | map(attribute='manager') | list }}, k8slab-capn trust entries {{ _trust | length }}
+      vars:
+        _meta: "{{ _verify_identity_secret.resources[0].metadata }}"
+        _trust: "{{ _verify_identity_trust.json.metadata | selectattr('name', 'match', '^k8slab-capn(-|$)') | list }}"
+
+    - name: "Verify | management | rerun | read the first run's record"
+      ansible.builtin.slurp:
+        src: "{{ k8s_lab_artifacts_dir }}/first-run.json"
+      register: _verify_rerun_first
+      delegate_to: localhost
+
+    - name: "Verify | management | rerun | instances now"
+      ansible.builtin.uri:
+        url: "http://localhost/1.0/instances?project={{ k8s_lab_project_name }}&recursion=1"
+        unix_socket: "{{ _socket }}"
+        return_content: true
+      register: _verify_rerun_instances
+      become: true
+
+    - name: "Verify | management | rerun | Machines now"
+      kubernetes.core.k8s_info:
+        kubeconfig: "{{ _mgmt_kubeconfig }}"
+        api_version: cluster.x-k8s.io/v1beta2
+        kind: Machine
+        namespace: "{{ k8s_lab_cluster_namespace }}"
+      register: _verify_rerun_machines
+      delegate_to: localhost
+      vars:
+        ansible_python_interpreter: "{{ ansible_playbook_python }}"
+
+    - name: "Verify | management | rerun | the second run re-created nothing"
+      ansible.builtin.assert:
+        that:
+          - _now_instances == _first.instances
+          - _now_machines == _first.machines
+        fail_msg: >-
+          instances first={{ _first.instances }} now={{ _now_instances }};
+          machines first={{ _first.machines }} now={{ _now_machines }}
+      vars:
+        _first: "{{ _verify_rerun_first.content | b64decode | from_json }}"
+        _now_instances: "{{ _verify_rerun_instances.json.metadata | items2dict(key_name='name', value_name='created_at') }}"
+        _now_machines: "{{ _verify_rerun_machines.resources | map(attribute='metadata') | items2dict(key_name='name', value_name='uid') }}"
+
+    - name: "Verify | management | rerun | without mgmt.kubeconfig the state refuses to bootstrap"
+      become: true
+      block:
+        - name: "Verify | management | rerun | move the host-side mgmt.kubeconfig away"
+          ansible.builtin.command:
+            argv: [mv, "{{ _mgmt_kubeconfig_host }}", "{{ _mgmt_kubeconfig_host }}.verify"]
+          changed_when: true
+
+        - name: "Verify | management | rerun | evaluate the state"
+          ansible.builtin.include_role:
+            name: management_cluster
+            tasks_from: state
+
+        - name: "Verify | management | rerun | the state should have refused"
+          ansible.builtin.fail:
+            msg: "state was {{ k8s_lab_management_state }} without mgmt.kubeconfig; expected a refusal"
+      rescue:
+        - name: "Verify | management | rerun | refused with the documented message"
+          ansible.builtin.assert:
+            that: ansible_failed_result.msg is search('Refusing to bootstrap over a live cluster')
+            fail_msg: "unexpected failure: {{ ansible_failed_result.msg | default(ansible_failed_result) }}"
+      always:
+        - name: "Verify | management | rerun | restore mgmt.kubeconfig"
+          ansible.builtin.command:
+            argv: [mv, "{{ _mgmt_kubeconfig_host }}.verify", "{{ _mgmt_kubeconfig_host }}"]
+          changed_when: true
+
+    # `apply: become` keeps the roles' own `become: false` on runner-side tasks
+    # (an `ansible_become` variable would override it).
+    - name: "Verify | management | rerun | state on the pivoted host"
+      ansible.builtin.include_role:
+        name: management_cluster
+        tasks_from: state
+        apply:
+          become: true
+
+    - name: "Verify | management | rerun | the state is self-hosted"
+      ansible.builtin.assert:
+        that: k8s_lab_management_state == 'self_hosted'
+
+    - name: "Verify | management | rerun | each bootstrap-stage entry point alone does nothing"
+      ansible.builtin.include_role:
+        name: "{{ item.role }}"
+        tasks_from: "{{ item.tasks_from }}"
+        apply:
+          become: true
+      loop:
+        - {role: bootstrap, tasks_from: main}
+        - {role: clusterctl, tasks_from: pivot}
+        - {role: bootstrap, tasks_from: destroy}
+      loop_control:
+        label: "{{ item.role }} : {{ item.tasks_from }}"
+
+    - name: "Verify | management | rerun | still no bootstrap instance"
+      ansible.builtin.uri:
+        url: "{{ _bootstrap_url }}"
+        unix_socket: "{{ _socket }}"
+        status_code: 404
+      become: true

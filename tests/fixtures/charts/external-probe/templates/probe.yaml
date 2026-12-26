@@ -47,8 +47,10 @@ metadata:
 spec:
   type: LoadBalancer
   ipFamilyPolicy: SingleStack
-  ipFamilies: [IPv6]
+  ipFamilies: [{{ ternary "IPv6" "IPv4" (contains ":" .Values.address) }}]
   selector:
     app.kubernetes.io/instance: {{ .Release.Name }}
   ports:
-    - {name: http, port: 80, targetPort: http}
+    {{- range .Values.ports }}
+    - {name: http-{{ . }}, port: {{ . }}, targetPort: http}
+    {{- end }}

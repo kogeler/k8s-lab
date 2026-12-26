@@ -1,21 +1,27 @@
 ---
-- name: "Prepare | gha | refuse outside GitHub Actions"
-  ansible.builtin.import_playbook: ci-only.yml
-
-# The runner first: Docker out of the way, no swap, disk space, a loop device
-# for the pool. Then the same harness preparation as on the VM.
-- name: "Prepare | gha | runner"
+# Changes the machine it runs on: Docker, swap, iptables, disks.
+- name: "Prepare | gha | the runner as the test host"
   hosts: all
-  gather_facts: true
+  connection: local
+  gather_facts: false
   become: true
+  any_errors_fatal: true
+  vars:
+    ansible_python_interpreter: /usr/bin/python3
   tasks:
+    - name: "Prepare | gha | refuse outside GitHub Actions"
+      ansible.builtin.assert:
+        that: lookup('ansible.builtin.env', 'GITHUB_ACTIONS') == 'true'
+        fail_msg: "The gha scenario runs only in GitHub Actions; use the other scenarios on the local VM."
+
     - name: "Prepare | gha | runner cleanup"
       ansible.builtin.include_tasks: tasks/runner-cleanup.yml
 
-    - name: "Prepare | gha | loop device for the pool"
-      ansible.builtin.include_tasks: tasks/loopback-pool.yml
-      vars:
-        _gha_pool_gb: 40
+    - name: "Prepare | gha | disks of the node pool"
+      ansible.builtin.include_tasks: tasks/pool-disks.yml
 
-- name: "Prepare | gha | harness"
-  ansible.builtin.import_playbook: ../shared/prepare.yml
+    - name: "Prepare | gha | reached over SSH like the VM"
+      ansible.builtin.command:
+        argv: ["{{ playbook_dir }}/files/ssh-to-itself.sh", "{{ harness_repo_root }}/tests/vagrant/debian13/.vagrant/ssh-config"]
+      changed_when: true
+      become: false

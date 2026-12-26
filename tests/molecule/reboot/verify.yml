@@ -1,0 +1,39 @@
+---
+- name: "Verify | reboot | lab-ceph"
+  hosts: all
+  gather_facts: true
+  become: false
+  vars_files: [../shared/vars.yml]
+  tasks:
+    - name: "Verify | reboot | describe"
+      ansible.builtin.include_tasks: ../shared/tasks/describe.yml
+      vars:
+        _name: lab-ceph
+
+    - name: "Verify | reboot | an application and its client"
+      ansible.builtin.include_tasks: ../shared/load/probe.yml
+
+    - name: "Verify | reboot | the host"
+      ansible.builtin.include_tasks: tasks/reboot.yml
+      vars: {_power_cut: false}
+
+    - name: "Verify | reboot | the client again"
+      ansible.builtin.include_tasks: ../shared/load/probe.yml
+
+    # The kernel writes its page cache out after half a minute at the latest.
+    - name: "Verify | reboot | the client writes for a while"
+      ansible.builtin.pause: {seconds: 40}
+
+    - name: "Verify | reboot | a power cut"
+      ansible.builtin.include_tasks: tasks/reboot.yml
+      vars: {_power_cut: true}
+
+    - name: "Verify | reboot | destroy"
+      ansible.builtin.include_tasks: ../shared/tasks/destroy.yml
+      loop: [lab-ceph]
+      loop_control: {loop_var: _name}
+
+    - name: "Verify | reboot | empty its volumes for the next scenario"
+      ansible.builtin.include_tasks:
+        file: ../shared/tasks/wipe-ceph-disks.yml
+        apply: {become: true}

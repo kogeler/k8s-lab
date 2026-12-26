@@ -1,0 +1,22 @@
+# Managed by the k8s-lab lxd role.
+[Unit]
+Description=k8s-lab: device nodes of the disks virtual-machine nodes may get
+# Without the default dependencies: sockets, LXD's among them, come before
+# basic.target, which every ordinary service waits for.
+DefaultDependencies=no
+Conflicts=shutdown.target
+After=local-fs.target
+Before=snap.lxd.daemon.service snap.lxd.daemon.unix.socket shutdown.target
+{% for path in lxd_disk_sources.values() %}
+{% set unit = path[1:] | replace('-', '\\x2d') | replace('/', '-') ~ '.device' %}
+Wants={{ unit }}
+After={{ unit }}
+{% endfor %}
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart={{ _lxd_disks_script }}
+
+[Install]
+WantedBy=multi-user.target

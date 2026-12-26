@@ -1,0 +1,183 @@
+{{- $security := dict "runAsNonRoot" true "runAsUser" 65534 "allowPrivilegeEscalation" false "readOnlyRootFilesystem" true "capabilities" (dict "drop" (list "ALL")) "seccompProfile" (dict "type" "RuntimeDefault") -}}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ .Release.Name }}-web
+  namespace: {{ .Release.Namespace }}
+spec:
+  replicas: 2
+  selector:
+    matchLabels: {app: {{ .Release.Name }}-web}
+  template:
+    metadata:
+      labels: {app: {{ .Release.Name }}-web}
+    spec:
+      automountServiceAccountToken: false
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector:
+            matchLabels: {app: {{ .Release.Name }}-web}
+      containers:
+        - name: web
+          image: {{ .Values.webImage | quote }}
+          args: ["netexec", "--http-port=8080", "--udp-port=-1", "--delay-shutdown=10"]
+          readinessProbe:
+            httpGet: {path: /hostname, port: 8080}
+            periodSeconds: 2
+          securityContext:
+            {{- toYaml $security | nindent 12 }}
+          resources:
+            requests: {cpu: 10m, memory: 16Mi}
+            limits: {memory: 64Mi}
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: {{ .Release.Name }}-web
+  namespace: {{ .Release.Namespace }}
+spec:
+  minAvailable: 1
+  selector:
+    matchLabels: {app: {{ .Release.Name }}-web}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ .Release.Name }}-web
+  namespace: {{ .Release.Namespace }}
+  annotations:
+    metallb.io/loadBalancerIPs: {{ .Values.webAddress | quote }}
+spec:
+  type: LoadBalancer
+  ipFamilyPolicy: SingleStack
+  ipFamilies: [IPv6]
+  selector: {app: {{ .Release.Name }}-web}
+  ports:
+    - {port: 80, targetPort: 8080}
+{{- if .Values.storage }}
+---
+apiVersion: objectbucket.io/v1alpha1
+kind: ObjectBucketClaim
+metadata:
+  name: {{ .Release.Name }}-store
+  namespace: {{ .Release.Namespace }}
+spec:
+  generateBucketName: {{ .Release.Name }}
+  storageClassName: ceph-bucket
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ .Release.Name }}-store-script
+  namespace: {{ .Release.Namespace }}
+data:
+  store.py: |
+    {{- .Files.Get "files/store.py" | trimSuffix "\n" | nindent 4 }}
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: {{ .Release.Name }}-store
+  namespace: {{ .Release.Namespace }}
+spec:
+  serviceName: {{ .Release.Name }}-store
+  replicas: 1
+  selector:
+    matchLabels: {app: {{ .Release.Name }}-store}
+  template:
+    metadata:
+      labels: {app: {{ .Release.Name }}-store}
+    spec:
+      automountServiceAccountToken: false
+      terminationGracePeriodSeconds: 5
+      securityContext:
+        fsGroup: 65534
+      containers:
+        - name: store
+          image: {{ .Values.image | quote }}
+          command: ["python3", "-I", "-u", "/opt/k8s-lab/store.py"]
+          envFrom:
+            - configMapRef: {name: {{ .Release.Name }}-store}
+            - secretRef: {name: {{ .Release.Name }}-store}
+          readinessProbe:
+            httpGet: {path: /, port: 8080}
+            periodSeconds: 2
+          securityContext:
+            {{- toYaml $security | nindent 12 }}
+          resources:
+            requests: {cpu: 10m, memory: 32Mi}
+            limits: {memory: 256Mi}
+          volumeMounts:
+            - {name: data, mountPath: /data}
+            - {name: script, mountPath: /opt/k8s-lab, readOnly: true}
+      volumes:
+        - name: script
+          configMap: {name: {{ .Release.Name }}-store-script}
+  volumeClaimTemplates:
+    - metadata: {name: data}
+      spec:
+        accessModes: [ReadWriteOnce]
+        resources:
+          requests: {storage: 1Gi}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ .Release.Name }}-store
+  namespace: {{ .Release.Namespace }}
+  annotations:
+    metallb.io/loadBalancerIPs: {{ .Values.storeAddress | quote }}
+spec:
+  type: LoadBalancer
+  ipFamilyPolicy: SingleStack
+  ipFamilies: [IPv6]
+  selector: {app: {{ .Release.Name }}-store}
+  ports:
+    - {port: 80, targetPort: 8080}
+---
+# A volume on every storage node: none of them goes before it is detached.
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: {{ .Release.Name }}-holder
+  namespace: {{ .Release.Namespace }}
+spec:
+  serviceName: {{ .Release.Name }}-holder
+  replicas: {{ .Values.holders }}
+  podManagementPolicy: Parallel
+  selector:
+    matchLabels: {app: {{ .Release.Name }}-holder}
+  template:
+    metadata:
+      labels: {app: {{ .Release.Name }}-holder}
+    spec:
+      automountServiceAccountToken: false
+      terminationGracePeriodSeconds: 5
+      securityContext:
+        fsGroup: 65534
+      affinity:
+        podAntiAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            - topologyKey: kubernetes.io/hostname
+              labelSelector:
+                matchLabels: {app: {{ .Release.Name }}-holder}
+      containers:
+        - name: holder
+          image: {{ .Values.image | quote }}
+          command: [sleep, infinity]
+          securityContext:
+            {{- toYaml $security | nindent 12 }}
+          resources:
+            requests: {cpu: 10m, memory: 16Mi}
+            limits: {memory: 64Mi}
+          volumeMounts:
+            - {name: data, mountPath: /data}
+  volumeClaimTemplates:
+    - metadata: {name: data}
+      spec:
+        accessModes: [ReadWriteOnce]
+        resources:
+          requests: {storage: 1Gi}
+{{- end }}

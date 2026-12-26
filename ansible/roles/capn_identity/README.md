@@ -30,7 +30,7 @@ validity, namespaces) to literals.
   restricted to the project (LXD requires unique names, so two identities can be trusted
   side by side during a rotation).
 - On the managing API: each namespace in `capn_identity_namespaces` and in it the
-  Secret (`server`, `server-crt`, `client-crt`, `client-key`, `project`, label
+  Secret (`server`: `capn_identity_lxd_address` and the port LXD listens on, `server-crt`, `client-crt`, `client-key`, `project`, label
   `clusterctl.cluster.x-k8s.io/move`), server-side applied with field manager `k8s-lab`.
 
 ## Re-running
@@ -53,6 +53,6 @@ delete the Secrets.
 ## Tested by
 
 `tests/molecule/bootstrap` (`verify/providers.yml`: Secret against the live LXD) and
-`tests/molecule/e2e-local` (on mgmt-1 after the pivot: key mode, server-side apply, one
+`tests/molecule/management` (on mgmt-1 after the pivot: key mode, server-side apply, one
 trust entry). Rotation was drilled by hand on the e2e harness: converge with
 `capn_identity_rotate: true`, then a replaced worker Machine.

@@ -1,0 +1,127 @@
+{{- /*
+One storage node drains at a time (files/drain_guard.py). The daemon follower keeps `replicas` at the
+number of OSDs; charts/capi-cluster-class has the MachineDrainRule that evicts these Pods first.
+*/}}
+{{- $name := printf "%s-drain-guard" .Release.Name -}}
+{{- $labels := include "rook-cluster.labels" . -}}
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: {{ $name }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- $labels | nindent 4 }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ $name }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- $labels | nindent 4 }}
+rules:
+  - apiGroups: [""]
+    resources: ["pods"]
+    verbs: ["list"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ $name }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- $labels | nindent 4 }}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: {{ $name }}}
+subjects:
+  - {kind: ServiceAccount, name: {{ $name }}, namespace: {{ .Release.Namespace }}}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ $name }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- $labels | nindent 4 }}
+data:
+  drain_guard.py: |
+    {{- .Files.Get "files/drain_guard.py" | trimSuffix "\n" | nindent 4 }}
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: {{ $name }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- $labels | nindent 4 }}
+spec:
+  maxUnavailable: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/instance: {{ .Release.Name }}
+      app.kubernetes.io/component: drain-guard
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $name }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- $labels | nindent 4 }}
+spec:
+  # No `replicas`: the daemon follower's.
+  strategy:
+    rollingUpdate: {maxSurge: 0, maxUnavailable: 1}
+  selector:
+    matchLabels:
+      app.kubernetes.io/instance: {{ .Release.Name }}
+      app.kubernetes.io/component: drain-guard
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/instance: {{ .Release.Name }}
+        app.kubernetes.io/component: drain-guard
+      annotations:
+        checksum/script: {{ .Files.Get "files/drain_guard.py" | sha256sum }}
+    spec:
+      serviceAccountName: {{ $name }}
+      priorityClassName: system-cluster-critical
+      terminationGracePeriodSeconds: 1
+      affinity:
+        podAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            - topologyKey: kubernetes.io/hostname
+              labelSelector:
+                matchLabels: {app: rook-ceph-osd}
+        podAntiAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            - topologyKey: kubernetes.io/hostname
+              labelSelector:
+                matchLabels:
+                  app.kubernetes.io/instance: {{ .Release.Name }}
+                  app.kubernetes.io/component: drain-guard
+      containers:
+        - name: drain-guard
+          image: {{ .Values.daemonFollower.image | quote }}
+          command: ["python3", "-I", "-u", "/opt/k8s-lab/drain_guard.py"]
+          env:
+            - {name: NAMESPACE, value: {{ .Release.Namespace | quote }}}
+            - name: NODE
+              valueFrom:
+                fieldRef: {fieldPath: spec.nodeName}
+          readinessProbe:
+            exec: {command: ["test", "-e", "/run/guard/ready"]}
+            periodSeconds: 3
+            failureThreshold: 1
+          securityContext:
+            {{- include "rook-cluster.containerSecurity" . | nindent 12 }}
+          resources:
+            {{- include "rook-cluster.testResources" . | nindent 12 }}
+          volumeMounts:
+            - {name: script, mountPath: /opt/k8s-lab, readOnly: true}
+            - {name: state, mountPath: /run/guard}
+      volumes:
+        - name: script
+          configMap:
+            name: {{ $name }}
+        - name: state
+          emptyDir: {medium: Memory, sizeLimit: 1Mi}

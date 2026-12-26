@@ -1,0 +1,35 @@
+---
+# Every gate object is a test hook removed on success, except the roles
+# they read with.
+- name: "Verify | gates | gate objects | {{ _c.name }}"
+  kubernetes.core.k8s_info:
+    kubeconfig: "{{ _c.kubeconfig }}"
+    api_version: "{{ item.rsplit('/', 1)[0] if '/' in item else 'v1' }}"
+    kind: "{{ item.split('/') | last }}"
+  loop: "{{ _gate_kinds }}"
+  loop_control:
+    label: "{{ item }}"
+  register: _verify_gate_objects
+  delegate_to: localhost
+  vars:
+    ansible_python_interpreter: "{{ ansible_playbook_python }}"
+    _gate_kinds: [Pod, Service, ServiceAccount, ConfigMap, PersistentVolumeClaim, apps/v1/Deployment, networking.k8s.io/v1/NetworkPolicy, rbac.authorization.k8s.io/v1/Role,
+                  rbac.authorization.k8s.io/v1/RoleBinding, rbac.authorization.k8s.io/v1/ClusterRole,
+                  rbac.authorization.k8s.io/v1/ClusterRoleBinding]
+
+- name: "Verify | gates | only their read-only roles remain | {{ _c.name }}"
+  ansible.builtin.assert:
+    that: _left == _roles[_kind] | default([])
+    fail_msg: "{{ _kind }} objects left by the gates: {{ _left }}"
+    quiet: true
+  loop: "{{ _verify_gate_objects.results }}"
+  loop_control:
+    label: "{{ item.item }}"
+  vars:
+    _kind: "{{ item.item.split('/') | last }}"
+    _roles:
+      ClusterRole: "{{ (['cni-calico-config-version'] if _c.cni == 'calico' else []) + ['cni-gate-b'] }}"
+      Role: "{{ ['cni-cilium-version'] if _c.cni == 'cilium' else [] }}"
+    _left: >-
+      {{ item.resources | map(attribute='metadata.name') | sort
+         | select('search', '-gate-[abc]($|-)|^cni-(gate-b|cilium-version|calico-config-version)$|-test$|-test-cluster-ready$|^cluster-doctor-(check|record|compare)$') | list }}

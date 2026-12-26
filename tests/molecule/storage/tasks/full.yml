@@ -1,0 +1,136 @@
+---
+# Pods, then the nodes themselves write until nothing goes in any more, on every node of lab-small.
+# The pool grows meanwhile; mgmt-1 and lab-second notice nothing. Once the files are gone, so
+# is the space they took, and lab-small recovers by itself.
+- name: "Verify | storage | full | the pool and the instances before"
+  ansible.builtin.shell: &state |
+    set -euo pipefail
+    k8s-lab-pool status --json
+    lxc list --project {{ k8s_lab_project_name }} --format json </dev/null | python3 -c 'import json, sys; print(json.dumps({i["name"]: i["state"]["pid"] for i in json.load(sys.stdin)}))'
+  args: &state_args {executable: /bin/bash}
+  environment: &path {PATH: "/usr/local/sbin:/usr/sbin:/usr/bin:/sbin:/bin:/snap/bin"}
+  register: _verify_full_before
+  changed_when: false
+  become: true
+
+- name: "Verify | storage | full | Pods that write into their emptyDir"
+  kubernetes.core.helm:
+    kubeconfig: "{{ _c.kubeconfig }}"
+    name: k8s-lab-disk-filler
+    chart_ref: "{{ harness_repo_root }}/tests/fixtures/charts/disk-filler"
+    release_namespace: k8s-lab-disk-filler
+    create_namespace: true
+  delegate_to: localhost
+  vars: &runner
+    ansible_python_interpreter: "{{ ansible_playbook_python }}"
+
+# On every worker: what a Pod still holds then is room the node cannot fill.
+- name: "Verify | storage | full | the kubelets of the workers evict them"
+  kubernetes.core.k8s_info:
+    kubeconfig: "{{ _c.kubeconfig }}"
+    kind: Event
+    namespace: k8s-lab-disk-filler
+    field_selectors: [reason=Evicted]
+  register: _verify_full_evicted
+  retries: 60
+  delay: 5
+  until: _verify_full_evicted.resources | default([]) | map(attribute='source.host') | unique | length == _c.cluster.worker_groups.default.count
+  delegate_to: localhost
+  vars: *runner
+
+# Again and again: what the kubelet evicts leaves room behind.
+- name: "Verify | storage | full | the nodes write until their disks stay full"
+  ansible.builtin.shell: |
+    set -uo pipefail
+    for node in {{ _nodes | join(' ') }}; do
+      lxc exec --project {{ k8s_lab_project_name }} $node -- sh -c '
+        for _ in $(seq 20); do
+          dd if=/dev/zero of=/var/fill bs=4M oflag=append conv=notrunc 2>/dev/null
+          sleep 15
+          if [ $(df --output=avail / | tail -1) -lt 100000 ]; then echo stays full; break; fi
+        done' </dev/null &
+    done
+    wait
+  args: *state_args
+  environment: *path
+  register: _verify_full
+  changed_when: true
+  failed_when: _verify_full.stdout | regex_findall('stays full') | length != _nodes | length
+  become: true
+  vars: &nodes
+    _nodes: "{{ (_verify_full_before.stdout_lines[-1] | from_json).keys() | select('match', 'lab-small-') | reject('search', '-lb$') | list }}"
+
+- name: "Verify | storage | full | mgmt-1 and lab-second are healthy"
+  ansible.builtin.command:
+    argv: [helm, test, cluster-doctor, --namespace, cluster-doctor, --kubeconfig, "{{ item }}", --filter, name=cluster-doctor-check, --timeout, 5m, --logs]
+  changed_when: false
+  loop: "{{ _others }}"
+  delegate_to: localhost
+
+- name: "Verify | storage | full | the pool and the instances now"
+  ansible.builtin.shell: *state
+  args: *state_args
+  environment: *path
+  register: _verify_full_now
+  changed_when: false
+  become: true
+
+- name: "Verify | storage | full | the pool grew, no instance was restarted, the cluster has its disks and no more"
+  ansible.builtin.assert:
+    that:
+      # A second run finds a pool that grew in the first.
+      - _now.size_gib > _before.size_gib or _now.data_percent < lxd_pool.autoextend.threshold
+      - _now.size_gib <= lxd_pool.max_size_gib and _now.data_percent < 95
+      - _now.clusters['lab-small'].used_gib > 40 and _now.clusters['lab-small'].used_gib <= _now.clusters['lab-small'].disks_gib
+      - _verify_full_now.stdout_lines[-1] == _verify_full_before.stdout_lines[-1]
+      - _now.clusters.keys() | sort == ['lab-second', 'lab-small', k8s_lab_management_cluster_name] | sort
+    fail_msg: "before {{ _verify_full_before.stdout }}; now {{ _verify_full_now.stdout }}"
+  vars: &states
+    _before: "{{ _verify_full_before.stdout_lines[:-1] | join('') | from_json }}"
+    _now: "{{ _verify_full_now.stdout_lines[:-1] | join('') | from_json }}"
+
+- name: "Verify | storage | full | the files go"
+  ansible.builtin.shell: |
+    set -euo pipefail
+    for node in {{ _nodes | join(' ') }}; do lxc exec --project {{ k8s_lab_project_name }} $node -- rm /var/fill </dev/null; done
+  args: *state_args
+  environment: *path
+  changed_when: true
+  become: true
+  vars: *nodes
+
+- name: "Verify | storage | full | and the Pods"
+  kubernetes.core.helm:
+    kubeconfig: "{{ _c.kubeconfig }}"
+    name: k8s-lab-disk-filler
+    release_namespace: k8s-lab-disk-filler
+    release_state: absent
+    wait: true
+  register: _verify_full_uninstalled
+  retries: 30
+  delay: 10
+  until: _verify_full_uninstalled is succeeded
+  delegate_to: localhost
+  vars: *runner
+
+- name: "Verify | storage | full | lab-small is healthy again"
+  ansible.builtin.command:
+    argv: [helm, test, cluster-doctor, --namespace, cluster-doctor, --kubeconfig, "{{ _c.kubeconfig }}", --filter, name=cluster-doctor-check, --timeout, 25m, --logs]
+  register: _verify_full_doctor
+  changed_when: false
+  retries: 10
+  delay: 30
+  until: _verify_full_doctor.rc == 0
+  delegate_to: localhost
+
+- name: "Verify | storage | full | the space came back"
+  ansible.builtin.shell: *state
+  args: *state_args
+  environment: *path
+  register: _verify_full_after
+  changed_when: false
+  retries: 12
+  delay: 10
+  until: (_verify_full_after.stdout_lines[:-1] | join('') | from_json).used_gib < _now.used_gib - 25
+  become: true
+  vars: *states

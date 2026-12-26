@@ -1,0 +1,134 @@
+---
+# What the later areas build on, whoever provides it: this role (areas snap and
+# bridge) or the host's owner (both switched off). Nothing is changed here.
+- name: "lxd | preflight | read the daemon"
+  ansible.builtin.uri:
+    url: http://localhost/1.0
+    unix_socket: "{{ _lxd_socket }}"
+  register: _lxd_preflight_daemon
+
+- name: "lxd | preflight | LXD is recent enough"
+  ansible.builtin.assert:
+    that: _version is version(_lxd_minimum_version, '>=')
+    fail_msg: >-
+      LXD {{ _version }} is installed; the roles need {{ _lxd_minimum_version }} or later (image
+      registries in a restricted project). Refresh the snap: snap refresh lxd --channel=6/stable.
+    quiet: true
+  vars:
+    _version: &lxd_version "{{ _lxd_preflight_daemon.json.metadata.environment.server_version }}"
+
+- name: "lxd | preflight | LXD accepts CAPN's container images"
+  ansible.builtin.assert:
+    that: _version is version('6.10.2', '<') or _version is version('6.10.4', '>=')
+    fail_msg: >-
+      LXD {{ _version }} takes the overlay whiteouts in CAPN's node images for device nodes and
+      creates no node from them (canonical/lxd#19692). Refresh the snap to 6.10.4 or later:
+      snap refresh lxd --channel=6/candidate until 6/stable has it.
+    quiet: true
+  vars:
+    _version: *lxd_version
+
+- name: "lxd | preflight | which LVM LXD uses"
+  ansible.builtin.command:
+    argv: [snap, get, lxd, lvm.external]
+  register: _lxd_preflight_lvm
+  changed_when: false
+  failed_when: false
+
+- name: "lxd | preflight | LXD uses the host's LVM"
+  ansible.builtin.assert:
+    that: _lxd_preflight_lvm.stdout | trim == 'true'
+    fail_msg: >-
+      LXD uses the LVM of its snap, which knows nothing of the host's settings for the node pool. Run:
+      snap set lxd lvm.external=true && systemctl reload snap.lxd.daemon (no instance restarts).
+    quiet: true
+
+- name: "lxd | preflight | the node pool can be had as lxd_pool says"
+  ansible.builtin.script:
+    cmd: "k8s-lab-pool check {{ _lxd_pool_settings | to_json | quote }}"
+  register: _lxd_preflight_pool
+  changed_when: false
+
+- name: "lxd | preflight | what is allowed but unwise"
+  ansible.builtin.debug:
+    msg: "WARNING: {{ item }}"
+  loop: "{{ (_lxd_preflight_pool.stdout | from_json).warnings }}"
+
+- name: "lxd | preflight | the external bridge"
+  ansible.builtin.stat:
+    path: "/sys/class/net/{{ lxd_bridge_name }}/bridge"
+  register: _lxd_preflight_bridge
+
+- name: "lxd | preflight | the external bridge exists"
+  ansible.builtin.assert:
+    that: _lxd_preflight_bridge.stat.exists
+    fail_msg: >-
+      {{ lxd_bridge_name }} is not a bridge of this host. Create it, or let the role do it
+      (lxd_flow_control_bridge and lxd_uplink_interface).
+    quiet: true
+
+- name: "lxd | preflight | multicast snooping of the external bridge"
+  ansible.builtin.slurp:
+    src: "/sys/class/net/{{ lxd_bridge_name }}/bridge/multicast_snooping"
+  register: _lxd_preflight_snooping
+
+- name: "lxd | preflight | snooping without a querier loses router advertisements"
+  ansible.builtin.debug:
+    msg: >-
+      WARNING: multicast snooping is on for {{ lxd_bridge_name }}. Without an MLD querier on that
+      segment the nodes lose their external addresses after some minutes; set MulticastSnooping=no.
+  when: _lxd_preflight_snooping.content | b64decode | trim != '0'
+
+# The name is the bridge's: Linux allows 15 characters.
+- name: "lxd | preflight | the workload clusters' networks are named and addressed"
+  ansible.builtin.assert:
+    that:
+      - item.name is match('^[a-z][-a-z0-9]{0,13}[a-z0-9]$')
+      - _lxd_networks | map(attribute='name') | select('eq', item.name) | length == 1 and item.name != lxd_bridge_name
+      - item.ipv4 is match('^[0-9.]+/[0-9]+$') and item.ipv6 is match('^[0-9a-f:]+/64$')
+    fail_msg: >-
+      {{ item }}: an internal network has a name of its own (2-15 lower-case letters, digits, dashes), an
+      ipv4_address and an ipv6_address, the gateway's with the prefix length (IPv6: /64).
+    quiet: true
+  loop: "{{ _lxd_networks }}"
+  loop_control:
+    label: "{{ item.name }}"
+
+- name: "lxd | preflight | the internal networks"
+  ansible.builtin.uri:
+    url: "http://localhost/1.0/networks/{{ item }}"
+    unix_socket: "{{ _lxd_socket }}"
+    status_code: [200, 404]
+  loop: "{{ _lxd_networks | map(attribute='name') | list }}"
+  register: _lxd_preflight_network
+
+# A lease outside the subnet strands a node. Two overlapping networks, or a new one whose subnet the host already routes
+# elsewhere, would take each other's traffic.
+- name: "lxd | preflight | every internal network leases its own addresses and overlaps nothing"
+  ansible.builtin.command:
+    argv: [python3, -c, "{{ _overlaps }}", "{{ _lxd_networks | to_json }}", "{{ _new | to_json }}"]
+  register: _lxd_preflight_routes
+  changed_when: false
+  failed_when: _lxd_preflight_routes.rc != 0
+  vars:
+    _new: "{{ _lxd_preflight_network.results | selectattr('status', 'eq', 404) | map(attribute='item') | list }}"
+    _overlaps: |-
+      import ipaddress, itertools, json, subprocess, sys
+      subnets = [(n["name"], ipaddress.ip_interface(n[family]).network) for n in json.loads(sys.argv[1]) for family in ("ipv4", "ipv6")]
+      new = json.loads(sys.argv[2])
+      for n in json.loads(sys.argv[1]):
+          own = ipaddress.ip_interface(n["ipv4"])
+          for leases in n["ranges"].split(","):
+              first, last = (ipaddress.ip_address(a.strip()) for a in leases.split("-"))
+              if first not in own.network or last not in own.network or first > last:
+                  sys.exit(f"{n['name']}: the DHCP range {leases} is not in {own.network}: set ipv4_dhcp_ranges")
+      found = [f"{a} {x} overlaps {b} {y}" for (a, x), (b, y) in itertools.combinations(subnets, 2) if x.version == y.version and x.overlaps(y)]
+      for name, own in subnets:
+          if name not in new:
+              continue
+          out = subprocess.run(["ip", "-j", f"-{own.version}", "route", "show"], capture_output=True, text=True, check=True).stdout
+          for route in json.loads(out or "[]"):
+              if route["dst"] != "default" and ipaddress.ip_network(route["dst"], strict=False).overlaps(own):
+                  found.append(f"{name} {own} overlaps a route of this host: {route['dst']} dev {route.get('dev', '?')}")
+      if found:
+          sys.exit("set other subnets: " + "; ".join(found))

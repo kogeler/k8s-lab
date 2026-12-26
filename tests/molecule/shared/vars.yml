@@ -1,0 +1,31 @@
+---
+# What the verifies of the scenarios share.
+_roots: "{{ harness_repo_root }}/tests/fixtures/terraform/workload"
+_handoff_var: "-var=handoff_path={{ k8s_lab_artifacts_dir }}/handoff.json"
+_mgmt_kubeconfig: "{{ k8s_lab_artifacts_dir }}/mgmt.kubeconfig"
+_capi_namespace: "{{ k8s_lab_cluster_namespace }}"
+_capi_kinds:
+  - {api_version: "cluster.x-k8s.io/v1beta2", kind: Cluster}
+  - {api_version: "cluster.x-k8s.io/v1beta2", kind: Machine}
+  - {api_version: "infrastructure.cluster.x-k8s.io/v1alpha2", kind: LXCCluster}
+  - {api_version: "infrastructure.cluster.x-k8s.io/v1alpha2", kind: LXCMachine}
+# How an address of a node in the external prefix begins.
+_ext6_nodes: "{{ harness_ext6_prefix | regex_replace(':/\\d+$', '') }}"
+# A cluster as the files in verify/ take it (`_c`); tasks/describe.yml makes the same for a
+# workload cluster.
+_mgmt:
+  name: "{{ k8s_lab_management_cluster_name }}"
+  kubeconfig: "{{ _mgmt_kubeconfig }}"
+  network: {ipv4_address: "{{ k8s_lab_internal_ipv4_address }}", ipv6_address: "{{ lxd_network_ipv6_address | default('fd42:77:1::1/64') }}"}
+  cni: calico
+  routing: "{{ management_cluster_pod_routing | default('direct') }}"
+  range: "{{ management_cluster_metallb_vip_range_v6 }}"
+  nodes: "{{ (management_cluster_controlplane_count | default(1)) + (management_cluster_worker_count | default(2)) }}"
+  memory_gib: 4
+  disk_gib: 15
+# load/: an application in the cluster `_c` and a client on the host that never stops;
+# with Ceph the application stores what the client sends.
+_storage: "{{ _c.cluster.worker_groups.values() | selectattr('host_disk', 'defined') | list | length > 0 }}"
+_state_file: /run/k8slab-upgrade-client.json
+_cluster_apply: "{{ ['terraform', '-chdir=' ~ _roots ~ '/cluster', 'apply', '-auto-approve'] + _c.args.cluster }}"
+_addons_apply: "{{ ['terraform', '-chdir=' ~ _roots ~ '/addons', 'apply', '-auto-approve'] + _c.args.addons }}"

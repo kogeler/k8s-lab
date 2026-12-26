@@ -35,7 +35,7 @@ safety that lives in the example's order and conditions is lost by the first ada
 
 - The reference playbook is safe to run any number of times on a live, pivoted host; the e2e
   scenario's second full run changes nothing and keeps every instance and Machine.
-- A role applied alone or out of order does nothing or refuses with a message (the e2e verify
+- A role applied alone or out of order does nothing or refuses with a message (scenario `management`
   applies each transient entry point alone on a pivoted host); a missing one goes unnoticed.
 - Every run pays for the guards' reads of LXD and the managing API, and the `state` entry point
   must run first; the roles that need it fail without it and name it.

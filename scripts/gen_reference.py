@@ -133,7 +133,7 @@ def versions() -> str:
             name, digest = image.split("@")
             rows.append((f"image `{name.rsplit(':', 1)[0]}`", f"{name.rsplit(':', 1)[1]} (by digest)",
                          str(values.relative_to(ROOT))))
-    fixture = ROOT / "tests/fixtures/terraform/workload-clusters/lab-default"
+    fixture = ROOT / "tests/fixtures/terraform/workload"
     providers: dict[str, dict[str, str]] = {}
     for lock in sorted(fixture.glob("*/.terraform.lock.hcl")):
         for name, version in re.findall(r'provider "registry.terraform.io/([^"]+)" \{\s*version\s*=\s*"([^"]+)"',

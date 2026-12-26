@@ -25,10 +25,10 @@ CAPN identity (roles `clusterctl`, `capn_identity`).
 Declared in `meta/argument_specs.yml` (entry points `main` and `state`); names, paths
 and versions default to common variables and published facts
 ([variable contract](../../../doc/variable-contract.md)), counts, CIDRs and timeouts
-to literals; `management_cluster_external_ipv6_prefix` and
-`management_cluster_metallb_vip_range_v6` are required (no default).
+to literals; `management_cluster_metallb_vip_range_v6` is required (no default).
 `management_cluster_enabled` and
-`management_cluster_flow_control_{cluster,kubeconfig,addons,gates,handoff}`.
+`management_cluster_flow_control_{cluster,kubeconfig,addons,handoff}`;
+the upgrade gate has no switch and runs with the cluster area.
 
 ## What it changes
 
@@ -40,9 +40,14 @@ to literals; `management_cluster_external_ipv6_prefix` and
   to the runner, so a lost runner copy does not stop the roles that run before the
   rebuild.
 - On the management cluster: releases `cni-calico`, `cni-calico-config`
-  (`tigera-operator`), `metallb`, `metallb-config` (`metallb-system`).
+  (`tigera-operator`), `cni-gate`, `metallb`, `metallb-config` (`metallb-system`),
+  `cluster-doctor`.
 - Runner: `handoff.json` (0600) with `lxd_host_address`, `cluster_namespace`,
-  `infrastructure_secret_name`, `mgmt_kubeconfig_path`, `external_ipv6_prefix`.
+  `infrastructure_secret_name`, `mgmt_kubeconfig_path`, `storage_pool_name`, `cluster_networks`,
+  `vm_supported`.
+- Before a change of the version or the node templates of a running `mgmt-1`: an etcd
+  snapshot in `management_cluster_backup_dir` on the runner, a copy of the Cluster API objects
+  in `<opt_root>/backup/` on the host. Neither is ever deleted.
 
 ## Re-running
 
@@ -60,5 +65,5 @@ Nothing in this role removes the cluster.
 
 ## Tested by
 
-`tests/molecule/bootstrap` (`state`) and `tests/molecule/e2e-local` (through
+`tests/molecule/bootstrap` (`state`) and `tests/molecule/management` (through
 `tests/playbooks/management.yml`).

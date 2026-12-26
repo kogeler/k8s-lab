@@ -11,6 +11,7 @@ status from before the change never passes:
   - every machine of both is Ready (its node Ready; on the control plane also
     its etcd member and control-plane Pods) — scaling is done once the last
     machine exists, while its node may still be joining;
+  - etcd as a whole and the control-plane components are healthy;
   - the Cluster is Available (Cluster API's summary of the infrastructure, the
     control plane, the workers, the remote connection and the topology).
 Run it once the CNI is up: workers are not available before.
@@ -35,6 +36,8 @@ these.
       (list "workers-scale-up" $md $byCluster "ScalingUp=False")
       (list "workers-scale-down" $md $byCluster "ScalingDown=False")
       (list "control-plane-machines-ready" $kcp $byCluster "MachinesReady=True")
+      (list "etcd-healthy" $kcp $byCluster "EtcdClusterHealthy=True")
+      (list "control-plane-components-healthy" $kcp $byCluster "ControlPlaneComponentsHealthy=True")
       (list "workers-machines-ready" $md $byCluster "MachinesReady=True")
       (list "available" "clusters.cluster.x-k8s.io" $byName "Available=True") }}
 apiVersion: batch/v1

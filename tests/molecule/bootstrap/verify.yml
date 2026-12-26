@@ -13,7 +13,7 @@
     _kubeconfig_host: "{{ k8s_lab_opt_root }}/etc/bootstrap.kubeconfig"
     _kubeconfig_runner: "{{ k8s_lab_artifacts_dir }}/bootstrap.kubeconfig"
     # Role defaults no variable exposes to this play; a role input set in group_vars still wins.
-    _network_name: "{{ lxd_network_name | default('capi-int') }}"
+    _network_name: "{{ k8s_lab_internal_network_name }}"
     _api_port: "{{ bootstrap_api_port | default(16443) }}"
   tasks:
     - name: "Verify | bootstrap | instance | the bootstrap instance and its k3s cluster"

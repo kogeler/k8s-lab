@@ -1,0 +1,19 @@
+---
+- name: "Verify | isolation | the clusters and the host"
+  hosts: all
+  gather_facts: true
+  become: false
+  vars_files: [../shared/vars.yml]
+  tasks:
+    - name: "Verify | isolation | describe"
+      ansible.builtin.include_tasks: ../shared/tasks/describe.yml
+      vars:
+        _name: lab-small
+
+    - name: "Verify | isolation | who reaches whom"
+      ansible.builtin.include_tasks: tasks/isolation.yml
+
+    - name: "Verify | isolation | destroy"
+      ansible.builtin.include_tasks: ../shared/tasks/destroy.yml
+      loop: [lab-small, lab-second]
+      loop_control: {loop_var: _name}

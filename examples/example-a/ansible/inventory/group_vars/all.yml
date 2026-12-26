@@ -1,0 +1,96 @@
+---
+# Everything the roles need for this host. What each variable means:
+# doc/variable-contract.md and doc/reference/roles.md of k8s-lab.
+
+# ---- The host, as its owner prepared it --------------------------------------
+
+# LXD (6.10.4 or later), the bridge of the external IPv6 network, the volume group and
+# Ceph's logical volumes exist before the first run; the roles install and create none of them.
+lxd_flow_control_snap: false
+lxd_flow_control_bridge: false
+
+# The bridge the external network with its router advertisements is behind. No address of
+# the host on it, MulticastSnooping=no.
+lxd_bridge_name: "br-ext"
+# The root disks of all nodes: a thin pool the role makes in the volume group, mirrored on two
+# hard disks. It takes 100 GiB on each and grows as the nodes fill up, to 400 at most,
+# which must stay free there. README.md has the sum behind the 400.
+lxd_pool:
+  vg: vg-lab
+  name: lxd-nodes
+  type: raid1
+  # `ssd` where the disks are: better, for etcd of every cluster is on this pool.
+  media: hdd
+  # Four members of etcd share two hard disks. `false` where they keep up; also later, on the live pool (README.md).
+  slow_disk_tuning: true
+  devices:
+    - /dev/disk/by-id/ata-HDD-1
+    - /dev/disk/by-id/ata-HDD-2
+  size_gib: 100
+  max_size_gib: 400
+  autoextend: {threshold: 70, percent: 20}
+# One logical volume on each of the four SSDs, for Ceph: one storage node of the cluster lab-a gets each
+# (`host_disk` in terraform/clusters/lab-a/cluster/terraform.tfvars).
+lxd_disk_sources:
+  ceph-a: "/dev/vg-lab/ceph-a"
+  ceph-b: "/dev/vg-lab/ceph-b"
+  ceph-c: "/dev/vg-lab/ceph-c"
+  ceph-d: "/dev/vg-lab/ceph-d"
+
+# The address the runner reaches the host's published API servers on; it is in every
+# kubeconfig. The placeholder of inventory/hosts.yml.
+k8s_lab_lxd_host_address: "192.0.2.10"
+# Where the API servers listen: every address. The host's firewall says who reaches them.
+k8s_lab_api_listen_address: "0.0.0.0"
+
+# ---- Networks ----------------------------------------------------------------
+
+# mgmt-1's network, then one per workload cluster. Private ranges nothing else on the host
+# uses; the clusters do not reach each other.
+k8s_lab_internal_network_name: "lab-mgmt"
+k8s_lab_internal_ipv4_address: "10.90.0.1/24"
+lxd_network_ipv6_address: "fd42:90:1::1/64"
+k8s_lab_cluster_networks:
+  lab-a: {ipv4_address: "10.91.0.1/24", ipv6_address: "fd42:91:1::1/64"}
+
+# Addresses MetalLB hands out for mgmt-1's Services: a part of the external prefix the router
+# gives to nobody else. The placeholder is of RFC 3849.
+management_cluster_metallb_vip_range_v6: "2001:db8:42:100::a00-2001:db8:42:100::aff"
+
+# ---- mgmt-1: containers, Calico, one control-plane node and two workers ----
+# While that one node is replaced or down, lab-a works on; only changes of clusters wait. 3 is the other choice.
+
+management_cluster_controlplane_count: 1
+management_cluster_worker_count: 2
+# Limits of a node: 2 CPUs, 4 GiB.
+management_cluster_controlplane_flavor: "c2-m4"
+management_cluster_worker_flavor: "c2-m4"
+# Their root disks, in GiB.
+management_cluster_controlplane_disk_gib: 15
+management_cluster_worker_disk_gib: 15
+
+# ---- Names -------------------------------------------------------------------
+
+k8s_lab_management_cluster_name: "mgmt-1"
+k8s_lab_project_name: "k8s-lab"
+k8s_lab_bootstrap_instance_name: "lab-bootstrap"
+k8s_lab_cluster_namespace: "clusters"
+k8s_lab_infrastructure_secret_name: "lxd-identity"
+k8s_lab_storage_pool_name: "lab-pool"
+k8s_lab_opt_root: "/opt/k8s-lab"
+# On the runner: kubeconfigs, the handoff file for Terraform, etcd snapshots.
+k8s_lab_artifacts_dir: "{{ (inventory_dir ~ '/../../credentials') | realpath }}"
+
+# ---- Versions ----------------------------------------------------------------
+
+# mgmt-1's version; a workload cluster has its own in its cluster root. One minor version
+# at a time: change it and run `make host`, the upgrade gate does the rest.
+k8s_lab_kubernetes_version: "v1.37.0"
+# As in tests/playbooks/group_vars/all.yml of the k8s-lab release in use.
+k8s_lab_k3s_version: "v1.37.2+k3s1"
+k8s_lab_k3s_sha256: "265b3ee6a3198ef14033c63ef46cbb32370d83795199fb6d1b01f21575eddbda"
+k8s_lab_kubectl_version: "v1.37.2"
+k8s_lab_kubectl_sha256: "c04487523e7aa7d1493f7808174c899db93d7a9cf57531420cd76b9bd415f8f4"
+k8s_lab_clusterctl_version: "v1.14.4"
+k8s_lab_clusterctl_sha256: "c7301a8515ed329562b06c958463051dd55d9649fac591393f5df54a868fa79b"
+k8s_lab_capn_provider_version: "v0.9.1"

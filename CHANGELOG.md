@@ -11,6 +11,44 @@ copy of the section here (no rewriting, no expansion).
 
 ---
 
+## [3.0.0] — 2026-12-26
+
+Ready for a server of one's own: virtual machines, Ceph, isolated clusters and upgrades behind
+a gate. **Incompatible**: node disks move to LVM, so clusters are created anew.
+
+### Added
+
+- **Virtual machines** as nodes of a workload cluster, next to containers; sizes per node and
+  **worker groups**.
+- **Cilium** for clusters of virtual machines; Calico stays the default.
+- **Ceph** through Rook on disks of the host: block volumes and S3 buckets that survive the
+  replacement of nodes and a power cut.
+- **The upgrade gate**: checks and an etcd snapshot before every change of a version or node
+  template, the same checks after it. It cannot be switched off.
+- **Health checks** that replace a single broken machine; a runbook to repair a cluster.
+- **Hosts prepared by their owner**: role `lxd` works with the LXD and bridge it finds.
+- **Host ports into a cluster**, off by default.
+- **[`examples/example-a`](https://github.com/kogeler/k8s-lab/tree/main/examples/example-a)**: a complete deployment of one server, to copy.
+
+### Changed
+
+- **Node disks are in one LVM thin pool** (`lxd_pool`) in a volume group of the owner's, mirrored
+  or not, growing on demand; every node has a disk of a fixed size, and what does not fit is
+  refused in the plan. Settings for hard disks. Hosts need kernel 5.19.
+- **Clusters are isolated** from each other and from the host, each in a network of its own; only
+  the API server of a workload cluster answers `mgmt-1`.
+- **Pods reach other nodes without a tunnel**; VXLAN is an option.
+- **`eth1` serves VIPs and NodePorts only**; another external IPv6 prefix replaces no machine.
+- **LXD's API listens on every address of the host**: its firewall decides who reaches it.
+- **Module `workload_cluster`** has new inputs: `management`, `cluster`, `backup_dir`.
+- **Tests**: one scenario per property; CI runs those that fit a runner in parallel.
+
+### Fixed
+
+- Routes of Calico that systemd-networkd deleted whenever it configured `eth0` again.
+- LXD 6.10.2 and 6.10.3, which cannot create the nodes (canonical/lxd#19692), are refused; use
+  6.10.4 (`6/candidate` until it is stable).
+
 ## [2.0.0] — 2026-11-16
 
 Kubernetes clusters on one Debian or Ubuntu host, managed by
@@ -62,4 +100,5 @@ Cluster API, with unprivileged LXC system containers as nodes.
 
 ---
 
+[3.0.0]: https://github.com/kogeler/k8s-lab/releases/tag/v3.0.0
 [2.0.0]: https://github.com/kogeler/k8s-lab/releases/tag/v2.0.0

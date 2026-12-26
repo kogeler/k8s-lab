@@ -1,0 +1,2 @@
+---
+# A workload cluster of virtual machines, with Cilium and then with Calico, without Ceph.

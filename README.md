@@ -7,10 +7,11 @@
 [![Docs](https://img.shields.io/badge/docs-k8s--lab.romancello.net-2088FF)](https://k8s-lab.romancello.net/)
 
 Building blocks for Kubernetes clusters on one Debian or Ubuntu host, managed
-by Cluster API: the nodes are unprivileged LXC system containers (LXD), a
-self-hosted management cluster creates and runs any number of workload
-clusters. The repository ships Ansible roles, Helm charts and Terraform
-modules, and a harness that runs the whole flow on a local VM; a deployment
+by Cluster API: the nodes are unprivileged LXC system containers or virtual
+machines (LXD), a self-hosted management cluster creates and runs any number of
+workload clusters, with Calico or Cilium, MetalLB, and Ceph on disks of the host.
+Upgrades pass a mandatory gate. The repository ships Ansible roles, Helm charts
+and Terraform modules, and a harness that runs the whole flow on a local VM; a deployment
 keeps its inventory, variables and Terraform state in a repository of its own.
 
 ## How it works
@@ -21,10 +22,10 @@ host (Debian/Ubuntu, LXD snap)
 ├─ bootstrap instance: k3s ──clusterctl init──► creates mgmt-1 ──clusterctl move──► removed
 ├─ mgmt-1: Cluster API + CAPN, Calico, MetalLB          (manages itself after the pivot)
 │    └─ Terraform, per workload cluster: <root>/cluster, then <root>/addons
-└─ workload clusters: Calico, MetalLB; gates checked on every change
+└─ workload clusters: Calico or Cilium, MetalLB, Ceph (option); gates checked on every change
 
-every node:  eth0 internal (dual-stack, default route, egress)
-             eth1 external (IPv6 from the router: NodePorts, MetalLB VIPs)
+every node:  eth0 internal (dual-stack, default route, node to node, egress)
+             eth1 external (IPv6 from the router: MetalLB VIPs and NodePorts, nothing else)
 ```
 
 ## Quickstart
@@ -35,7 +36,7 @@ On a Linux machine with KVM, libvirt and Vagrant
 ```bash
 uv sync --locked --all-groups && source .venv/bin/activate
 make deps
-make test-e2e        # VM, host, LXD, mgmt-1, pivot, a workload cluster, checks: ~15 min
+make test-management test-workload-lxc   # VM, host, LXD, mgmt-1, pivot, a workload cluster, checks
 ```
 
 On a real host: [deploy](doc/deploy.md).
@@ -44,10 +45,11 @@ On a real host: [deploy](doc/deploy.md).
 
 | | |
 |---|---|
-| Release | v2.0.0 ([changelog](CHANGELOG.md)) |
-| Versions | Kubernetes, Cluster API, CAPN, LXD, Calico, MetalLB and every tool: [versions](doc/reference/versions.md) |
+| Release | v3.0.0 ([changelog](CHANGELOG.md)) |
+| Versions | Kubernetes, Cluster API, CAPN, LXD, Calico, Cilium, MetalLB, Rook and every tool: [versions](doc/reference/versions.md) |
 | Tested on every change | the whole flow, a second run that must change nothing, a scale and a destroy — on a Debian 13 VM and in CI (Ubuntu 26.04) |
-| Tested by drill | upgrades, scaling, rotation, reboot, backup and recovery, teardown: each [runbook](doc/runbooks/README.md) says when and what was not exercised |
+| Tested on a larger local VM | virtual machines with Cilium and Ceph; upgrades of every kind of cluster under load, with data |
+| Tested by drill | scaling, rotation, reboot, backup and recovery, teardown: each [runbook](doc/runbooks/README.md) says when and what was not exercised |
 
 ## Limitations
 

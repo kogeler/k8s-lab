@@ -6,3 +6,7 @@ _capn_identity_trust_name: k8slab-capn
 _capn_identity_key: "{{ capn_identity_dir }}/client.key"
 _capn_identity_crt: "{{ capn_identity_dir }}/client.crt"
 _capn_identity_rotating: "{{ capn_identity_rotate | bool and not (_capn_identity_rotated | default(false)) }}"
+# LXD's own default port when the listener names none.
+_capn_identity_listener: "{{ _capn_identity_secret_daemon.json.metadata.config['core.https_address'] }}"
+_capn_identity_port: "{{ _capn_identity_listener | split(':') | last if _capn_identity_listener is search('(^[^:]*|[]]):[0-9]+$') else 8443 }}"
+_capn_identity_server: "https://{{ capn_identity_lxd_address }}:{{ _capn_identity_port }}"

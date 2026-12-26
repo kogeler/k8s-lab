@@ -1,0 +1,113 @@
+---
+# What the owner of a prepared host has done before the roles run: LXD from another
+# channel (`harness_owner_lxd_channel`) listening on one address, the bridge
+# `lxd_bridge_name` with the external link as its port, a volume group on two disks with a
+# volume of the owner's on the second one.
+- name: "Prepare | owner | packages"
+  ansible.builtin.apt:
+    name: [snapd, lvm2]
+    state: present
+    install_recommends: false
+    update_cache: true
+    cache_valid_time: 3600
+
+- name: "Prepare | owner | bridge and its port"
+  ansible.builtin.copy:
+    dest: "/etc/systemd/network/{{ item.name }}"
+    owner: root
+    group: root
+    mode: "0644"
+    content: "{{ item.content }}"
+  loop:
+    - name: 20-owner-bridge.netdev
+      content: |
+        [NetDev]
+        Name={{ lxd_bridge_name }}
+        Kind=bridge
+        [Bridge]
+        STP=false
+        MulticastSnooping=no
+    - name: 20-owner-bridge.network
+      content: |
+        [Match]
+        Name={{ lxd_bridge_name }}
+        [Network]
+        LinkLocalAddressing=no
+        IPv6AcceptRA=no
+        ConfigureWithoutCarrier=yes
+    - name: 21-owner-bridge-port.network
+      content: |
+        [Match]
+        Name={{ harness_ext6_uplink }}
+        [Network]
+        Bridge={{ lxd_bridge_name }}
+        LinkLocalAddressing=no
+        IPv6AcceptRA=no
+  loop_control:
+    label: "{{ item.name }}"
+  register: _owner_bridge
+
+# Now, not in a handler: the next tasks need the bridge.
+- name: "Prepare | owner | reload systemd-networkd"  # noqa: no-handler
+  ansible.builtin.systemd:
+    name: systemd-networkd.service
+    state: reloaded
+    enabled: true
+  when: _owner_bridge.changed
+
+- name: "Prepare | owner | snapd is ready"
+  ansible.builtin.command:
+    argv: [snap, wait, system, seed.loaded]
+  changed_when: false
+
+# candidate: see lxd_snap_channel in tests/playbooks/group_vars/all.yml.
+- name: "Prepare | owner | LXD from its latest track"
+  community.general.snap:
+    name: "{{ item.name }}"
+    channel: "{{ item.channel }}"
+  loop:
+    - {name: snapd, channel: latest/stable}
+    - {name: lxd, channel: "{{ harness_owner_lxd_channel }}"}
+  register: _owner_snap
+  retries: 6
+  delay: 10
+  until: _owner_snap is succeeded
+
+- name: "Prepare | owner | the daemon answers"
+  ansible.builtin.command:
+    argv: [/snap/bin/lxd, waitready, --timeout=300]
+  changed_when: false
+
+- name: "Prepare | owner | the owner's listener"
+  ansible.builtin.command:
+    argv: [/snap/bin/lxc, config, get, core.https_address]
+  register: _owner_listener
+  changed_when: false
+
+- name: "Prepare | owner | listen on the host's address only"
+  ansible.builtin.command:
+    argv: [/snap/bin/lxc, config, set, core.https_address, "{{ ansible_facts['default_ipv4']['address'] }}:{{ harness_owner_lxd_port }}"]
+  when: _owner_listener.stdout == ''
+  changed_when: true
+
+- name: "Prepare | owner | LXD uses the host's LVM"
+  ansible.builtin.shell: |
+    set -eu
+    [ "$(snap get lxd lvm.external 2>/dev/null || true)" = true ] && exit 0
+    snap set lxd lvm.external=true
+    systemctl reload snap.lxd.daemon
+    echo set
+  register: _owner_lvm
+  changed_when: "'set' in _owner_lvm.stdout"
+
+# With a volume of the owner's in it, on the second disk.
+- name: "Prepare | owner | volume group with a volume of the owner's"
+  ansible.builtin.shell: |
+    set -eu
+    vgs {{ lxd_pool.vg }} >/dev/null 2>&1 && exit 0
+    wipefs --all {{ harness_owner_disks | join(' ') }}
+    vgcreate {{ lxd_pool.vg }} {{ harness_owner_disks | join(' ') }}
+    lvcreate --yes --wipesignatures y --size 1G --name keep {{ lxd_pool.vg }} {{ harness_owner_disks | last }}
+    echo created
+  register: _owner_vg
+  changed_when: "'created' in _owner_vg.stdout"

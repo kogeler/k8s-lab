@@ -1,0 +1,28 @@
+---
+# mgmt-1 and the two clusters take 80 GiB each of the 280 the pool has for nodes: 40 are left.
+# Refused in the plan, before a release changes.
+- name: "Verify | storage | refused | more nodes, larger disks"
+  ansible.builtin.include_tasks: ../../shared/tasks/refused.yml
+  loop:
+    - {cluster: {worker_groups: {default: {count: 5, disk_gib: 15}}}, message: "take up to 125 GiB, a rolling update included; the node pool has 280 GiB"}
+    - {cluster: {worker_groups: {default: {count: 2, disk_gib: 29}}}, message: "take up to 122 GiB"}
+  loop_control:
+    loop_var: _refusal
+    label: "{{ _refusal.message }}"
+
+# In a workspace of its own: a cluster that does not exist yet.
+- name: "Verify | storage | refused | a third cluster"
+  ansible.builtin.shell:
+    cmd: |
+      set -u
+      terraform -chdir={{ _roots }}/cluster workspace select -or-create -no-color lab-default >/dev/null
+      TF_WORKSPACE=lab-default terraform -chdir={{ _roots }}/cluster plan -input=false -no-color {{ _handoff_var | quote }} \
+        -var=cluster={{ _third | to_json | quote }} 2>&1
+      terraform -chdir={{ _roots }}/cluster workspace select -no-color default >/dev/null
+      terraform -chdir={{ _roots }}/cluster workspace delete -no-color lab-default >/dev/null
+  register: _verify_third
+  changed_when: false
+  failed_when: _verify_third.stdout | regex_replace('\\s+', ' ') is not search('take up to 110 GiB.*others have 240')
+  delegate_to: localhost
+  vars:
+    _third: "{{ (lookup('ansible.builtin.file', _roots ~ '/clusters/lab-default/cluster.tfvars.json') | from_json).cluster | combine({'network': 'capi-vm'}) }}"

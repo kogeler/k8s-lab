@@ -1,0 +1,125 @@
+rook-ceph-cluster:
+  operatorNamespace: rook-ceph
+  # `ceph` commands for the runbook: kubectl -n rook-ceph exec deploy/rook-ceph-tools -- ceph status
+  toolbox:
+    enabled: true
+
+  cephClusterSpec:
+    dataDirHostPath: /var/lib/rook
+    # A new Rook or Ceph version starts only on a healthy cluster.
+    skipUpgradeChecks: false
+    continueUpgradeAfterChecksEvenIfNotHealthy: false
+    security:
+      cephx:
+        csi:
+          # The newer key type needs a kernel >= 7.0; the node image has 6.8.
+          keyType: aes
+    mon: {count: 3, allowMultiplePerNode: false}
+    mgr: {count: 2, allowMultiplePerNode: false}
+    # The nodes come and go with every upgrade: storage nodes are recognized by
+    # their disk, never listed by name.
+    storage:
+      useAllNodes: true
+      useAllDevices: false
+      # LXD names the disk of a device after it.
+      devicePathFilter: "^/dev/disk/by-id/scsi-0QEMU_QEMU_HARDDISK_lxd_ceph$"
+    # An OSD whose node is replaced comes back on the new node with its disk.
+    removeOSDsIfOutAndSafeToRemove: false
+    disruptionManagement:
+      managePodBudgets: true
+      osdMaintenanceTimeout: 30
+    # Deleting the cluster never waits for its volumes and never wipes a disk:
+    # its owner does (doc/runbooks/ceph.md).
+    cleanupPolicy:
+      confirmation: ""
+      allowUninstallWithVolumes: true
+
+  cephBlockPools:
+    - name: ceph-blockpool
+      spec:
+        failureDomain: host
+        replicated: {size: 3}
+      storageClass:
+        enabled: true
+        name: ceph-block
+        isDefault: true
+        reclaimPolicy: Delete
+        allowVolumeExpansion: true
+        volumeBindingMode: Immediate
+        parameters:
+          imageFormat: "2"
+          imageFeatures: layering
+          csi.storage.k8s.io/provisioner-secret-name: rook-csi-rbd-provisioner
+          csi.storage.k8s.io/provisioner-secret-namespace: "{{ .Release.Namespace }}"
+          csi.storage.k8s.io/controller-expand-secret-name: rook-csi-rbd-provisioner
+          csi.storage.k8s.io/controller-expand-secret-namespace: "{{ .Release.Namespace }}"
+          csi.storage.k8s.io/controller-publish-secret-name: rook-csi-rbd-provisioner
+          csi.storage.k8s.io/controller-publish-secret-namespace: "{{ .Release.Namespace }}"
+          csi.storage.k8s.io/node-stage-secret-name: rook-csi-rbd-node
+          csi.storage.k8s.io/node-stage-secret-namespace: "{{ .Release.Namespace }}"
+          csi.storage.k8s.io/node-publish-secret-name: rook-csi-rbd-node
+          csi.storage.k8s.io/node-publish-secret-namespace: "{{ .Release.Namespace }}"
+          csi.storage.k8s.io/fstype: ext4
+
+  cephFileSystems: []
+
+  cephObjectStores:
+    - name: ceph-objectstore
+      spec:
+        metadataPool:
+          failureDomain: host
+          replicated: {size: 3}
+        dataPool:
+          failureDomain: host
+          replicated: {size: 3}
+        preservePoolsOnDelete: false
+        gateway:
+          port: 80
+          instances: 2
+          resources:
+            limits: {memory: "2Gi"}
+            requests: {cpu: 100m, memory: 512Mi}
+      storageClass:
+        enabled: true
+        name: ceph-bucket
+        reclaimPolicy: Delete
+        volumeBindingMode: Immediate
+        parameters: {region: us-east-1}
+      ingress: {enabled: false}
+      route: {enabled: false}
+
+# The RBD driver only, as Rook's own values for this chart have it; the image set is
+# the ConfigMap the Rook operator writes.
+ceph-csi-drivers:
+  operatorConfig:
+    namespace: rook-ceph
+    driverSpecDefaults:
+      imageSet: {name: rook-csi-operator-image-set-configmap}
+      nodePlugin: {priorityClassName: system-node-critical}
+      controllerPlugin: {priorityClassName: system-cluster-critical}
+  drivers:
+    rbd:
+      enabled: true
+      name: rook-ceph.rbd.csi.ceph.com
+      # It detaches the volumes of a node that goes, and the node waits for that. A change of the
+      # nodes' template drains every storage node at once: only the control plane has room then.
+      controllerPlugin:
+        replicas: 1
+        tolerations:
+          - {key: node-role.kubernetes.io/control-plane, operator: Exists, effect: NoSchedule}
+    cephfs: {enabled: false}
+    nfs: {enabled: false}
+    nvmeof: {enabled: false}
+
+# Moves an OSD and a monitor to the machine that replaced their node
+# (files/daemon_follower.py).
+daemonFollower:
+  # Python 3 standard library only.
+  image: "python:3.14.10-alpine3.24@sha256:5862d971d1f0ae26b258cefa4e893556b1d3aba81bd2ff30888704ad378bab67"
+
+# Gate C (`helm test`).
+tests:
+  # Python 3 standard library only.
+  image: "python:3.14.10-alpine3.24@sha256:5862d971d1f0ae26b258cefa4e893556b1d3aba81bd2ff30888704ad378bab67"
+  # Until Ceph is healthy, a volume attached, a bucket served; in seconds.
+  timeoutSeconds: 3000

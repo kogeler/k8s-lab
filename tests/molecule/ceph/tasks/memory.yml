@@ -1,0 +1,45 @@
+---
+# requests.memory of an OSD is its osd_memory_target; what the daemons really take under load.
+- name: "Verify | ceph | memory | the target of every OSD"
+  ansible.builtin.shell:
+    executable: /bin/bash
+    cmd: |
+      set -euo pipefail
+      ceph() { kubectl --kubeconfig {{ _c.kubeconfig }} -n rook-ceph exec deploy/rook-ceph-tools -- ceph "$@"; }
+      for osd in $(ceph osd ls); do ceph config show osd.$osd osd_memory_target; done
+  register: _verify_target
+  changed_when: false
+  failed_when: _verify_target.rc != 0 or _verify_target.stdout_lines | map('trim') | list != ['2147483648'] * 4
+  delegate_to: localhost
+
+- name: "Verify | ceph | memory | write and read for two minutes"
+  ansible.builtin.command:
+    argv: [kubectl, --kubeconfig, "{{ _c.kubeconfig }}", -n, rook-ceph, exec, deploy/rook-ceph-tools, --,
+           sh, -c, "rados bench -p ceph-blockpool 60 write --no-cleanup && rados bench -p ceph-blockpool 60 rand; rados -p ceph-blockpool cleanup"]
+  async: 600
+  poll: 0
+  register: _verify_bench
+  changed_when: true
+  delegate_to: localhost
+
+- name: "Verify | ceph | memory | what the daemons take meanwhile"
+  ansible.builtin.command:
+    argv: [python3, "{{ harness_repo_root }}/tests/molecule/shared/files/ceph_memory.py", "{{ _c.kubeconfig }}", "120"]
+  register: _verify_memory
+  changed_when: false
+  failed_when: _verify_memory.rc != 0 or (_verify_memory.stdout | from_json).killed != []
+  delegate_to: localhost
+
+- name: "Verify | ceph | memory | say it"
+  ansible.builtin.debug:
+    msg: "{{ _verify_memory.stdout | from_json }}"
+
+- name: "Verify | ceph | memory | the writing worked"
+  ansible.builtin.async_status:
+    jid: "{{ _verify_bench.ansible_job_id }}"
+  register: _verify_bench_done
+  retries: 30
+  delay: 10
+  until: _verify_bench_done is finished
+  failed_when: _verify_bench_done.rc | default(0) != 0
+  delegate_to: localhost

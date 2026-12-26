@@ -52,19 +52,19 @@
     - management_cluster_flow_control_addons | bool
   tags: ["management-cluster", "management_cluster", "management-cluster-addons", "management_cluster_addons"]
 
+# The half of the upgrade gate after a change has no switch and no tag of its own: it
+# runs whenever the cluster area does.
 - name: "management-cluster | gates"
   ansible.builtin.include_tasks:
     file: gates.yml
     apply:
-      tags: ["management-cluster", "management_cluster", "management-cluster-gates", "management_cluster_gates"]
+      tags: ["management-cluster", "management_cluster", "management-cluster-cluster", "management_cluster_cluster"]
       delegate_to: localhost
       become: false
       vars:
         ansible_python_interpreter: "{{ ansible_playbook_python }}"
-  when:
-    - management_cluster_enabled | bool
-    - management_cluster_flow_control_gates | bool
-  tags: ["management-cluster", "management_cluster", "management-cluster-gates", "management_cluster_gates"]
+  when: management_cluster_enabled | bool
+  tags: ["management-cluster", "management_cluster", "management-cluster-cluster", "management_cluster_cluster"]
 
 - name: "management-cluster | handoff"
   ansible.builtin.include_tasks:

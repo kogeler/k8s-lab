@@ -1,0 +1,109 @@
+---
+# Host disks for virtual-machine nodes. A restricted project opens a host path
+# only below a directory it allows and follows no link out of it: a logical
+# volume's path is such a link, and allowing /dev would allow every disk. So the
+# named devices, and only they, get nodes in a directory of their own, made again
+# at every boot before LXD starts.
+- name: "lxd | disks | the devices, and the node pool's"
+  ansible.builtin.stat:
+    path: "{{ item }}"
+    follow: true
+  loop: "{{ (lxd_disk_sources.values() | list) + lxd_pool.devices }}"
+  register: _lxd_disks_stat
+
+# `device_type` is the device's number: two paths of one device have the same.
+- name: "lxd | disks | block devices, each named once, none of them the pool's"
+  ansible.builtin.assert:
+    that:
+      - lxd_disk_sources | reject('match', '^[a-z0-9]([-a-z0-9]*[a-z0-9])?$') | list == []
+      - _own | selectattr('stat.exists') | selectattr('stat.isblk') | list | length == lxd_disk_sources | length
+      - _numbers | unique | length == _numbers | length
+      - _pool | selectattr('stat.exists') | map(attribute='stat.device_type') | intersect(_numbers) == []
+    fail_msg: >-
+      lxd_disk_sources names something that is not a block device, one device twice, a device of the
+      node pool, or has a name that is not lower-case letters, digits and dashes: {{ lxd_disk_sources }}
+    quiet: true
+  when: lxd_disk_sources | length > 0
+  vars:
+    _own: "{{ _lxd_disks_stat.results[: lxd_disk_sources | length] }}"
+    _pool: "{{ _lxd_disks_stat.results[lxd_disk_sources | length :] }}"
+    _numbers: "{{ _own | selectattr('stat.exists') | map(attribute='stat.device_type') | list }}"
+
+- name: "lxd | disks | what the host uses of them"
+  ansible.builtin.command:
+    argv: [lsblk, --noheadings, --output, MOUNTPOINTS, "{{ item.value }}"]
+  loop: "{{ lxd_disk_sources | dict2items }}"
+  loop_control: {label: "{{ item.key }}"}
+  register: _lxd_disks_mounted
+  changed_when: false
+  failed_when: _lxd_disks_mounted.rc != 0 or _lxd_disks_mounted.stdout | trim != ''
+
+- name: "lxd | disks | the instances"
+  ansible.builtin.uri:
+    url: "http://localhost/1.0/instances?recursion=1&project={{ lxd_project_name }}"
+    unix_socket: "{{ _lxd_socket }}"
+    status_code: [200, 403, 404]
+  register: _lxd_disks_instances
+
+- name: "lxd | disks | no disk of an instance is taken away"
+  ansible.builtin.assert:
+    that: _used | difference(lxd_disk_sources) == []
+    fail_msg: "instances use the disks {{ _used | difference(lxd_disk_sources) }}, which left lxd_disk_sources: remove their worker groups first."
+    quiet: true
+  vars:
+    _used: >-
+      {{ (_lxd_disks_instances.json.metadata if _lxd_disks_instances.status == 200 else []) | map(attribute='expanded_devices') | map('dict2items') | flatten
+         | map(attribute='value') | map(attribute='source', default='') | select('match', '^' ~ _lxd_disks_directory ~ '/') | map('basename') | unique | list }}
+
+- name: "lxd | disks | the nodes as they are"
+  ansible.builtin.stat:
+    path: "{{ _lxd_disks_directory }}/{{ item }}"
+  loop: "{{ lxd_disk_sources | list }}"
+  register: _lxd_disks_nodes
+
+- name: "lxd | disks | script and unit"
+  ansible.builtin.template:
+    src: "{{ item.src }}"
+    dest: "{{ item.dest }}"
+    owner: root
+    group: root
+    mode: "{{ item.mode }}"
+  loop:
+    - {src: disks.sh.j2, dest: "{{ _lxd_disks_script }}", mode: "0755"}
+    - {src: disks.service.j2, dest: "{{ _lxd_disks_unit }}", mode: "0644"}
+  loop_control: {label: "{{ item.dest }}"}
+  register: _lxd_disks_files
+  when: lxd_disk_sources | length > 0
+
+- name: "lxd | disks | nodes made now and at every boot"
+  ansible.builtin.systemd:
+    name: "{{ _lxd_disks_unit | basename }}"
+    enabled: true
+    daemon_reload: "{{ _lxd_disks_files is changed }}"
+    # A volume its owner made again has another number.
+    state: "{{ 'started' if _lxd_disks_files is not changed and _made == _wanted else 'restarted' }}"
+  when: lxd_disk_sources | length > 0
+  vars:
+    _made: "{{ _lxd_disks_nodes.results | map(attribute='stat.device_type', default=0) | list }}"
+    _wanted: "{{ _lxd_disks_stat.results[: lxd_disk_sources | length] | map(attribute='stat.device_type', default=0) | list }}"
+
+- name: "lxd | disks | no unit without disks"
+  when: lxd_disk_sources | length == 0
+  block:
+    - name: "lxd | disks | an earlier unit"
+      ansible.builtin.stat:
+        path: "{{ _lxd_disks_unit }}"
+      register: _lxd_disks_earlier
+
+    - name: "lxd | disks | disable it"
+      ansible.builtin.systemd:
+        name: "{{ _lxd_disks_unit | basename }}"
+        enabled: false
+      when: _lxd_disks_earlier.stat.exists
+
+    - name: "lxd | disks | remove its files and nodes"
+      ansible.builtin.file:
+        path: "{{ item }}"
+        state: absent
+      loop: ["{{ _lxd_disks_unit }}", "{{ _lxd_disks_script }}", "{{ _lxd_disks_directory }}"]
+      when: _lxd_disks_earlier.stat.exists

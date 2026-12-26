@@ -1,0 +1,16 @@
+---
+# mgmt-1, then the scenario's clusters (`harness_clusters`), each through its two
+# Terraform roots.
+- name: "Converge | workloads | mgmt-1"
+  ansible.builtin.import_playbook: management.yml
+
+- name: "Converge | workloads | the scenario's clusters"
+  hosts: k8slab_host
+  gather_facts: false
+  become: false
+  vars_files: [vars.yml]
+  tasks:
+    - name: "Converge | workloads | apply"
+      ansible.builtin.include_tasks: tasks/apply.yml
+      loop: "{{ harness_clusters }}"
+      loop_control: {loop_var: _name}

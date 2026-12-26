@@ -11,8 +11,8 @@ On the runner (Linux, x86_64):
 - KVM (`/dev/kvm` readable and writable by you) and libvirt's system daemon
   (`qemu:///system`, you in the `libvirt` group).
 - Vagrant with the `vagrant-libvirt` plugin.
-- 16 GiB of free memory and 60 GiB of disk: the VM gets 12 GiB and 8 vCPUs,
-  plus a 40 GiB pool disk (`K8SLAB_MEM_MB`, `K8SLAB_VCPUS`,
+- 16 GiB of free memory and 100 GiB of disk: the VM gets 12 GiB and 8 vCPUs,
+  plus two sparse disks for the mirrored node pool (`K8SLAB_MEM_MB`, `K8SLAB_VCPUS`,
   `K8SLAB_LXD_POOL_GB` change that).
 - [uv](https://docs.astral.sh/uv/), and the binaries in
   [`.tool-versions`](../.tool-versions) on `PATH` (Terraform, Helm, kubectl;
@@ -40,20 +40,19 @@ make check                              # every static and render check
 ## Run the flow
 
 ```bash
-make test-e2e
+make test-management test-workload-lxc
 ```
 
 It starts the VM (`make vm-up`), prepares it (a router that advertises the
-external IPv6 prefix, a client behind it), runs
-[`tests/playbooks/management.yml`](../tests/playbooks/management.yml) and the
-Terraform roots of the fixture cluster `lab-default`, runs everything a second
-time (nothing may change), and verifies: nodes, addresses and routes, the
-pivot, external reachability of a VIP and a NodePort, a scale up and down, and
-the destroy of `lab-default`. Follow a long run in a log:
+external IPv6 prefix, a client behind it) and runs
+[`tests/playbooks/management.yml`](../tests/playbooks/management.yml) twice (the second
+time nothing may change), then the Terraform roots of the test cluster `lab-default`, twice as
+well. It verifies nodes, addresses and routes, the pivot, external reachability of VIPs and
+NodePorts, and the destroy of `lab-default`. Follow a long run in a log:
 
 ```bash
-make test-e2e > .cache/e2e.log 2>&1 &
-tail -f .cache/e2e.log
+make test-management > .cache/management.log 2>&1 &
+tail -f .cache/management.log
 ```
 
 ## Look around
@@ -64,25 +63,28 @@ tail -f .cache/e2e.log
 export KUBECONFIG=$PWD/.artifacts/mgmt.kubeconfig
 kubectl get clusters,machines -A
 make deploy-workload                    # lab-default again: its cluster root, then its add-on root
-(umask 077; mkdir -p .artifacts/clusters; terraform -chdir=tests/fixtures/terraform/workload-clusters/lab-default/addons \
-  output -raw kubeconfig > .artifacts/clusters/lab-default.kubeconfig)
+(umask 077; mkdir -p .artifacts/clusters; TF_WORKSPACE=lab-default \
+  terraform -chdir=tests/fixtures/terraform/workload/addons output -raw kubeconfig > .artifacts/clusters/lab-default.kubeconfig)
 kubectl --kubeconfig .artifacts/clusters/lab-default.kubeconfig get nodes
 make -C tests/vagrant/debian13 ssh      # a shell on the VM: sudo lxc list --project capi-lab
 ```
 
-`.artifacts/` holds the kubeconfigs and `handoff.json`, all mode 0600. The
-fixture roots in `tests/fixtures/terraform/workload-clusters/lab-default/` are
-what a deployment copies for each cluster
-([workload-clusters.md](runbooks/workload-clusters.md)).
+`.artifacts/` holds the kubeconfigs and `handoff.json`, all mode 0600. The test clusters share
+the roots in `tests/fixtures/terraform/workload/`; a deployment gives each cluster
+roots of its own, as [`examples/example-a`](../examples/example-a/README.md) does.
 
-## Smaller runs
+## Other runs
 
 | Command | What it runs |
 |---|---|
-| `make test-substrate` | `tests/playbooks/substrate.yml` (roles `host`, `lxd`), a second run, checks |
-| `make test-bootstrap` | the substrate plus the bootstrap cluster, providers and CAPN identity |
-| `make test-substrate VARS=alt-vars.yml` | the same with a second value for every name, address, port and path (on a fresh VM) |
-| `make -C tests/molecule e2e-local-converge` | one action of a scenario: `prepare`, `converge`, `idempotence`, `verify`, `destroy` |
+| `make test-substrate` | roles `host` and `lxd` on a new VM |
+| `make test-day2` | scaling, worker groups, host ports, another external prefix |
+| `make test-upgrade` | both clusters one minor version up, under load (a new VM) |
+| `make test-workload-vm`, `make test-ceph` | virtual machines, Ceph: 60 GiB of memory, nested KVM; on a VM created by them (`make vm-destroy` first) |
+| `make example-up` | a complete deployment repository, `examples/example-a`, on a VM of 76 GiB |
+| `make -C tests/molecule day2-converge` | one action of a scenario: `prepare`, `converge`, `idempotence`, `verify`, `destroy` |
+
+Every scenario and what it shows: [development](development.md#test-harness).
 
 ## Tear down
 

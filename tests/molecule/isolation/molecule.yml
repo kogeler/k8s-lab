@@ -1,0 +1,10 @@
+---
+# No cluster reaches another one or the host: two workload clusters next to mgmt-1. Only the API
+# server of a workload cluster answers mgmt-1.
+scenario:
+  test_sequence:
+    - create
+    - prepare
+    - converge
+    - verify
+    - destroy

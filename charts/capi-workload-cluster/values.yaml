@@ -12,6 +12,19 @@ cluster:
   # Revision of the ClusterClass release, recorded in the Cluster's
   # `k8s-lab.io/class-revision` annotation; 0 = none.
   classRevision: 0
+  # Terraform's record of the upgrade gate (`k8s-lab.io/gate`); empty = none.
+  gate: ""
+  # Recorded in annotations for the add-on root: the class's node type, the CNI
+  # (`calico` or `cilium`), how many worker groups have a host disk.
+  nodeType: container
+  cni: calico
+  # Required: the class's `network`. The upgrade gate reads it to keep two clusters
+  # off one network.
+  network: ""
+  hostDiskGroups: 0
+  # Required: GiB the root disks of all instances take at most, a rolling update
+  # included. The gate keeps the sum of all clusters below the size of the node pool.
+  diskGiB: 0
 
 # topology.version. It needs a `capi:kubeadm/<version>` image on CAPN's image
 # server (https://images.linuxcontainers.org/capn/streams/v1/images.json).
@@ -22,8 +35,9 @@ topology:
   # Odd (stacked etcd).
   controlPlane:
     replicas: 3
-  workers:
-    replicas: 2
+  # The class chart's worker groups, by name.
+  workerGroups:
+    - {name: default, replicas: 2}
 
 # [IPv4, IPv6] each.
 clusterNetwork:
@@ -54,6 +68,18 @@ apiProxy:
     kubeconfig: 1200
     proxy: 300
     livez: 600
+
+# Host ports that lead to an address inside the cluster, through proxy devices
+# `ingress-<name>` of the load-balancer instance: listenAddress:<port> of the
+# host to targetAddress:<port>. Off while `ports` is empty.
+ingressProxy:
+  # IPv4 address of the host, and of the cluster's internal MetalLB range.
+  listenAddress: ""
+  targetAddress: ""
+  # Send the client's address in a PROXY protocol header.
+  proxyProtocol: false
+  # <name>: <port>
+  ports: {}
 
 # `helm test`: waits until the Cluster has converged (topology applied, nothing
 # rolling out or scaling, Available).

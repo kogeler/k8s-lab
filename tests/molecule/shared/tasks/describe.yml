@@ -1,0 +1,40 @@
+---
+# Test cluster `_name` as a fact: `_c`, what verify/ needs of it, with `args`, the
+# arguments of each root's terraform commands. `harness_overrides[<name>]` is on top of
+# the files: {cluster: {…}, cluster_vars: {…}, addons_vars: {…}}.
+- name: "Workload | describe it | {{ _name }}"
+  ansible.builtin.set_fact:
+    _c: "{{ _described | from_json }}"
+  vars:
+    _files: "{{ _roots }}/clusters/{{ _name }}"
+    _over: "{{ (harness_overrides | default({}))[_name] | default({}) }}"
+    _cluster: "{{ (lookup('ansible.builtin.file', _files ~ '/cluster.tfvars.json') | from_json).cluster | combine(_over.cluster | default({})) }}"
+    _addons: "{{ lookup('ansible.builtin.file', _files ~ '/addons.tfvars.json') | from_json | combine(_over.addons_vars | default({})) }}"
+    # {name: value} as ["-var=<name>=<value>", …], in JSON.
+    _vars:
+      cluster_vars: "{% set r = [] %}{% for k, v in (_over.cluster_vars | default({})).items() %}{% set _ = r.append('-var=' ~ k ~ '=' ~ (v if v is string else v | to_json)) %}{% endfor %}{{ r | to_json }}"
+      addons_vars: "{% set r = [] %}{% for k, v in (_over.addons_vars | default({})).items() %}{% set _ = r.append('-var=' ~ k ~ '=' ~ (v if v is string else v | to_json)) %}{% endfor %}{{ r | to_json }}"
+    _described: >-
+      {{ {
+        'name': _name,
+        'kubeconfig': k8s_lab_artifacts_dir ~ '/clusters/' ~ _name ~ '.kubeconfig',
+        'network': k8s_lab_cluster_networks[_cluster.network],
+        'cluster': _cluster,
+        'cni': _cluster.cni | default('calico'),
+        'routing': _addons.pod_routing | default('direct'),
+        'range': _addons.metallb.pool.rangeV6,
+        'metallb': _addons.metallb,
+        'version': _cluster.kubernetes_version,
+        'groups': _cluster.worker_groups,
+        'workers': _cluster.worker_groups.values() | map(attribute='count') | sum,
+        'nodes': _cluster.control_plane.count + (_cluster.worker_groups.values() | map(attribute='count') | sum),
+        'memory_gib': ([_cluster.control_plane.memory_gib | default(4)] + (_cluster.worker_groups.values() | map(attribute='memory_gib', default=4) | list)) | max,
+        'disk_gib': ([_cluster.control_plane.disk_gib] + (_cluster.worker_groups.values() | map(attribute='disk_gib') | list)) | max,
+        'env': {'TF_WORKSPACE': _name},
+        'args': {
+          'cluster': ['-input=false', '-no-color', _handoff_var, '-var=cluster=' ~ (_cluster | to_json)]
+                     + (_vars.cluster_vars | from_json),
+          'addons': ['-input=false', '-no-color', _handoff_var, '-var-file=' ~ _files ~ '/addons.tfvars.json']
+                    + (_vars.addons_vars | from_json),
+        },
+      } | to_json }}

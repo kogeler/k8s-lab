@@ -18,7 +18,7 @@ it is checked.
 - Role `host` downloads `kubectl`, `clusterctl` and `k3s` into `<k8s_lab_opt_root>/bin`
   (`/opt/capi-lab/bin`), each checked against a sha256 pinned in `group_vars` next to its
   version, not one fetched from the same origin.
-- Kubernetes, k3s, Cluster API and CAPN versions are common variables. Calico and MetalLB are
+- Kubernetes, k3s, Cluster API and CAPN versions are common variables. Calico, Cilium, MetalLB and Rook are
   exact chart dependencies with a committed `Chart.lock`. Images in chart values carry a tag
   and a digest.
 - The runner's tooling: one `uv` project (`pyproject.toml` with lower bounds, `uv.lock` with

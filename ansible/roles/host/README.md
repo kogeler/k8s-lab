@@ -9,7 +9,7 @@ the firewall.
 
 ## Requirements
 
-- An x86_64 Debian 13+ or Ubuntu 22.04+ host with swap off, reachable over SSH with
+- An x86_64 Debian 13+ or Ubuntu 22.04+ host, kernel 5.19 or newer, with swap off, reachable over SSH with
   `become`; facts gathered.
 - Collections `ansible.posix` and `community.general`.
 - No role dependencies.
@@ -27,7 +27,7 @@ are required ([variable contract](../../../doc/variable-contract.md)); every
 
 - APT: `snapd`, `ca-certificates`, `python3-cryptography`.
 - Kernel: loads `overlay`, `br_netfilter`, `nf_conntrack`, and `nft_compat`,
-  `xt_connmark`, `xt_mark` (the nodes' reply marks on `eth1`) and lists them in
+  `xt_connmark`, `xt_mark`, `xt_conntrack` (the nodes' rules on `eth1`) and lists them in
   `/etc/modules-load.d/`; writes `/etc/sysctl.d/60-k8s-lab.conf` (IPv4 and IPv6
   forwarding, inotify limits) and applies it.
 - Files: `<opt_root>/`, `<opt_root>/etc/`, `<opt_root>/bin/{kubectl,clusterctl,k3s}`

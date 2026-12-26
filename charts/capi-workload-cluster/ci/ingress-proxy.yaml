@@ -1,0 +1,5 @@
+ingressProxy:
+  listenAddress: "192.0.2.10"
+  targetAddress: "10.78.0.200"
+  proxyProtocol: true
+  ports: {http: 80, https: 443}

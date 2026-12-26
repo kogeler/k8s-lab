@@ -1,0 +1,5 @@
+apiVersion: v2
+name: disk-filler
+description: "Test fixture: a Pod on every node that fills its emptyDir until the kubelet evicts it."
+type: application
+version: 0.1.0

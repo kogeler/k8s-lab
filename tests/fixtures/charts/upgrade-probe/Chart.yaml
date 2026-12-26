@@ -1,0 +1,8 @@
+apiVersion: v2
+name: upgrade-probe
+description: |
+  Test fixture: an application that has to survive an upgrade. Two web replicas
+  with a PodDisruptionBudget behind an IPv6 VIP; with `storage`, also a store
+  that confirms a record only once it is on a volume and in a bucket.
+type: application
+version: 2.0.0

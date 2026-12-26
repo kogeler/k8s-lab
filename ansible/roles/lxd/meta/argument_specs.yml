@@ -4,33 +4,72 @@ argument_specs:
     short_description: LXD and the objects Cluster API nodes run on
     description:
       - Installs LXD from its snap, bridges an uplink to the external network, and creates the
-        image registry, the restricted project, the btrfs pool, the internal network, the API
+        image registry, the restricted project, the LVM thin pool of the nodes, the internal networks, the API
         listener and the node profiles.
       - Never restarts an instance. Refuses to re-address a network with instances on it and to
-        move an existing pool to another device.
+        change what a live pool keeps (its type, devices, stripes and chunk size).
     options:
       k8s_lab_project_name:
         type: str
         required: true
         description: LXD project every cluster instance lives in.
+      k8s_lab_internal_network_name:
+        type: str
+        required: true
+        description: LXD bridge of the management cluster's nodes and of the bootstrap instance (their eth0).
+      k8s_lab_internal_ipv4_address:
+        type: str
+        required: true
+        description: Gateway address and prefix of the management cluster's network, IPv4; CAPN reaches the LXD API there.
+      k8s_lab_cluster_networks:
+        type: dict
+        required: true
+        description: >-
+          The internal networks of the workload clusters, one per cluster and isolated from each other:
+          `<name>: {ipv4_address: <gateway>/<prefix>, ipv6_address: <gateway>/64}`, optionally
+          `ipv4_dhcp_ranges`. The name (2-15 characters) is the LXD bridge and what a cluster root names as `network`.
+      k8s_lab_storage_pool_name:
+        type: str
+        required: true
+        description: LXD pool of the nodes' root disks.
       lxd_uplink_interface:
         type: str
+        description:
+          - Host interface bridged to the external network (node eth1); required while the role
+            creates that bridge. It loses its own addresses, so it must not be the interface of the
+            default route.
+      lxd_pool:
+        type: dict
         required: true
         description:
-          - Host interface bridged to the external network (node eth1). It loses its own addresses,
-            so it must not be the interface of the default route.
-      lxd_storage_source:
-        type: str
-        required: true
-        description:
-          - Block device of the btrfs pool, preferably a /dev/disk/by-id path. LXD formats it; it must
-            not be mounted. The pool keeps this device for its whole life.
+          - The LVM thin pool every node's root disk is in, made in a volume group of the host's owner.
+          - Sizes are usable capacity; a mirror takes twice as much of the devices. The pool starts with
+            `size_gib` and grows while it fills, on `devices` only, up to `max_size_gib`, for which the
+            devices must have room from the start.
+          - On a live pool `size_gib`, `max_size_gib` and `autoextend` change, and `media`, `slow_disk_tuning`, `zero`, `discards`, `when_full`.
+        options:
+          vg: {type: str, required: true, description: Existing volume group; never created or removed.}
+          name: {type: str, required: true, description: Name of the thin pool. A volume of that name which the role did not make is refused.}
+          type: {type: str, required: true, choices: [linear, striped, raid1, raid10], description: "Layout of the data; raid1 and raid10 mirror the metadata too."}
+          media: {type: str, choices: [ssd, hdd], description: "What the devices are, ssd by default. Virtual machines are told so, for they cannot see it; a change replaces those of a workload cluster at its next apply."}
+          slow_disk_tuning: {type: bool, description: "For a pool whose disks cannot keep up with etcd (its log warns of slow fsync, leaders change), false by default. etcd and the control plane's controllers wait longer before they elect another leader (a dead one is replaced after 10 seconds, not 1), the bitmap of a mirror is written less often, and the role waits until a new mirror is in sync. A change replaces the control-plane nodes of every cluster at its next apply"}
+          devices: {type: list, elements: str, required: true, description: "Physical volumes of the group the pool may use, preferably /dev/disk/by-id paths; on disks of their own unless the type is linear, and all SSD or all HDD."}
+          size_gib: {type: int, required: true, description: Initial size.}
+          max_size_gib: {type: int, required: true, description: "The size it never exceeds: all node disks of all clusters, their rolling updates and 20 GiB for images."}
+          autoextend: {type: dict, required: true, description: "`{threshold: <percent full>, percent: <growth>}`"}
+          stripes: {type: int, description: "Stripes of striped (default: all devices) and raid10 (default: half of them)."}
+          stripe_size_kib: {type: int, description: Stripe size.}
+          chunk_size_kib: {type: int, description: Chunk size of the thin pool.}
+          metadata_size_gib: {type: int, description: "Size of the metadata (default: enough for max_size_gib)."}
+          zero: {type: bool, description: Zero new blocks.}
+          discards: {type: str, choices: [passdown, nopassdown, ignore], description: What becomes of discards.}
+          when_full: {type: str, choices: [queue, error], description: What writes to a full pool do.}
       lxd_snap_channel:
         type: str
         description: Snap channel of LXD. Changing it refreshes LXD in place; there is no way back.
       lxd_bridge_name:
         type: str
-        description: Name of the host bridge of the external network.
+        description: Name of the host bridge of the external network, created by the role or by the host's owner.
       lxd_bridge_mtu:
         type: int
         description: MTU of that bridge.
@@ -39,31 +78,48 @@ argument_specs:
         description: The LXD project.
       lxd_storage_pool_name:
         type: str
-        description: Name of the btrfs pool of the node root disks.
+        description: LXD's name for the pool of the node root disks.
+      lxd_disk_sources:
+        type: dict
+        description: >-
+          Block devices of the host that virtual-machine nodes may get as disks (logical volumes for
+          Ceph), as `<name>: <device path>`; a cluster's `host_disk` is such a name.
       lxd_network_name:
         type: str
-        description: Name of the internal LXD bridge network.
+        description: LXD bridge of the management cluster's nodes.
       lxd_network_ipv4_address:
         type: str
-        description: Gateway address and prefix of the internal network, IPv4 (NAT, DHCP).
+        description: Gateway address and prefix of that network, IPv4 (NAT, DHCP).
       lxd_network_ipv6_address:
         type: str
-        description: Gateway address and prefix of the internal network, IPv6 (NAT, router advertisements).
+        description: Gateway address and prefix of that network, IPv6 (NAT, router advertisements).
+      lxd_network_ipv4_dhcp_ranges:
+        type: str
+        description: IPv4 ranges LXD leases, `<first>-<last>[,...]`; internal MetalLB ranges lie outside of them.
+      lxd_cluster_networks:
+        type: dict
+        description: The workload clusters' networks, as `k8s_lab_cluster_networks`.
       lxd_network_dhcp_expiry:
         type: str
-        description: IPv4 lease time on the internal network, e.g. 168h; node addresses outlive a host outage this long.
+        description: IPv4 lease time on the internal networks, e.g. 168h; node addresses outlive a host outage this long.
       lxd_listener_port:
         type: int
-        description: Port of the LXD API on the internal gateway address (CAPN's endpoint).
+        description: Port of the LXD API on a daemon that has no listener yet; a configured listener keeps its port.
       lxd_enabled:
         type: bool
         description: Run the role at all.
       lxd_flow_control_snap:
         type: bool
-        description: The snapd and lxd snaps, the refresh hold, the daemon readiness.
+        description: The snapd and lxd snaps, the refresh hold, the daemon readiness; off on a host whose owner runs LXD.
       lxd_flow_control_bridge:
         type: bool
-        description: The external bridge and its uplink (systemd-networkd).
+        description: The external bridge and its uplink (systemd-networkd); off on a host whose owner made the bridge.
+      lxd_flow_control_preflight:
+        type: bool
+        description: Checks of the LXD version, the external bridge and the internal subnets.
+      lxd_flow_control_disks:
+        type: bool
+        description: Device nodes of `lxd_disk_sources` for the restricted project.
       lxd_flow_control_registry:
         type: bool
         description: The image registry of the node images.
@@ -72,13 +128,13 @@ argument_specs:
         description: The restricted project.
       lxd_flow_control_storage:
         type: bool
-        description: The btrfs pool.
+        description: The thin pool, its service, and LXD's pool on it.
       lxd_flow_control_network:
         type: bool
         description: The internal network.
       lxd_flow_control_listener:
         type: bool
-        description: The LXD API listener on the internal gateway address.
+        description: The LXD API listener on every address of the host.
       lxd_flow_control_profiles:
         type: bool
         description: The node and bootstrap profiles.

@@ -1,0 +1,177 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "cilium",
+    "tests"
+  ],
+  "properties": {
+    "global": {
+      "type": "object"
+    },
+    "cilium": {
+      "type": "object",
+      "description": "Values of the upstream chart; what the nodes' network relies on is fixed.",
+      "required": [
+        "k8sServiceHost",
+        "k8sServicePort",
+        "kubeProxyReplacement",
+        "ipv4",
+        "ipv6",
+        "ipam",
+        "routingMode",
+        "autoDirectNodeRoutes",
+        "rollOutCiliumPods",
+        "devices",
+        "nodePort",
+        "egressMasqueradeInterfaces",
+        "bpf",
+        "extraConfig",
+        "l2announcements"
+      ],
+      "if": {
+        "properties": {
+          "routingMode": {
+            "const": "native"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "autoDirectNodeRoutes": {
+            "const": true
+          },
+          "ipv4NativeRoutingCIDR": {
+            "type": "string",
+            "minLength": 1
+          },
+          "ipv6NativeRoutingCIDR": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "required": [
+          "ipv4NativeRoutingCIDR",
+          "ipv6NativeRoutingCIDR"
+        ]
+      },
+      "properties": {
+        "k8sServiceHost": {
+          "type": "string",
+          "minLength": 1
+        },
+        "k8sServicePort": {
+          "type": [
+            "integer",
+            "string"
+          ]
+        },
+        "kubeProxyReplacement": {
+          "const": true
+        },
+        "ipv4": {
+          "type": "object",
+          "properties": {
+            "enabled": {
+              "const": true
+            }
+          },
+          "required": [
+            "enabled"
+          ]
+        },
+        "ipv6": {
+          "type": "object",
+          "properties": {
+            "enabled": {
+              "const": true
+            }
+          },
+          "required": [
+            "enabled"
+          ]
+        },
+        "ipam": {
+          "type": "object",
+          "properties": {
+            "mode": {
+              "const": "kubernetes"
+            }
+          }
+        },
+        "routingMode": {
+          "enum": [
+            "native",
+            "tunnel"
+          ]
+        },
+        "rollOutCiliumPods": {
+          "const": true
+        },
+        "devices": {
+          "const": [
+            "eth0",
+            "eth1"
+          ]
+        },
+        "egressMasqueradeInterfaces": {
+          "const": "eth0"
+        },
+        "bpf": {
+          "type": "object",
+          "required": [
+            "hostLegacyRouting",
+            "enableTCX"
+          ],
+          "properties": {
+            "hostLegacyRouting": {
+              "const": true
+            },
+            "enableTCX": {
+              "const": false
+            }
+          }
+        },
+        "extraConfig": {
+          "type": "object",
+          "required": [
+            "bpf-filter-priority"
+          ],
+          "properties": {
+            "bpf-filter-priority": {
+              "const": "2"
+            }
+          }
+        },
+        "l2announcements": {
+          "type": "object",
+          "properties": {
+            "enabled": {
+              "const": false
+            }
+          }
+        }
+      }
+    },
+    "tests": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kubectlImage",
+        "timeoutSeconds"
+      ],
+      "properties": {
+        "kubectlImage": {
+          "type": "string",
+          "minLength": 1
+        },
+        "timeoutSeconds": {
+          "type": "integer",
+          "minimum": 30,
+          "maximum": 3600
+        }
+      }
+    }
+  }
+}

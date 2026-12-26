@@ -1,41 +1,53 @@
 ---
-- name: "lxd | storage | read the pool"
-  ansible.builtin.uri:
-    url: "http://localhost/1.0/storage-pools/{{ _lxd_pool.name }}"
-    unix_socket: "{{ _lxd_socket }}"
-    status_code: [200, 404]
-  register: _lxd_storage_pool
+# The thin pool, the service that lets it grow, and LXD's pool on it. What is
+# refused was refused in the preflight, before anything changed.
+- name: "lxd | storage | the pool's tool and service"
+  ansible.builtin.copy:
+    src: "{{ item.src }}"
+    dest: "{{ item.dest }}"
+    owner: root
+    group: root
+    mode: "{{ item.mode }}"
+  loop:
+    - {src: k8s-lab-pool, dest: "{{ _lxd_pool_tool }}", mode: "0755"}
+    - {src: k8s-lab-pool.service, dest: "{{ _lxd_pool_unit }}", mode: "0644"}
+  loop_control: {label: "{{ item.dest }}"}
+  register: _lxd_storage_files
 
-- name: "lxd | storage | read the source device"
+- name: "lxd | storage | the thin pool"
   ansible.builtin.command:
-    argv: [lsblk, --noheadings, --output, MOUNTPOINTS, "{{ lxd_storage_source }}"]
-  register: _lxd_storage_lsblk
+    argv: ["{{ _lxd_pool_tool }}", apply, "{{ _lxd_pool_settings | to_json }}"]
+  register: _lxd_storage_applied
+  changed_when: (_lxd_storage_applied.stdout | from_json).changed | length > 0
+
+# Slow disks have no time for a cluster besides: its first control plane may miss its time limits.
+- name: "lxd | storage | the first copy of a mirror on slow disks (10 minutes for 100 GiB)"
+  ansible.builtin.command:
+    argv: ["{{ _lxd_pool_tool }}", status, --json]
+  register: _lxd_storage_mirror
   changed_when: false
-  failed_when: false
+  retries: 480
+  delay: 15
+  until: _lxd_storage_mirror.rc == 0 and not (_lxd_storage_mirror.stdout | from_json).mirror.startswith('rebuilding')
+  when:
+    - _lxd_pool_settings.slow_disk_tuning | default(false)
+    - _lxd_storage_applied is changed
+    - "'created' in (_lxd_storage_applied.stdout | from_json).changed"
 
-# LXD formats the device of a new pool; an existing pool cannot move.
-- name: "lxd | storage | a new pool gets an unused block device, an existing one keeps its device"
-  ansible.builtin.assert:
-    that: >-
-      (_lxd_storage_pool.status == 404 and _lxd_storage_lsblk.rc == 0 and _lxd_storage_lsblk.stdout | trim == '')
-      or (_lxd_storage_pool.status == 200 and _initial == lxd_storage_source)
-    fail_msg: >-
-      {% if _lxd_storage_pool.status == 200 %}Pool {{ _lxd_pool.name }} was created on {{ _initial }}
-      and LXD cannot move it; lxd_storage_source is {{ lxd_storage_source }}. Set it back.{% else %}lxd_storage_source
-      {{ lxd_storage_source }} must be a block device with nothing mounted from it:
-      {{ _lxd_storage_lsblk.stderr | default('') or _lxd_storage_lsblk.stdout }}{% endif %}
-  vars:
-    _initial: "{{ _lxd_storage_pool.json.metadata.config['volatile.initial_source'] | default('') }}"
+- name: "lxd | storage | the service that extends it"
+  ansible.builtin.systemd:
+    name: "{{ _lxd_pool_unit | basename }}"
+    enabled: true
+    daemon_reload: "{{ _lxd_storage_files is changed }}"
+    state: "{{ 'restarted' if _lxd_storage_files is changed else 'started' }}"
 
-- name: "lxd | storage | the node pool"
+- name: "lxd | storage | LXD's pool"
   ansible.builtin.include_tasks: ensure.yml
   vars:
     _lxd_ensure:
       label: storage
       path: /1.0/storage-pools
-      name: "{{ _lxd_pool.name }}"
-      create: "{{ _lxd_pool }}"
-      body:
-        description: "{{ _lxd_pool.description }}"
-        config: {btrfs.mount_options: "{{ _lxd_pool.config['btrfs.mount_options'] }}"}
+      name: "{{ _lxd_storage_pool.name }}"
+      create: "{{ _lxd_storage_pool }}"
+      body: {description: "{{ _lxd_storage_pool.description }}"}
       method: PATCH

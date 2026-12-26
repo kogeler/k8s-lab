@@ -1,0 +1,13 @@
+---
+- name: "Verify | routing | describe | {{ _name ~ ' ' ~ _routing }}"
+  ansible.builtin.include_tasks: ../../shared/tasks/describe.yml
+  when: _name != k8s_lab_management_cluster_name
+
+- name: "Verify | routing | describe mgmt-1 | {{ _name ~ ' ' ~ _routing }}"
+  ansible.builtin.set_fact:
+    _c: "{{ _mgmt | combine({'routing': _routing}) }}"
+  when: _name == k8s_lab_management_cluster_name
+
+- name: "Verify | routing | nodes and paths | {{ _name ~ ' ' ~ _routing }}"
+  ansible.builtin.include_tasks: "../../shared/verify/{{ item }}.yml"
+  loop: [nodes, paths]

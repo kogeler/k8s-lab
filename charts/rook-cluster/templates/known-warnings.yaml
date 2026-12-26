@@ -1,0 +1,66 @@
+{{- /*
+The CSI driver's keys are of the type every kernel understands (security.cephx.csi
+in values.yaml), and Ceph warns about that for good. These warnings, and no
+others, are silenced in Ceph itself: HEALTH_OK is what Gate C and the upgrade
+gate wait for. The Pod starts once Rook has written both Secrets, and repeats
+until the monitors answer.
+*/}}
+{{- $ceph := index .Values "rook-ceph-cluster" "cephImage" -}}
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ .Release.Name }}-known-warnings
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "rook-cluster.labels" . | nindent 4 }}
+  annotations:
+    helm.sh/hook: post-install,post-upgrade
+    helm.sh/hook-delete-policy: before-hook-creation,hook-succeeded
+spec:
+  backoffLimit: 0
+  podFailurePolicy:
+    rules:
+      - action: Ignore
+        onPodConditions:
+          - type: DisruptionTarget
+  template:
+    metadata:
+      labels:
+        {{- include "rook-cluster.labels" . | nindent 8 }}
+    spec:
+      restartPolicy: Never
+      automountServiceAccountToken: false
+      containers:
+        - name: mute
+          image: {{ printf "%s:%s" $ceph.repository $ceph.tag | quote }}
+          command: ["bash", "-c"]
+          args:
+            - |
+              mute() {
+                printf '[global]\nmon_host = %s\n' "$(cat /etc/rook/config/mon_host)" >/tmp/ceph.conf
+                printf '[%s]\nkey = %s\n' "$(cat /etc/rook/mon/ceph-username)" "$(cat /etc/rook/mon/ceph-secret)" >/tmp/keyring
+                timeout 30 ceph --conf /tmp/ceph.conf --name "$(cat /etc/rook/mon/ceph-username)" --keyring /tmp/keyring health mute "$1" --sticky
+              }
+              deadline=$((SECONDS + 2400))
+              for code in AUTH_INSECURE_CLIENT_KEY_TYPE AUTH_INSECURE_KEYS_ALLOWED AUTH_INSECURE_KEYS_CREATABLE; do
+                until mute "$code"; do
+                  [ "$SECONDS" -lt "$deadline" ] || { echo "Ceph's monitors do not answer" >&2; exit 1; }
+                  sleep 10
+                done
+              done
+          securityContext:
+            {{- include "rook-cluster.containerSecurity" . | nindent 12 }}
+          resources:
+            {{- include "rook-cluster.testResources" . | nindent 12 }}
+          volumeMounts:
+            - {name: tmp, mountPath: /tmp}
+            - {name: config, mountPath: /etc/rook/config, readOnly: true}
+            - {name: mon, mountPath: /etc/rook/mon, readOnly: true}
+      volumes:
+        - name: tmp
+          emptyDir: {medium: Memory}
+        # Files, not variables: Rook fills mon_host in after the Secret exists.
+        - name: config
+          secret: {secretName: rook-ceph-config}
+        - name: mon
+          secret: {secretName: rook-ceph-mon}

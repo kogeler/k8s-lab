@@ -1,0 +1,27 @@
+---
+- name: "Verify | storage | two clusters next to mgmt-1"
+  hosts: all
+  gather_facts: true
+  become: false
+  vars_files: [../shared/vars.yml]
+  vars:
+    _others: ["{{ _mgmt_kubeconfig }}", "{{ k8s_lab_artifacts_dir }}/clusters/lab-second.kubeconfig"]
+  tasks:
+    - name: "Verify | storage | describe"
+      ansible.builtin.include_tasks: ../shared/tasks/describe.yml
+      vars:
+        _name: lab-small
+
+    - name: "Verify | storage | what does not fit is refused"
+      ansible.builtin.include_tasks: tasks/refused.yml
+
+    - name: "Verify | storage | a cluster fills its disks"
+      ansible.builtin.include_tasks: tasks/full.yml
+
+    - name: "Verify | storage | a disk of the mirror fails"
+      ansible.builtin.include_tasks: tasks/disk.yml
+
+    - name: "Verify | storage | destroy"
+      ansible.builtin.include_tasks: ../shared/tasks/destroy.yml
+      loop: [lab-small, lab-second]
+      loop_control: {loop_var: _name}

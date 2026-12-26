@@ -9,6 +9,18 @@ metadata:
     # The host port of the published API server; Ansible and Terraform read it
     # to write the runner-side kubeconfig.
     k8s-lab.io/api-proxy-port: {{ include "capi-workload-cluster.apiProxyPort" . | quote }}
+    # What the add-on root installs for.
+    k8s-lab.io/node-type: {{ .Values.cluster.nodeType | quote }}
+    k8s-lab.io/cni: {{ .Values.cluster.cni | quote }}
+    # The cluster's own internal network (tools/cluster_upgrade.py).
+    k8s-lab.io/network: {{ .Values.cluster.network | quote }}
+    # What the root disks of its instances take at most (tools/cluster_upgrade.py).
+    k8s-lab.io/disk-gib: {{ .Values.cluster.diskGiB | quote }}
+    k8s-lab.io/host-disk-groups: {{ .Values.cluster.hostDiskGroups | quote }}
+    {{- with .Values.cluster.gate }}
+    # What the gate passed last, and which attempt brought it here.
+    k8s-lab.io/gate: {{ . | quote }}
+    {{- end }}
     {{- with .Values.cluster.classRevision }}
     # The revision of the ClusterClass release this Cluster was last applied
     # with: a template change changes no field of the Cluster, and this tells
@@ -32,6 +44,12 @@ spec:
       replicas: {{ .Values.topology.controlPlane.replicas }}
     workers:
       machineDeployments:
-        - class: md-0
-          name: md-0
-          replicas: {{ .Values.topology.workers.replicas }}
+        {{- range .Values.topology.workerGroups }}
+        - class: {{ .name | quote }}
+          name: {{ .name | quote }}
+          replicas: {{ .replicas }}
+          metadata:
+            labels:
+              # Cluster API copies this domain's labels to the nodes.
+              node.cluster.x-k8s.io/group: {{ .name | quote }}
+        {{- end }}

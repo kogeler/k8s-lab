@@ -1,0 +1,9 @@
+---
+# lab-ceph with three storage nodes instead of four.
+harness_overrides:
+  lab-ceph:
+    cluster:
+      worker_groups:
+        storage-a: {count: 1, cpu: 4, memory_gib: 6, disk_gib: 30, host_disk: ceph-0}
+        storage-b: {count: 1, cpu: 4, memory_gib: 6, disk_gib: 30, host_disk: ceph-1}
+        storage-c: {count: 1, cpu: 4, memory_gib: 6, disk_gib: 30, host_disk: ceph-2}

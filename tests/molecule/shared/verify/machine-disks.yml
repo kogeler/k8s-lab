@@ -1,0 +1,36 @@
+---
+# The virtual machines of lab-ceph: how the host opens the volumes of Ceph, what the machines know of their disks.
+# Not through the host's page cache, where a flush of Ceph's would end.
+- name: "Verify | machine disks | the virtual machines write to their disks directly"
+  ansible.builtin.shell: |
+    set -eu
+    found=0
+    for fd in /proc/[0-9]*/fd/*; do
+      case "$(readlink "$fd" 2>/dev/null)" in /dev/k8s-lab/*) ;; *) continue ;; esac
+      flags=$(sed -n 's/^flags:[[:space:]]*//p' "${fd%/fd/*}/fdinfo/${fd##*/}")
+      [ $((flags & 040000)) -ne 0 ] || { echo "$fd is open without O_DIRECT"; exit 1; }
+      found=$((found + 1))
+    done
+    [ "$found" -ge 4 ]
+  changed_when: false
+  become: true
+
+# The host of the harness takes its virtual disks for rotating ones: what the machines see is what they were told.
+- name: "Verify | machine disks | every disk is what the settings say"
+  ansible.builtin.shell:
+    executable: /bin/bash
+    cmd: |
+      set -euo pipefail
+      for node in $(/snap/bin/lxc list --project {{ k8s_lab_project_name }} --columns n --format csv '^lab-ceph-' type=virtual-machine </dev/null); do
+        /snap/bin/lxc exec --project {{ k8s_lab_project_name }} "$node" -- sh -c '
+          for disk in /dev/disk/by-id/scsi-0QEMU_QEMU_HARDDISK_lxd_root /dev/disk/by-id/scsi-0QEMU_QEMU_HARDDISK_lxd_ceph; do
+            if [ -e $disk ]; then echo "$0 ${disk##*_} $(cat /sys/block/$(basename $(readlink -f $disk))/queue/rotational)"; fi
+          done' "$node" </dev/null
+      done
+  register: _verify_media
+  changed_when: false
+  failed_when: >-
+    _verify_media.rc != 0 or _verify_media.stdout_lines | length != 11
+    or _verify_media.stdout_lines | select('search', ' 1$') | list | length != 1
+    or _verify_media.stdout_lines | select('search', '-storage-d-.* ceph 1$') | list | length != 1
+  become: true

@@ -1,0 +1,7 @@
+---
+# Extra vars of every scenario on a GitHub Actions runner (tests/molecule/Makefile). Four CPUs and
+# cold image pulls take longer than the VM. The clusterctl timeout must stay above its cert-manager
+# wait.
+bootstrap_wait_timeout: 900
+clusterctl_timeout: 1800
+clusterctl_cert_manager_timeout: "25m"

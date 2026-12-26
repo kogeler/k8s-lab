@@ -1,34 +1,80 @@
 ---
-- name: "lxd | network | read the network"
+- name: "lxd | network | read the networks"
   ansible.builtin.uri:
-    url: "http://localhost/1.0/networks/{{ _lxd_network.name }}"
+    url: "http://localhost/1.0/networks/{{ item.name }}"
     unix_socket: "{{ _lxd_socket }}"
     status_code: [200, 404]
+  loop: "{{ _lxd_networks }}"
+  loop_control:
+    label: "{{ item.name }}"
   register: _lxd_network_live
 
-# Every node's address, gateway and lease live on this subnet.
+# Every node's address, gateway and lease live on these subnets.
 - name: "lxd | network | no new addresses under running instances"
   ansible.builtin.assert:
     that: >-
-      _lxd_network_live.status == 404 or _instances | length == 0
-      or (_config['ipv4.address'] | default('') == lxd_network_ipv4_address
-          and _config['ipv6.address'] | default('') == lxd_network_ipv6_address)
+      item.status == 404 or _instances | length == 0
+      or (_config['ipv4.address'] | default('') == item.item.ipv4
+          and _config['ipv6.address'] | default('') == item.item.ipv6)
     fail_msg: >-
-      {{ _lxd_network.name }} has {{ _config['ipv4.address'] | default('') }} and
+      {{ item.item.name }} has {{ _config['ipv4.address'] | default('') }} and
       {{ _config['ipv6.address'] | default('') }} and instances attached ({{ _instances | length }}):
-      re-addressing it would strand them. Keep lxd_network_ipv4_address and
-      lxd_network_ipv6_address, or move the instances off the network first.
+      re-addressing it would strand them. Keep its addresses, or move the instances off the
+      network first.
+    quiet: true
+  loop: "{{ _lxd_network_live.results }}"
+  loop_control:
+    label: "{{ item.item.name }}"
   vars:
-    _config: "{{ _lxd_network_live.json.metadata.config | default({}) }}"
-    _instances: "{{ _lxd_network_live.json.metadata.used_by | default([], true) | select('search', '/instances/') | list }}"
+    _config: "{{ item.json.metadata.config | default({}) }}"
+    _instances: "{{ item.json.metadata.used_by | default([], true) | select('search', '/instances/') | list }}"
 
-- name: "lxd | network | the internal node network"
-  ansible.builtin.include_tasks: ensure.yml
+# LXD takes a rule's subnet by its network address only.
+- name: "lxd | network | the management cluster's subnets"
+  ansible.builtin.command:
+    argv: [python3, -c, "import ipaddress, sys; print(','.join(str(ipaddress.ip_interface(a).network) for a in sys.argv[1:]), end='')",
+           "{{ lxd_network_ipv4_address }}", "{{ lxd_network_ipv6_address }}"]
+  register: _lxd_network_management
+  changed_when: false
+
+# Not the temporary ones, which come and go.
+- name: "lxd | network | the host's own addresses"
+  ansible.builtin.command:
+    argv: [python3, -c, "{{ _addresses }}"]
+  register: _lxd_network_host
+  changed_when: false
   vars:
+    _addresses: |-
+      import json, subprocess
+      links = json.loads(subprocess.run(["ip", "-j", "address", "show"], capture_output=True, text=True, check=True).stdout)
+      print(json.dumps(sorted({a["local"] for link in links for a in link.get("addr_info", [])
+                               if a.get("local") and a["scope"] == "global" and not a.get("temporary") and not a.get("deprecated")})))
+
+# Before the network that names it.
+- name: "lxd | network | what may enter and leave each network"
+  ansible.builtin.include_tasks: acls.yml
+
+- name: "lxd | network | the internal networks"
+  ansible.builtin.include_tasks: ensure.yml
+  loop: "{{ _lxd_networks }}"
+  loop_control:
+    loop_var: _lxd_item
+    label: "{{ _lxd_item.name }}"
+  vars:
+    _body:
+      description: "k8s-lab internal network of {{ 'one workload cluster' if _lxd_item.cluster else 'the management cluster' }} (dual-stack, NAT, DHCPv4, RAv6)"
+      config: >-
+        {{ _lxd_network_config | combine({'ipv4.address': _lxd_item.ipv4, 'ipv6.address': _lxd_item.ipv6,
+           'ipv4.dhcp.ranges': _lxd_item.ranges, 'security.acls': _lxd_item.name}) }}
     _lxd_ensure:
       label: network
       path: /1.0/networks
-      name: "{{ _lxd_network.name }}"
-      create: "{{ _lxd_network }}"
-      body: {description: "{{ _lxd_network.description }}", config: "{{ _lxd_network.config }}"}
+      name: "{{ _lxd_item.name }}"
+      create: "{{ _body | combine({'name': _lxd_item.name, 'type': 'bridge'}) }}"
+      body: "{{ _body }}"
       method: PATCH
+
+# A new bridge's link-local address is known only now.
+- name: "lxd | network | the same for the new networks"
+  ansible.builtin.include_tasks: acls.yml
+  when: _lxd_network_live.results | selectattr('status', 'eq', 404) | list | length > 0

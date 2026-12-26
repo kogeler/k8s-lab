@@ -1,29 +1,14 @@
-{{- define "capi-cluster-class.spec.md-0" -}}
-{{- $w := .Values.worker -}}
-template:
-  spec:
-    instanceType: container
-    {{- with $w.flavor }}
-    flavor: {{ . | quote }}
-    {{- end }}
-    image:
-      {{- include "capi-cluster-class.image" $w.image | nindent 6 }}
-    profiles:
-      - capi-base
-      - capi-worker
-      {{- range $w.profilesExtra }}
-      - {{ . | quote }}
-      {{- end }}
-    {{- with $w.devicesExtra }}
-    devices:
-      {{- range . }}
-      - {{ . | quote }}
-      {{- end }}
-    {{- end }}
+{{- /* One per worker group: its own size and host disk on top of what `worker` says for all. */}}
+{{- define "capi-cluster-class.spec.machine" -}}
+{{- $root := index . 0 -}}
+{{- include "capi-cluster-class.machine" (list $root (merge (dict "profile" "worker") (index . 1) $root.Values.worker)) -}}
 {{- end -}}
+{{- range .Values.workerGroups }}
+---
 apiVersion: infrastructure.cluster.x-k8s.io/v1alpha2
 kind: LXCMachineTemplate
 metadata:
-  {{- include "capi-cluster-class.metadata" (list . "md-0") | nindent 2 }}
+  {{- include "capi-cluster-class.metadata" (list $ "machine" .) | nindent 2 }}
 spec:
-  {{- include "capi-cluster-class.spec.md-0" . | nindent 2 }}
+  {{- include "capi-cluster-class.spec.machine" (list $ .) | nindent 2 }}
+{{- end }}

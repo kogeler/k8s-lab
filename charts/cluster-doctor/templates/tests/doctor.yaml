@@ -1,0 +1,45 @@
+{{- /* One Pod per mode: helm test <release> --filter name=<release>-check (or -record, -compare). Bare Pods, so `--logs` prints the findings. */}}
+{{- range $mode := list "check" "record" "compare" }}
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: {{ $.Release.Name }}-{{ $mode }}
+  namespace: {{ $.Release.Namespace }}
+  labels:
+    {{- include "cluster-doctor.labels" $ | nindent 4 }}
+  annotations:
+    helm.sh/hook: test
+    helm.sh/hook-delete-policy: before-hook-creation,hook-succeeded
+spec:
+  serviceAccountName: {{ $.Release.Name }}
+  restartPolicy: Never
+  securityContext:
+    runAsNonRoot: true
+    runAsUser: 65534
+    runAsGroup: 65534
+    seccompProfile:
+      type: RuntimeDefault
+  containers:
+    - name: doctor
+      image: {{ $.Values.tests.image | quote }}
+      command: ["python3", "-I", "-u", "/opt/k8s-lab/doctor.py", {{ $mode | quote }}]
+      env:
+        - {name: NAMESPACE, value: {{ $.Release.Namespace | quote }}}
+        - {name: BASELINE, value: {{ printf "%s-baseline" $.Release.Name | quote }}}
+        - {name: TIMEOUT, value: {{ $.Values.tests.timeoutSeconds | quote }}}
+      securityContext:
+        allowPrivilegeEscalation: false
+        readOnlyRootFilesystem: true
+        capabilities:
+          drop: ["ALL"]
+      resources:
+        requests: {cpu: 10m, memory: 32Mi}
+        limits: {memory: 256Mi}
+      volumeMounts:
+        - {name: script, mountPath: /opt/k8s-lab, readOnly: true}
+  volumes:
+    - name: script
+      configMap:
+        name: {{ $.Release.Name }}
+{{- end }}

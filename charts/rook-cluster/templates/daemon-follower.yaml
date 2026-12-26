@@ -1,0 +1,119 @@
+{{- /*
+The OSD and the monitor of a replaced node follow to its successor (files/daemon_follower.py). It
+may read nodes and Ceph's health, and read and patch the Deployments of this
+namespace and Rook's record of the monitors.
+*/}}
+{{- $name := printf "%s-daemon-follower" .Release.Name -}}
+{{- $labels := include "rook-cluster.labels" . -}}
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: {{ $name }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- $labels | nindent 4 }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- $labels | nindent 4 }}
+rules:
+  - apiGroups: [""]
+    resources: ["nodes"]
+    verbs: ["get", "list"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- $labels | nindent 4 }}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: {{ $name }}}
+subjects:
+  - {kind: ServiceAccount, name: {{ $name }}, namespace: {{ .Release.Namespace }}}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ $name }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- $labels | nindent 4 }}
+rules:
+  - apiGroups: ["apps"]
+    resources: ["deployments"]
+    verbs: ["get", "list", "patch"]
+  - apiGroups: [""]
+    resources: ["configmaps"]
+    resourceNames: ["rook-ceph-mon-endpoints"]
+    verbs: ["get", "patch"]
+  - apiGroups: ["ceph.rook.io"]
+    resources: ["cephclusters"]
+    verbs: ["get", "list"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ $name }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- $labels | nindent 4 }}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: {{ $name }}}
+subjects:
+  - {kind: ServiceAccount, name: {{ $name }}, namespace: {{ .Release.Namespace }}}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ $name }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- $labels | nindent 4 }}
+data:
+  daemon_follower.py: |
+    {{- .Files.Get "files/daemon_follower.py" | trimSuffix "\n" | nindent 4 }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $name }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- $labels | nindent 4 }}
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/instance: {{ .Release.Name }}
+      app.kubernetes.io/component: daemon-follower
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/instance: {{ .Release.Name }}
+        app.kubernetes.io/component: daemon-follower
+      annotations:
+        checksum/script: {{ .Files.Get "files/daemon_follower.py" | sha256sum }}
+    spec:
+      serviceAccountName: {{ $name }}
+      priorityClassName: system-cluster-critical
+      terminationGracePeriodSeconds: 1
+      containers:
+        - name: daemon-follower
+          image: {{ .Values.daemonFollower.image | quote }}
+          command: ["python3", "-I", "-u", "/opt/k8s-lab/daemon_follower.py"]
+          env:
+            - {name: NAMESPACE, value: {{ .Release.Namespace | quote }}}
+            - {name: MONITOR_COUNT, value: {{ (index .Values "rook-ceph-cluster").cephClusterSpec.mon.count | quote }}}
+            - {name: DRAIN_GUARD, value: {{ printf "%s-drain-guard" .Release.Name | quote }}}
+          securityContext:
+            {{- include "rook-cluster.containerSecurity" . | nindent 12 }}
+          resources:
+            {{- include "rook-cluster.testResources" . | nindent 12 }}
+          volumeMounts:
+            - {name: script, mountPath: /opt/k8s-lab, readOnly: true}
+      volumes:
+        - name: script
+          configMap:
+            name: {{ $name }}

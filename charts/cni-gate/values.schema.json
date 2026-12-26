@@ -1,0 +1,20 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["tests"],
+  "properties": {
+    "global": { "type": "object" },
+    "tests": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["image", "kubectlImage", "probePort", "timeoutSeconds"],
+      "properties": {
+        "image": { "type": "string", "minLength": 1 },
+        "kubectlImage": { "type": "string", "minLength": 1 },
+        "probePort": { "type": "integer", "minimum": 1, "maximum": 65535 },
+        "timeoutSeconds": { "type": "integer", "minimum": 30, "maximum": 3600 }
+      }
+    }
+  }
+}

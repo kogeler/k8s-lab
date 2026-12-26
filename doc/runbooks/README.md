@@ -10,9 +10,9 @@ names any step that was not exercised.
 
 | Placeholder | Meaning | On the harness |
 |---|---|---|
-| `<playbook>` | your management playbook, derived from [`tests/playbooks/management.yml`](../../tests/playbooks/management.yml), with its inventory | `make -C tests/molecule e2e-local-converge [VARS=<file>]` runs `management.yml` and then applies the fixture roots |
-| `group_vars/all.yml` | the variables next to your playbook ([variable contract](../variable-contract.md)) | [`tests/playbooks/group_vars/all.yml`](../../tests/playbooks/group_vars/all.yml); a drill's changes come in a `VARS` file on top |
-| `<root>` | the directory holding a workload cluster's two roots, `<root>/cluster` and `<root>/addons` | [`tests/fixtures/terraform/workload-clusters/lab-default`](../../tests/fixtures/terraform/workload-clusters/lab-default/) |
+| `<playbook>` | your management playbook, derived from [`tests/playbooks/management.yml`](../../tests/playbooks/management.yml), with its inventory | `make -C tests/molecule management-converge` |
+| `group_vars/all.yml` | the variables next to your inventory ([variable contract](../variable-contract.md)) | [`tests/playbooks/group_vars/all.yml`](../../tests/playbooks/group_vars/all.yml); a drill's changes come in a `VARS` file on top |
+| `<root>` | the directory holding a workload cluster's two roots, `<root>/cluster` and `<root>/addons` | `make deploy-workload`: the roots of `tests/fixtures/terraform/workload/` with the values of `lab-default` |
 | `$MGMT` | the runner's copy of the `mgmt-1` kubeconfig, `<k8s_lab_artifacts_dir>/mgmt.kubeconfig` | `.artifacts/mgmt.kubeconfig` |
 | `$NS` | `k8s_lab_cluster_namespace`, where the Cluster objects live | `capi-clusters` |
 | `$PROJECT` | `k8s_lab_project_name`, the LXD project of every node | `capi-lab` |
@@ -21,7 +21,7 @@ Commands marked *host* run as root on the host; `lxc`, `snap` and the
 binaries under `k8s_lab_opt_root` (`/opt/capi-lab/bin`) live there. Every other
 command runs on the runner, where the playbook and Terraform run; `jq` is a
 runner tool. Other names in the commands — `/opt/capi-lab`, the network
-`capi-int`, the pool `capi-fast`, the bridge `br-ext6`, the Secret
+`capi-int` (and one per workload cluster), the pool `capi-fast`, the bridge `br-ext6`, the Secret
 `incus-identity` — are the reference values: substitute your deployment's.
 
 ## Index
@@ -30,10 +30,12 @@ runner tool. Other names in the commands — `/opt/capi-lab`, the network
 |---|---|---|
 | Kubernetes upgrade (workload cluster, `mgmt-1`) | [upgrade-kubernetes.md](upgrade-kubernetes.md) | Terraform input / `group_vars` pin |
 | Scale workers or control plane | [scale.md](scale.md) | Terraform input / role input |
-| Change the node template | [change-node-template.md](change-node-template.md) | chart values → machine rotation |
-| Change the external IPv6 prefix | [change-external-prefix.md](change-external-prefix.md) | role input → every cluster |
+| Change node sizes or the node template | [change-node-template.md](change-node-template.md) | Terraform input, chart values → machine rotation |
+| Change the external IPv6 prefix | [change-external-prefix.md](change-external-prefix.md) | VIP range of every cluster |
 | Upgrade Cluster API and CAPN | [upgrade-providers.md](upgrade-providers.md) | `group_vars` pins |
-| Upgrade Calico or MetalLB | [upgrade-addons.md](upgrade-addons.md) | chart dependency |
+| Repair a cluster (what the upgrade gate found) | [repair-cluster.md](repair-cluster.md) | itself, Terraform, or manual |
+| Ceph: state, storage nodes, disks | [ceph.md](ceph.md) | manual |
+| Upgrade Calico, Cilium, MetalLB or Rook | [upgrade-addons.md](upgrade-addons.md) | chart dependency |
 | Host or LXD configuration change | [host-and-lxd.md](host-and-lxd.md) | roles `host`, `lxd` |
 | LXD refresh, daemon reload, channel change | [lxd.md](lxd.md) | manual |
 | Host reboot | [host-reboot.md](host-reboot.md) | none |
@@ -41,7 +43,7 @@ runner tool. Other names in the commands — `/opt/capi-lab`, the network
 | Lost or expired kubeconfig | [kubeconfig.md](kubeconfig.md) | playbook / Terraform |
 | Add or remove a workload cluster | [workload-clusters.md](workload-clusters.md) | a new pair of roots |
 | Teardown | [teardown.md](teardown.md) | Terraform; manual for the rest |
-| Backup and disaster recovery of `mgmt-1` | [backup-restore.md](backup-restore.md) | manual |
+| Backup and disaster recovery | [backup-restore.md](backup-restore.md) | manual |
 | Certificate expiry | [certificates.md](certificates.md) | automatic + re-export |
 
 Re-running the management playbook on a live host is always safe while the

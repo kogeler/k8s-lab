@@ -8,7 +8,7 @@ template:
     unprivileged: true
     skipDefaultKubeadmProfile: true
     cloudProviderNodePatch: false
-    {{- /* One HAProxy instance (CAPN's `lxc` mode); capi-base gives it a root disk and the internal NIC. */}}
+    {{- /* One HAProxy instance (CAPN's `lxc` mode); capi-base gives it a root disk, the last profile the cluster's network. */}}
     loadBalancer:
       lxc:
         instanceSpec:
@@ -17,6 +17,7 @@ template:
             {{- range $lb.profilesExtra }}
             - {{ . | quote }}
             {{- end }}
+            - {{ printf "capi-net-%s" .Values.network }}
           {{- with $lb.image }}
           image:
             {{- toYaml . | nindent 12 }}

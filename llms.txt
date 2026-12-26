@@ -1,8 +1,9 @@
 # k8s-lab
 
 > Kubernetes clusters on one Debian or Ubuntu host, managed by Cluster API:
-> unprivileged LXC system containers (LXD) as nodes, a self-hosted management
-> cluster, workload clusters through Terraform. The repository ships Ansible
+> unprivileged LXC system containers or virtual machines (LXD) as nodes, a
+> self-hosted management cluster, workload clusters through Terraform (Calico or
+> Cilium, MetalLB, Ceph), a mandatory gate around upgrades. The repository ships Ansible
 > roles, Helm charts, Terraform modules and a Molecule + Vagrant + libvirt
 > harness; a deployment keeps its inventory, variables and state in its own
 > repository.
@@ -13,7 +14,7 @@
 - [Quickstart](https://k8s-lab.romancello.net/quickstart-local/): the whole flow on a local VM with one make target.
 - [Deploy](https://k8s-lab.romancello.net/deploy/): a real host from a consumer repository.
 - [Variable contract](https://k8s-lab.romancello.net/variable-contract/): every common variable.
-- [Runbooks](https://k8s-lab.romancello.net/runbooks/): upgrades, scaling, rotation, reboot, backup and recovery, teardown — each drilled on the harness and says what was not exercised.
+- [Runbooks](https://k8s-lab.romancello.net/runbooks/): upgrades, repair, Ceph, scaling, rotation, reboot, backup and recovery, teardown — each drilled on the harness and says what was not exercised.
 - [Troubleshooting](https://k8s-lab.romancello.net/troubleshooting/): failures seen and their fixes.
 - [Decisions](https://k8s-lab.romancello.net/decisions/): why it is built this way.
 - [Reference](https://k8s-lab.romancello.net/reference/roles/): roles, Terraform modules, charts, versions — generated from the code.
