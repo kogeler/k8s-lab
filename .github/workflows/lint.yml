@@ -99,5 +99,13 @@ jobs:
           uv run --no-sync make deps
           git diff --exit-code -- 'charts/*/Chart.lock'
 
+      # Fewer downloads from raw.githubusercontent.com, which now and then refuses them.
+      - name: Schemas of kubeconform
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
+        with:
+          path: .cache/check/kubeconform
+          key: kubeconform-${{ hashFiles('Makefile', 'charts/**', 'tests/fixtures/charts/**') }}
+          restore-keys: kubeconform-
+
       - name: make check
         run: uv run --no-sync make check
