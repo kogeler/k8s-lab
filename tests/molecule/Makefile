@@ -20,7 +20,7 @@ VARS      ?=
 
 SCENARIOS := substrate substrate-prepared pool bootstrap management workload-lxc workload-vm routing isolation day2 storage ceph ceph-disk upgrade upgrade-ceph repair reboot gha
 ACTIONS   := prepare converge idempotence verify test destroy
-# On a GitHub Actions runner the scenarios run on the runner itself.
+# A GitHub Actions runner is slower than the VM.
 EXTRA_VARS := $(if $(filter true,$(GITHUB_ACTIONS)),-e @$(HERE)/gha/runner.yml) $(if $(VARS),-e @$(TESTS_DIR)/playbooks/$(VARS))
 EXTRA     := $(if $(strip $(EXTRA_VARS)),-- $(EXTRA_VARS))
 

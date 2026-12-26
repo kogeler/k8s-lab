@@ -88,7 +88,7 @@ space ([host-and-lxd.md](host-and-lxd.md#the-node-pool)) and run `make host`.
      name               = "lab-two"
      kubernetes_version = "v1.37.0"
      network            = "lab-two"
-     control_plane      = { count = 1, disk_gib = 15 }
+     control_plane      = { count = 3, disk_gib = 15 }
      worker_groups      = { default = { count = 2, disk_gib = 15 } }
      pod_cidrs          = ["10.247.0.0/16", "fd42:92:2::/56"]
      service_cidrs      = ["10.96.0.0/16", "fd42:92:3::/112"]
@@ -187,8 +187,9 @@ created anew from its roots.
 
 ## Tested
 
-2026-12-26, `examples/example-a` on its test host, the node pool on two emulated hard disks, next to `mgmt-1` and
-`lab-a` with Ceph. The commands above as they are: `lab-two` was refused in the plan while `max_size_gib` was 400,
-and created after 435 (cluster and add-on roots with all gates: 21 minutes on these disks). `make destroy` was refused
-while it existed, `make destroy-cluster` without a name and without `CONFIRM` too. Removed in 2 minutes; no Cluster,
-Machine or Helm release of it was left, and every machine of the other two clusters was the same as before.
+2026-12-26, `examples/example-a` on its test host, the node pool on two emulated hard disks, next to `mgmt-1`
+and `lab-a` with Ceph. The commands above as they are: `lab-two` was refused in the plan while `max_size_gib`
+was 400, and created, with one control-plane node instead of three, after 435 (cluster and add-on roots with
+all gates: 21 minutes on these disks). `make destroy` was refused while it existed, `make destroy-cluster`
+without a name and without `CONFIRM` too. Removed in 2 minutes; no Cluster, Machine or Helm release of it was
+left, and every machine of the other two clusters was the same as before.

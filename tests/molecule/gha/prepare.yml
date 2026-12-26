@@ -2,9 +2,12 @@
 # Changes the machine it runs on: Docker, swap, iptables, disks.
 - name: "Prepare | gha | the runner as the test host"
   hosts: all
+  connection: local
   gather_facts: false
   become: true
   any_errors_fatal: true
+  vars:
+    ansible_python_interpreter: /usr/bin/python3
   tasks:
     - name: "Prepare | gha | refuse outside GitHub Actions"
       ansible.builtin.assert:
@@ -16,3 +19,9 @@
 
     - name: "Prepare | gha | disks of the node pool"
       ansible.builtin.include_tasks: tasks/pool-disks.yml
+
+    - name: "Prepare | gha | reached over SSH like the VM"
+      ansible.builtin.command:
+        argv: ["{{ playbook_dir }}/files/ssh-to-itself.sh", "{{ harness_repo_root }}/tests/vagrant/debian13/.vagrant/ssh-config"]
+      changed_when: true
+      become: false

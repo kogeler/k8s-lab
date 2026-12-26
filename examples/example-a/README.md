@@ -88,8 +88,8 @@ node goes first.
 | **together** | **345 of 400** |
 
 `terraform plan` refuses a cluster, more nodes or larger disks that do not fit. A small test cluster of
-one control-plane node and two workers with disks of 15 takes 2 × 15 + 3 × 15 + 5 = 80: for it raise
-`max_size_gib` to 430 first, if the two disks have the room, and run `make host`.
+three control-plane nodes and two workers with disks of 15 takes 4 × 15 + 3 × 15 + 5 = 110: for it raise
+`max_size_gib` to 460 first, if the two disks have the room, and run `make host`.
 
 A worker of 40 GiB holds the system (4), the images of Kubernetes, Calico and Rook (4), about 40 images of
 applications (16) and logs, `emptyDir` volumes and a Ceph monitor (4), and stays below the 60 % at which

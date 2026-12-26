@@ -142,13 +142,17 @@
       vars: {lxd_cluster_networks: {k8s-lab-one: {ipv4_address: "10.99.0.1/28", ipv6_address: "fd42:99:1::1/64"}}}
       message: "the DHCP range 10.99.0.2-10.99.0.199 is not in"
     - {what: "a volume group that is not there", vars: {lxd_pool: "{{ lxd_pool | combine({'vg': 'k8s-lab-none'}) }}"}, message: "there is no volume group k8s-lab-none"}
-    - {what: "a disk of nobody's", vars: {lxd_pool: "{{ lxd_pool | combine({'devices': ['/dev/vda1', '/dev/vda']}) }}"}, message: "is not a physical volume of"}
+    - {what: "a disk of nobody's", vars: {lxd_pool: "{{ lxd_pool | combine({'devices': _system_disk}) }}"}, message: "is not a physical volume of"}
     - {what: "a pool larger than its disks", vars: {lxd_pool: "{{ lxd_pool | combine({'max_size_gib': 9999}) }}"}, message: "cannot hold lxd_pool.max_size_gib 9999"}
     - {what: "another layout for a live pool", vars: {lxd_pool: "{{ lxd_pool | combine({'type': 'striped'}) }}"}, message: "has type raid1, which a live pool keeps"}
     - {what: "a pool that shrinks", vars: {lxd_pool: "{{ lxd_pool | combine({'size_gib': 5}) }}"}, message: "a pool does not shrink to 5"}
   loop_control:
     loop_var: _refusal
     label: "{{ _refusal.what }}"
+  vars:
+    # Its name differs: vda, sda, nvme0n1.
+    _system: "{{ ansible_facts['devices'] | dict2items | selectattr('value.partitions') | first }}"
+    _system_disk: ["/dev/{{ _system.value.partitions.keys() | first }}", "/dev/{{ _system.key }}"]
 
 # No MLD querier on this L2 segment: with snooping on, router advertisements stop reaching the nodes.
 - name: "Verify | substrate | lxd | read the external bridge and its uplink port"

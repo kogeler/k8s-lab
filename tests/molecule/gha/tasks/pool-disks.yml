@@ -1,6 +1,6 @@
 ---
 # The runner has no spare disks: two sparse files behind loop devices, under the names the pool's
-# disks have in the test VM. A mirror writes everything twice; the scenarios write up to 40 GiB.
+# disks have in the test VM. Both together take up to 60 GiB in the scenarios of CI.
 - name: "gha | pool-disks | room for what the nodes write"
   ansible.builtin.command:
     cmd: df --output=avail --block-size=G /mnt

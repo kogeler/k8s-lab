@@ -158,9 +158,10 @@ filter would — a node that answers through `eth0` fails the verify), and the
 volume group of the node pool.
 
 In CI the runner itself is the test host, without a VM: the `gha` scenario stops Docker, switches
-swap off and gives the pool two loop devices under the names of the VM's disks; then the ordinary
-scenarios run on it, with `tests/molecule/gha/runner.yml` as extra vars. It refuses to run outside
-GitHub Actions: `make test-gha`, every `gha-*` target and its playbook check `GITHUB_ACTIONS`.
+swap off, gives the pool two loop devices under the names of the VM's disks and lets the runner
+reach itself over SSH as the VM is reached. Then the ordinary scenarios run on it, with
+`tests/molecule/gha/runner.yml` as extra vars. It refuses to run outside GitHub Actions: `make
+test-gha`, every `gha-*` target and its playbook check `GITHUB_ACTIONS`.
 
 ## CI
 
