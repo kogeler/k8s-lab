@@ -1,12 +1,11 @@
 ---
-# CI-only: the scenarios management, workload-lxc, isolation and day2, one after
-# the other on a GitHub Actions runner, which is itself the test host (host_vars). Every playbook starts with ci-only.yml. No
-# `diff: always`: the job log is public and a diff of a key or kubeconfig
-# write would land in it.
+# CI only: makes a GitHub Actions runner the test host, on which the other scenarios then run
+# (`make test-gha`). No `diff: always` anywhere: the job log is public and a diff of a key or
+# kubeconfig write would land in it.
 ansible:
   playbooks:
     prepare: prepare.yml
-provisioner:
-  inventory:
-    links:
-      host_vars: host_vars
+scenario:
+  test_sequence:
+    - create
+    - prepare

@@ -359,7 +359,7 @@ class Pool:
 
     def tune(self, live):
         """The mirror's bitmap. LVM changes it only while both copies are complete, which they are not after
-        a mirror was made, has grown or got another disk: then the service does it when they are."""
+        a mirror was made or got another disk: then the service does it when they are."""
         wrong = [part for part, region in live["regions"].items() if region != self.region] if live["mirror"] == "in sync" else []
         for part in wrong:
             done = run("lvconvert", "--yes", "--regionsize", f"{self.region // MIB}m", f"{self.vg}/{part}", check=False)

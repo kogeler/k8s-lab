@@ -17,8 +17,8 @@ make test-bootstrap
 make vm-destroy && make test-management test-workload-lxc test-isolation test-day2   # charts, modules, playbooks, the harness
 ```
 
-Quote the recap of the runs in the pull request. The `e2e` workflow runs the
-same four scenarios on a GitHub Actions runner (`make test-gha`), which changes the machine
+Quote the recap of the runs in the pull request. The `e2e` workflow runs
+every scenario that fits on GitHub Actions runners (`make test-gha`), which changes the machine
 it runs on and refuses to run anywhere else. Which scenarios a change needs:
 [done](doc/development.md#done).
 

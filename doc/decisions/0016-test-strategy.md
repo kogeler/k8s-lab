@@ -30,10 +30,11 @@ described (an upgrade, a rotation, a recovery) is not known to work.
 - The verifies look from outside: re-run safety (nothing re-created, each transient entry point
   alone a no-op), plans without a change, routing and NodePorts per node, each cluster's VIP from
   the host and from a client in another prefix.
-- The `gha` scenario runs `management`, `workload-lxc`, `isolation` and `day2` with a GitHub Actions
-  `ubuntu-26.04` runner as the host, on pull requests that touch code, on `main`, nightly and on
-  demand. It rewrites the runner's swap, disks and network, so `make test-gha` and its playbooks
-  refuse to run anywhere else.
+- In CI every scenario a runner has room for runs with a GitHub Actions `ubuntu-26.04` runner as
+  the host, without a VM: in parallel jobs, each on a runner of its own, on pull requests that
+  touch code, on `main`, nightly and on demand. The `gha` scenario makes the runner the test host;
+  it rewrites its swap, disks and network, so `make test-gha` and its playbook refuse to run
+  anywhere else. The scenarios with virtual machines (60 GiB) and `storage` (disk) stay local.
 - Every day-2 operation has a runbook ([runbooks](../runbooks/README.md)), drilled on the
   harness; its *Tested* line gives the date and what was not exercised.
 

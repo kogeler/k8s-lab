@@ -89,6 +89,8 @@ copy of the section here (no rewriting, no expansion).
   `workload-vm`, `routing`, `isolation`, `day2`, `ceph`, `upgrade`, `upgrade-ceph`, `repair`, `reboot`,
   `substrate-prepared`, `pool`, `storage`; `make test-<scenario>`, `make test-all`. The test clusters share one pair of
   Terraform roots.
+- **CI runs every scenario a GitHub Actions runner has room for**, in parallel jobs, each on a
+  runner of its own.
 - **Nodes no longer upgrade their own packages**: new ones come with a new node image.
 
 ### Fixed

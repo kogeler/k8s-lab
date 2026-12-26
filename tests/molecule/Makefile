@@ -20,7 +20,9 @@ VARS      ?=
 
 SCENARIOS := substrate substrate-prepared pool bootstrap management workload-lxc workload-vm routing isolation day2 storage ceph ceph-disk upgrade upgrade-ceph repair reboot gha
 ACTIONS   := prepare converge idempotence verify test destroy
-EXTRA     := $(if $(VARS),-- -e @$(TESTS_DIR)/playbooks/$(VARS))
+# On a GitHub Actions runner the scenarios run on the runner itself.
+EXTRA_VARS := $(if $(filter true,$(GITHUB_ACTIONS)),-e @$(HERE)/gha/runner.yml) $(if $(VARS),-e @$(TESTS_DIR)/playbooks/$(VARS))
+EXTRA     := $(if $(strip $(EXTRA_VARS)),-- $(EXTRA_VARS))
 
 # A target is <scenario>-<action>; scenario names contain dashes, actions do not.
 action    = $(lastword $(subst -, ,$1))
@@ -36,7 +38,7 @@ help:
 	@echo "make reset   forget the Molecule state of this checkout's scenarios"
 
 # The gha scenario changes the machine it runs on (Docker, swap, iptables,
-# disks): only inside a GitHub Actions job. Its playbooks assert the same.
+# disks): only inside a GitHub Actions job. Its playbook asserts the same.
 # A full `test` starts a new record of the first converge (the verify of
 # `management` compares the second run with it).
 $(TARGETS):

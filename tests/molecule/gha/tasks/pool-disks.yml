@@ -1,0 +1,20 @@
+---
+# The runner has no spare disks: two sparse files behind loop devices, under the names the pool's
+# disks have in the test VM. A mirror writes everything twice; the scenarios write up to 40 GiB.
+- name: "gha | pool-disks | room for what the nodes write"
+  ansible.builtin.command:
+    cmd: df --output=avail --block-size=G /mnt
+  register: _gha_room
+  changed_when: false
+  failed_when: _gha_room.stdout_lines[-1] | trim | replace('G', '') | int < 80
+
+- name: "gha | pool-disks | loop devices under the names of the VM's disks"
+  ansible.builtin.shell: |
+    set -eu
+    mkdir -p /mnt/k8slab /dev/disk/by-id
+    for n in 0 1; do
+      truncate --size=320G /mnt/k8slab/disk-$n
+      ln -s $(losetup --find --show /mnt/k8slab/disk-$n) /dev/disk/by-id/virtio-k8slab-lxdpool-$n
+    done
+  args:
+    creates: /mnt/k8slab/disk-1

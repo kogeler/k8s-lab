@@ -125,7 +125,7 @@ Each scenario checks one thing:
 | `upgrade-ceph` | the same with virtual machines and data on Ceph: no confirmed record lost | 60 GiB |
 | `repair` | an apply that broke off, a wrong template corrected, a dead worker replaced | 12 GiB |
 | `reboot` | the host reboots under a cluster with data on Ceph: no machine replaced, no record lost | 60 GiB |
-| `gha` | `management`, `workload-lxc`, `isolation` and `day2` on a GitHub Actions runner | **CI only** |
+| `gha` | nothing by itself: makes a GitHub Actions runner the test host of the others | **CI only** |
 
 A scenario runs `create → prepare → converge → idempotence → verify → destroy`; the second
 converge must change nothing. Those about a change leave `idempotence` out. `create` and
@@ -157,18 +157,32 @@ is accepted only from the external link (as a provider's anti-spoofing
 filter would — a node that answers through `eth0` fails the verify), and the
 volume group of the node pool.
 
-The `gha` scenario changes the machine it runs on (Docker stopped, swap off, a
-loop device for the pool) and refuses to run outside GitHub Actions: `make
-test-gha` and every `gha-*` target check `GITHUB_ACTIONS`, every playbook of
-the scenario asserts it. Its playbooks are those of the scenarios it runs: use these locally.
+In CI the runner itself is the test host, without a VM: the `gha` scenario stops Docker, switches
+swap off and gives the pool two loop devices under the names of the VM's disks; then the ordinary
+scenarios run on it, with `tests/molecule/gha/runner.yml` as extra vars. It refuses to run outside
+GitHub Actions: `make test-gha`, every `gha-*` target and its playbook check `GITHUB_ACTIONS`.
 
 ## CI
 
 | Workflow | Runs |
 |---|---|
 | `lint.yml` | `make check` on every push and pull request |
-| `e2e.yml` | `make test-gha` on pull requests that touch code, tests or tooling, on pushes to `main`, nightly, on demand; on failure `scripts/collect-diagnostics.sh` |
+| `e2e.yml` | the scenarios below, on pull requests that touch code, tests or tooling, on pushes to `main`, nightly, on demand; on failure `scripts/collect-diagnostics.sh` |
 | `pages.yml` | the site and `llms-full.txt` from `doc/` on `main` |
+
+`e2e.yml` has one job per line, each on a runner of its own (4 CPUs, 16 GB of memory, about 100 GB
+of free disk), all at once:
+
+| Job | Scenarios |
+|---|---|
+| `substrate` | `substrate`, `pool`, `bootstrap` |
+| `substrate-prepared` | `substrate-prepared` |
+| `alt-vars` | `substrate` and `bootstrap` with `VARS=alt-vars.yml` |
+| `workload-lxc` | `management`, `workload-lxc` |
+| `isolation`, `day2`, `repair`, `upgrade` | the scenario of that name |
+
+Only on the local test host: the scenarios of 60 GiB, and `storage`, which fills the disks of a
+cluster on both halves of the mirror and needs more space than a runner has.
 
 Every job runs on `ubuntu-26.04`; actions are pinned by commit SHA; tools come
 from `uv.lock`, `ansible/requirements.lock.yml` and `.tool-versions`.

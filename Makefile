@@ -231,13 +231,17 @@ test-all: ## Every scenario on fresh test hosts, stops at the first failure (man
 	run upgrade
 	run $(SCENARIOS_VM)
 
+# Which scenarios run in CI, and which of them share a runner: .github/workflows/e2e.yml.
+GHA ?= management workload-lxc
+
 .PHONY: test-gha
-test-gha: ## Scenarios management, workload-lxc, isolation and day2 on a GitHub Actions runner (refuses to run anywhere else)
+test-gha: ## Scenarios GHA="<name> …" [VARS=alt-vars.yml] on a GitHub Actions runner (refuses to run anywhere else)
 	@if [ "$${GITHUB_ACTIONS:-}" != "true" ]; then
 	  echo "ERROR: test-gha runs only in GitHub Actions; use the other test-* targets locally." >&2
 	  exit 1
 	fi
 	$(MAKE) -C $(MOLECULE_DIR) gha-test
+	for s in $(GHA); do $(MAKE) -C $(MOLECULE_DIR) $$s-test VARS=$(VARS); done
 
 # ---- Examples on the local test host ----------------------------------------
 # Not a test: the example's own Makefile, on a VM that plays its host.
