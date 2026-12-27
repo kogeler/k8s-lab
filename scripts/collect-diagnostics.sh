@@ -74,9 +74,9 @@ sudo "$lxc" list --all-projects --format csv -c ne 2>/dev/null |
     sudo "$lxc" exec --project "$project" "$name" -- ip -br addr
     sudo "$lxc" exec --project "$project" "$name" -- ip route
     sudo "$lxc" exec --project "$project" "$name" -- df -h /
-    say "LXD: $project/$name egress (TCP/443 to registry-1.docker.io)"
+    say "LXD: $project/$name egress (TCP/443 to registry.k8s.io)"
     sudo "$lxc" exec --project "$project" "$name" -- \
-      timeout 10 curl -sS -o /dev/null -w '%{http_code}\n' https://registry-1.docker.io/v2/
+      timeout 10 curl -sS -o /dev/null -w '%{http_code}\n' https://registry.k8s.io/v2/
     say "LXD: $project/$name journal errors"
     sudo "$lxc" exec --project "$project" "$name" -- journalctl --no-pager -p err -n 80
   done

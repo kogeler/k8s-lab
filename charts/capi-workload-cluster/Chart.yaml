@@ -6,7 +6,7 @@ description: |
   LXD host.
 type: application
 
-version: 3.0.0
+version: 3.0.1
 
 # The Cluster API core the chart is tested against.
 appVersion: "1.14.4"

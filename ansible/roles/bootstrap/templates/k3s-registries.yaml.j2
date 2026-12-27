@@ -1,0 +1,8 @@
+# Managed by the k8s-lab bootstrap role.
+# k3s's own images, the same ones from the k3s project's registry: Docker Hub refuses an address
+# after 100 pulls. When this one does not answer, containerd asks Docker Hub.
+mirrors:
+  docker.io:
+    endpoint: ["https://ghcr.io"]
+    rewrite:
+      "^rancher/(.*)": "k3s-io/$1"

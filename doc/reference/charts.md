@@ -123,7 +123,7 @@ One Cluster API Cluster in topology mode, on the ClusterClass of the same name
 (charts/capi-cluster-class), and the hook that publishes its API server on the
 LXD host.
 
-Version `3.0.0`, appVersion `1.14.4`. `values.schema.json` validates the values (`additionalProperties: false`).
+Version `3.0.1`, appVersion `1.14.4`. `values.schema.json` validates the values (`additionalProperties: false`).
 
 ```yaml
 # capi-workload-cluster — one Cluster in topology mode.
@@ -187,7 +187,7 @@ apiProxy:
   # Host port; 0 = 20000 + (adler32 of cluster.name mod 10000).
   port: 0
   # Python 3 standard library only.
-  image: "python:3.14.10-alpine3.24@sha256:5862d971d1f0ae26b258cefa4e893556b1d3aba81bd2ff30888704ad378bab67"
+  image: "public.ecr.aws/docker/library/python:3.14.10-alpine3.24@sha256:5862d971d1f0ae26b258cefa4e893556b1d3aba81bd2ff30888704ad378bab67"
   # Deadline of each gate, in seconds. Their sum (45 min) stays below the
   # callers' Helm timeout of the release (50 min), so a failing gate reports
   # itself.
@@ -224,13 +224,13 @@ The health check of a cluster's platform, as `helm test` Pods: `check` looks,
 `record` also notes which workloads are ready, `compare` requires them again
 after an upgrade. Installed in every cluster; the upgrade gate runs them.
 
-Version `3.0.0`, appVersion ``. `values.schema.json` validates the values (`additionalProperties: false`).
+Version `3.0.1`, appVersion ``. `values.schema.json` validates the values (`additionalProperties: false`).
 
 ```yaml
 # The test Pods.
 tests:
   # Python 3 standard library only.
-  image: "python:3.14.10-alpine3.24@sha256:5862d971d1f0ae26b258cefa4e893556b1d3aba81bd2ff30888704ad378bab67"
+  image: "public.ecr.aws/docker/library/python:3.14.10-alpine3.24@sha256:5862d971d1f0ae26b258cefa4e893556b1d3aba81bd2ff30888704ad378bab67"
   # How long a finding may take to settle, in seconds; Ceph alone gets 20 minutes.
   timeoutSeconds: 600
 ```
@@ -440,7 +440,7 @@ have: block volumes (StorageClass ceph-block, the default) and S3 buckets
 (ceph-bucket), three copies on three nodes; and Gate C as `helm test`.
 Installed after charts/rook-operator.
 
-Version `3.0.0`, appVersion `v1.21.5`. Dependency `rook-ceph-cluster` `v1.21.5` from https://charts.rook.io/release. Dependency `ceph-csi-drivers` `1.1.1` from https://ceph.github.io/ceph-csi-operator. `values.schema.json` validates the values (`additionalProperties: false`).
+Version `3.0.1`, appVersion `v1.21.5`. Dependency `rook-ceph-cluster` `v1.21.5` from https://charts.rook.io/release. Dependency `ceph-csi-drivers` `1.1.1` from https://ceph.github.io/ceph-csi-operator. `values.schema.json` validates the values (`additionalProperties: false`).
 
 ```yaml
 rook-ceph-cluster:
@@ -560,12 +560,12 @@ ceph-csi-drivers:
 # (files/daemon_follower.py).
 daemonFollower:
   # Python 3 standard library only.
-  image: "python:3.14.10-alpine3.24@sha256:5862d971d1f0ae26b258cefa4e893556b1d3aba81bd2ff30888704ad378bab67"
+  image: "public.ecr.aws/docker/library/python:3.14.10-alpine3.24@sha256:5862d971d1f0ae26b258cefa4e893556b1d3aba81bd2ff30888704ad378bab67"
 
 # Gate C (`helm test`).
 tests:
   # Python 3 standard library only.
-  image: "python:3.14.10-alpine3.24@sha256:5862d971d1f0ae26b258cefa4e893556b1d3aba81bd2ff30888704ad378bab67"
+  image: "public.ecr.aws/docker/library/python:3.14.10-alpine3.24@sha256:5862d971d1f0ae26b258cefa4e893556b1d3aba81bd2ff30888704ad378bab67"
   # Until Ceph is healthy, a volume attached, a bucket served; in seconds.
   timeoutSeconds: 3000
 ```
@@ -575,10 +575,13 @@ tests:
 The Rook operator and the Ceph CSI operator with their CRDs. The Ceph cluster and
 its CSI driver are in charts/rook-cluster, installed after this release.
 
-Version `3.0.0`, appVersion `v1.21.5`. Dependency `rook-ceph` `v1.21.5` from https://charts.rook.io/release. `values.schema.json` validates the values (`additionalProperties: false`).
+Version `3.0.1`, appVersion `v1.21.5`. Dependency `rook-ceph` `v1.21.5` from https://charts.rook.io/release. `values.schema.json` validates the values (`additionalProperties: false`).
 
 ```yaml
 # Upstream's defaults: the operator and the Ceph CSI operator. The CSI driver is
 # declared in charts/rook-cluster.
-rook-ceph: {}
+rook-ceph:
+  image:
+    # Rook's own registry: Docker Hub, the default, limits pulls.
+    repository: ghcr.io/rook/ceph
 ```

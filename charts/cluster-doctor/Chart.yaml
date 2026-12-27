@@ -6,7 +6,7 @@ description: |
   after an upgrade. Installed in every cluster; the upgrade gate runs them.
 type: application
 
-version: 3.0.0
+version: 3.0.1
 
 sources:
   - https://github.com/kogeler/k8s-lab

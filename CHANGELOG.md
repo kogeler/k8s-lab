@@ -23,6 +23,11 @@ copy of the section here (no rewriting, no expansion).
 - **The host's sysctls are an input** of role `host`, `host_sysctls`; `{}` leaves them to the host's owner.
   The role refuses a host where one is lower than the nodes need.
 
+### Changed
+
+- **No image comes from Docker Hub** any more, whose limit of pulls per address held deployments up: the
+  same images come from `public.ecr.aws` and `ghcr.io`.
+
 ### Fixed
 
 - **A deployment on kernels from 7.3.11 on** (6.18.71 of the long-term series) stopped at `mgmt-1`: Pods

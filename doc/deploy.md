@@ -46,7 +46,7 @@ provides the roles, charts and modules it uses, pinned to a release.
 - Outbound HTTPS, without a proxy, to the snap store, `dl.k8s.io`,
   `github.com`, `images.lxd.canonical.com`, `images.linuxcontainers.org` and
   the image registries the nodes pull from (`registry.k8s.io`, `quay.io`,
-  `docker.io`).
+  `ghcr.io`, `public.ecr.aws`). None is Docker Hub, which refuses an address after 100 pulls.
 - A host firewall, if any, that leaves LXD's table alone and accepts the
   forwarded traffic of every internal bridge and `br-ext6` by interface name (Pod addresses
   cross the internal bridges as well as the nodes')

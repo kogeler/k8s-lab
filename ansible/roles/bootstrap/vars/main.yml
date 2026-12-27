@@ -10,4 +10,5 @@ _bootstrap_tls_server_name: kubernetes.default.svc
 _bootstrap_k3s_files:
   - {src: "{{ bootstrap_opt_root }}/bin/k3s", dest: /usr/local/bin/k3s, mode: "0755"}
   - {src: "{{ _bootstrap_staging_dir }}/config.yaml", dest: /etc/rancher/k3s/config.yaml, mode: "0600"}
+  - {src: "{{ _bootstrap_staging_dir }}/registries.yaml", dest: /etc/rancher/k3s/registries.yaml, mode: "0600"}
   - {src: "{{ _bootstrap_staging_dir }}/k3s.service", dest: /etc/systemd/system/k3s.service, mode: "0644"}

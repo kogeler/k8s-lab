@@ -59,7 +59,7 @@ apiProxy:
   # Host port; 0 = 20000 + (adler32 of cluster.name mod 10000).
   port: 0
   # Python 3 standard library only.
-  image: "python:3.14.10-alpine3.24@sha256:5862d971d1f0ae26b258cefa4e893556b1d3aba81bd2ff30888704ad378bab67"
+  image: "public.ecr.aws/docker/library/python:3.14.10-alpine3.24@sha256:5862d971d1f0ae26b258cefa4e893556b1d3aba81bd2ff30888704ad378bab67"
   # Deadline of each gate, in seconds. Their sum (45 min) stays below the
   # callers' Helm timeout of the release (50 min), so a failing gate reports
   # itself.

@@ -1,3 +1,6 @@
 # Upstream's defaults: the operator and the Ceph CSI operator. The CSI driver is
 # declared in charts/rook-cluster.
-rook-ceph: {}
+rook-ceph:
+  image:
+    # Rook's own registry: Docker Hub, the default, limits pulls.
+    repository: ghcr.io/rook/ceph
