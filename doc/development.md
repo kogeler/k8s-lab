@@ -95,19 +95,36 @@ the same target on every push and pull request. `make -j4 -O check` runs its fou
 
 ## Test harness
 
-The scenarios run against one Debian 13 VM (`tests/vagrant/debian13/`,
-Vagrant + libvirt): 12 GiB, 8 vCPUs (`K8SLAB_MEM_MB`, `K8SLAB_VCPUS`), and
+The same scenarios run on two test hosts, which differ [on purpose](decisions/0016-test-strategy.md):
+
+| | Local | CI |
+|---|---|---|
+| Test host | a Debian 13 VM | the GitHub Actions runner itself, Ubuntu 26.04, no VM |
+| Its kernel | the newest build of [DKC Linux](https://github.com/kogeler/dkc-linux) | the runner's own, an ordinary one |
+| What it finds | what a very new kernel breaks | what breaks on Ubuntu and on an ordinary kernel |
+| [Suites](#suites) | all | those a runner has room for |
+
+Nodes in containers and the bootstrap cluster have no kernel of their own: they run on the test
+host's. Nodes that are virtual machines run the kernel of their image.
+
+### The local VM
+
+`tests/vagrant/debian13/` (Vagrant + libvirt): 12 GiB, 8 vCPUs (`K8SLAB_MEM_MB`, `K8SLAB_VCPUS`), and
 two disks for the mirrored node pool, 320 GiB each (`K8SLAB_LXD_POOL_GB`; sparse files of which a few
 dozen GiB are written), which the guest names `/dev/disk/by-id/virtio-k8slab-lxdpool-<n>`. The scenarios with virtual machines
 create it with 60 GiB, 20 vCPUs and four 30 GiB disks for Ceph (`K8SLAB_CEPH_DISKS`), all in
-one volume group with a logical volume on each, as on a server; these sizes are taken when the VM is created.
-So is its [kernel](#the-kernel), the newest one of DKC Linux.
-`K8SLAB_VM_PREFIX` names the VM, for a second checkout with a VM of its own. `make
-vm-up` starts it and writes the SSH configuration the inventory uses;
-`make vm-destroy` removes it and the runner-side state; `make vm-reboot`
-reboots it.
+one volume group with a logical volume on each, as on a server.
+`K8SLAB_VM_PREFIX` names the VM, for a second checkout with a VM of its own.
 
-Each scenario checks one thing:
+`make vm-up` starts it and writes the SSH configuration the inventory uses. A new VM takes its size and
+its kernel then and keeps both: the newest build of the package in `tests/kernels/dkc.yml`, which also names the
+repository and its key. When a newer build is out, `vm-up` says so. The kernel's version is
+[not pinned](decisions/0015-pinned-verified-dependencies.md), so every playbook and every failure names it.
+`make vm-destroy` removes the VM and the runner-side state; `make vm-reboot` reboots it.
+
+### Scenarios
+
+Each checks one thing:
 
 | Scenario | What it shows | Test host |
 |---|---|---|
@@ -161,26 +178,10 @@ is accepted only from the external link (as a provider's anti-spoofing
 filter would — a node that answers through `eth0` fails the verify), and the
 volume group of the node pool.
 
-### The kernel
-
-The test VM does not run its box's kernel but the newest build of
-[DKC Linux](https://github.com/kogeler/dkc-linux), Debian Sid's kernel for Debian 13. Nodes in containers
-and the bootstrap cluster share it, so what a kernel changes shows here before the distributions
-have it ([why no older one](decisions/0016-test-strategy.md)); nodes that are virtual machines have the
-kernel of their image.
-
-It is one file, `tests/kernels/dkc.yml`: the APT repository, the URL and the fingerprint of its key, and
-the unversioned package that follows the newest build. `K8SLAB_KERNEL=<name>` takes another file of that
-directory. `make vm-up` adds the repository to a new VM, installs the package, reboots and checks that
-the VM runs what the package brought. The VM keeps that kernel; `vm-up` says when a newer one is out:
-`make vm-destroy` first to get it. No version is pinned
-([why](decisions/0015-pinned-verified-dependencies.md)), so the result depends on the day: every
-playbook names the release when it starts, and every failure does.
-
 ### Suites
 
-`tests/suites.yml` says which scenarios share a test VM and how large that VM is. A run of suites and
-the jobs of CI are both made from it; nothing else has to be worked out.
+`tests/suites.yml` says which scenarios share a test host, how large the local VM is for them and what
+a runner has no room for (`ci: false`). Local runs and the jobs of CI are both made from it.
 
 | Command | What it does |
 |---|---|
@@ -197,29 +198,22 @@ other work. Its output is in `.cache/stands/<suite>.log`. A suite ends at its fi
 others go on; the summary at the end is a table with the kernel, the result and the minutes of each,
 to quote in the pull request.
 
-### On a GitHub Actions runner
-
-In CI the runner itself is the test host, Ubuntu with its own kernel, without a VM: the `gha` scenario
-stops Docker, switches swap off, gives the pool two loop devices under the names of the VM's disks and
-lets the runner reach itself over SSH as the VM is reached. Then the ordinary scenarios run on it, with
-`tests/molecule/gha/runner.yml` as extra vars. The DKC kernel is tested on the local VM only: a runner
-cannot boot another kernel, the job would end with the reboot. The scenario refuses to run outside
-GitHub Actions: `make test-gha`, every `gha-*` target and its playbook check `GITHUB_ACTIONS`.
-
 ## CI
 
 | Workflow | Runs |
 |---|---|
 | `lint.yml` | `make check` on every push and pull request |
-| `e2e.yml` | the scenarios below, on pull requests that touch code, tests or tooling, on pushes to `main`, nightly, on demand; on failure `scripts/collect-diagnostics.sh` |
+| `e2e.yml` | the [suites](#suites) a runner has room for, on pull requests that touch code, tests or tooling, on pushes to `main`, nightly, on demand; on failure `scripts/collect-diagnostics.sh` |
 | `pages.yml` | the site and `llms-full.txt` from `doc/` on `main` |
 
-`e2e.yml` has one job per [suite](#suites), each on a [runner](#on-a-github-actions-runner) of its own (4
-CPUs, 16 GB of memory, about 100 GB of free disk), all at once. A new suite is in CI without a change
-of the workflow.
+`e2e.yml` has one job per suite, each on a runner of its own (4 CPUs, 16 GB of memory, about 100 GB of
+free disk), all at once. A new suite is in CI without a change of the workflow. Without room there: the
+suites of 60 GiB, and `storage`, which fills the disks of a cluster on both halves of the mirror.
 
-Only on the local test host, `ci: false` in `tests/suites.yml`: the suites of 60 GiB, and `storage`,
-which fills the disks of a cluster on both halves of the mirror and needs more space than a runner has.
+The `gha` scenario makes the runner the test host: it stops Docker, switches swap off, gives the pool
+two loop devices under the names of the VM's disks and lets the runner reach itself over SSH as the
+VM is reached. The scenarios then run with `tests/molecule/gha/runner.yml` as extra vars. It refuses to run
+anywhere else: `make test-gha`, every `gha-*` target and its playbook check `GITHUB_ACTIONS`.
 
 Every job runs on `ubuntu-26.04`; actions are pinned by commit SHA; tools come
 from `uv.lock`, `ansible/requirements.lock.yml` and `.tool-versions`.
