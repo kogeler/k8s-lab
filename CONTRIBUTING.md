@@ -12,13 +12,13 @@ say why things are the way they are.
 uv sync --locked --all-groups && source .venv/bin/activate
 make deps
 make check                 # the Lint workflow runs the same
-make test-substrate        # a role changed: its scenario, with idempotence
-make test-bootstrap
-make vm-destroy && make test-management test-workload-lxc test-isolation test-day2   # charts, modules, playbooks, the harness
+make suites                                                   # what is tested together, on which VM
+make test-suite SUITE="substrate substrate-prepared" JOBS=2   # a role changed
+make test-suite SUITE="workload-lxc isolation day2" JOBS=3    # charts, modules, playbooks, the harness
 ```
 
-Quote the recap of the runs in the pull request. The `e2e` workflow runs
-every scenario that fits on GitHub Actions runners (`make test-gha`), which changes the machine
+Quote the summary of the runs in the pull request. The `e2e` workflow runs
+every suite that fits on GitHub Actions runners (`make test-gha`), which changes the machine
 it runs on and refuses to run anywhere else. Which scenarios a change needs:
 [done](doc/development.md#done).
 

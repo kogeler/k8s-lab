@@ -1,6 +1,6 @@
 # 0016. Tests follow the reference playbooks on a local VM; day-2 operations are executed runbooks
 
-Status: Accepted, 2026-11-16, updated 2026-12-25
+Status: Accepted, 2026-11-16, updated 2026-12-27
 
 ## Context
 
@@ -27,12 +27,24 @@ described (an upgrade, a rotation, a recovery) is not known to work.
   confirmed record lost, no object lost or re-created. Interruptions are measured, not judged.
 - The local test host is a Debian 13 VM under Vagrant and libvirt (12 GiB and 8 vCPUs by
   default, 60 GiB and 20 for the scenarios with virtual machines, which run nested), driven only through `make` (`vm-up`, `test-*`, `vm-destroy`).
+- Containers share the host's kernel, so a new kernel can break the lab with nothing changed here. The
+  test VM therefore always runs the newest build of DKC Linux, Debian Sid's kernel for Debian 13
+  (`tests/kernels/dkc.yml`: a repository, its key, a package). The aim is compatibility forward: what
+  a kernel changes shows there months before the distributions have it, and what works there is
+  unlikely to fail on an older one. So there is no second local run with Debian's own kernel; the
+  Ubuntu jobs of CI run on an ordinary one. Nodes that are virtual machines run the kernel of their
+  image. A check that fails on a new kernel is a defect of the lab: it is not skipped, given more
+  time or made to depend on the version.
+- Which scenarios share a test VM and its size are one file, `tests/suites.yml`. `make test-suite`,
+  `make test-all` and the jobs of CI come from it; whoever runs them chooses only how many VMs the
+  machine takes at once.
 - The verifies look from outside: re-run safety (nothing re-created, each transient entry point
   alone a no-op), plans without a change, routing and NodePorts per node, each cluster's VIP from
   the host and from a client in another prefix.
-- In CI every scenario a runner has room for runs with a GitHub Actions `ubuntu-26.04` runner as
-  the host, without a VM: in parallel jobs, each on a runner of its own, on pull requests that
-  touch code, on `main`, nightly and on demand. The `gha` scenario makes the runner the test host;
+- In CI every suite a runner has room for runs on two test hosts, in parallel jobs, each on a
+  GitHub Actions `ubuntu-26.04` runner of its own, on pull requests that touch code, on `main`,
+  nightly and on demand: on the runner itself, which is Ubuntu with its own kernel, and in the
+  local test VM on the runner, under KVM. The `gha` scenario prepares the runner for either;
   it rewrites its swap, disks and network, so `make test-gha` and its playbook refuse to run
   anywhere else. The scenarios with virtual machines (60 GiB) and `storage` (disk) stay local.
 - Every day-2 operation has a runbook ([runbooks](../runbooks/README.md)), drilled on the

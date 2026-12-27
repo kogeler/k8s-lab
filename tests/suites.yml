@@ -1,0 +1,27 @@
+---
+# What is tested together: a suite is a new test VM and the scenarios that run on it one after the
+# other. `make test-suite`, `make test-all` and the matrix of .github/workflows/e2e.yml are made
+# from this file by scripts/test_suites.py.
+
+# A test VM, as the environment of tests/vagrant/debian13/Vagrantfile.
+sizes:
+  small: {K8SLAB_MEM_MB: 12288, K8SLAB_VCPUS: 8, K8SLAB_CEPH_DISKS: 0}
+  # Nested virtual machines, Ceph.
+  large: {K8SLAB_MEM_MB: 60416, K8SLAB_VCPUS: 20, K8SLAB_CEPH_DISKS: 4}
+
+# In the order they start: the longest first, so that parallel runs end together. `ci: false`: more
+# than a GitHub Actions runner has.
+suites:
+  ceph: {size: large, ci: false, scenarios: [ceph, ceph-disk]}
+  upgrade-ceph: {size: large, ci: false, scenarios: [upgrade-ceph, reboot]}
+  workload-vm: {size: large, ci: false, scenarios: [workload-vm, routing]}
+  upgrade: {size: small, scenarios: [upgrade]}
+  repair: {size: small, scenarios: [repair]}
+  # Fills the disks of a cluster on both halves of the mirror.
+  storage: {size: small, ci: false, scenarios: [storage]}
+  day2: {size: small, scenarios: [day2]}
+  workload-lxc: {size: small, scenarios: [management, workload-lxc]}
+  isolation: {size: small, scenarios: [isolation]}
+  substrate: {size: small, scenarios: [substrate, pool, bootstrap]}
+  alt-vars: {size: small, scenarios: [substrate, bootstrap], vars: alt-vars.yml, opt_root: /opt/k8s-lab-alt}
+  substrate-prepared: {size: small, scenarios: [substrate-prepared]}

@@ -6,6 +6,8 @@
 #   make reboot   reboot the guest and wait until it is back (the host-reboot drill)
 #   make ssh      open a shell on the VM
 #   make status   show the VM state
+#
+#   K8SLAB_KERNEL=dkc   a new VM gets the newest kernel of tests/kernels/dkc.yml (kernel.sh)
 
 SHELL := /bin/bash
 .SHELLFLAGS := -eu -o pipefail -c
@@ -13,6 +15,7 @@ SHELL := /bin/bash
 HERE       := $(abspath $(dir $(lastword $(MAKEFILE_LIST))))
 SSH_CONFIG := $(HERE)/.vagrant/ssh-config
 VAGRANT    ?= vagrant
+K8SLAB_KERNEL ?= dkc
 # vagrant-libvirt's default URI: the system libvirtd through the libvirt group
 # socket, no sudo.
 VIRSH      ?= virsh -c qemu:///system
@@ -43,12 +46,14 @@ libvirt:
 # Idempotent: `vagrant up` leaves a running VM alone, and the SSH config is
 # replaced only when it changed. tests/inventory/hosts.yml reaches the VM as
 # `host` through that file.
+# Several VMs may start at once (`make test-suite JOBS=…`): one creates their common network.
 up: preflight
-	cd $(HERE) && $(VAGRANT) up --provider=libvirt host
+	cd $(HERE) && flock $(or $(VAGRANT_HOME),$(HOME)/.vagrant.d) $(VAGRANT) up --provider=libvirt host
 	cd $(HERE) && $(VAGRANT) ssh-config host > $(SSH_CONFIG).tmp
 	if cmp -s $(SSH_CONFIG).tmp $(SSH_CONFIG); then rm $(SSH_CONFIG).tmp; else mv $(SSH_CONFIG).tmp $(SSH_CONFIG); fi
 	ssh -F $(SSH_CONFIG) host test -b $(POOL_DISK) \
 	  || { echo "ERROR: the VM has no $(POOL_DISK), the pool disk of the Vagrantfile" >&2; exit 1; }
+	$(HERE)/kernel.sh $(K8SLAB_KERNEL)
 
 # After an interrupted `vagrant up` vagrant may no longer know the domain and
 # its volumes, and the next `up` fails with "Volume for domain is already

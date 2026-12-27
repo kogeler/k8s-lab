@@ -1,0 +1,75 @@
+{{- define "service-probe.pod" -}}
+automountServiceAccountToken: false
+terminationGracePeriodSeconds: 1
+containers:
+  - name: agnhost
+    image: {{ .image | quote }}
+    args: {{ .args | toJson }}
+    {{- if .port }}
+    ports:
+      - {name: http, containerPort: {{ .port }}}
+    readinessProbe:
+      tcpSocket:
+        port: http
+      periodSeconds: 2
+    {{- end }}
+    securityContext:
+      runAsNonRoot: true
+      runAsUser: 65534
+      allowPrivilegeEscalation: false
+      readOnlyRootFilesystem: true
+      capabilities:
+        drop: ["ALL"]
+      seccompProfile:
+        type: RuntimeDefault
+    resources:
+      requests: {cpu: 10m, memory: 16Mi}
+      limits: {memory: 64Mi}
+{{- end }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ .Release.Name }}-server
+  namespace: {{ .Release.Namespace }}
+spec:
+  replicas: 1
+  selector:
+    matchLabels: &server
+      app.kubernetes.io/instance: {{ .Release.Name }}
+      app.kubernetes.io/component: server
+  template:
+    metadata:
+      labels: *server
+    spec:
+      {{- include "service-probe.pod" (dict "image" .Values.image "args" (list "netexec" "--http-port=8080") "port" 8080) | nindent 6 }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ .Release.Name }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    app.kubernetes.io/instance: {{ .Release.Name }}
+spec:
+  ipFamilyPolicy: RequireDualStack
+  selector:
+    app.kubernetes.io/instance: {{ .Release.Name }}
+    app.kubernetes.io/component: server
+  ports:
+    - {name: http, port: 80, targetPort: http}
+---
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: {{ .Release.Name }}-client
+  namespace: {{ .Release.Namespace }}
+spec:
+  selector:
+    matchLabels: &client
+      app.kubernetes.io/instance: {{ .Release.Name }}
+      app.kubernetes.io/component: client
+  template:
+    metadata:
+      labels: *client
+    spec:
+      {{- include "service-probe.pod" (dict "image" .Values.image "args" (list "pause")) | nindent 6 }}

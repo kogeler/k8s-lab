@@ -1,0 +1,19 @@
+---
+# kubeadm refuses to start a kubelet with swap on.
+- name: "gha | swap | active swap"
+  ansible.builtin.command:
+    cmd: swapon --show --noheadings
+  register: _gha_swap
+  changed_when: false
+
+- name: "gha | swap | off"
+  ansible.builtin.command:
+    cmd: swapoff -a
+  changed_when: true
+  when: _gha_swap.stdout | length > 0
+
+- name: "gha | swap | no entries in fstab"
+  ansible.builtin.replace:
+    path: /etc/fstab
+    regexp: '^([^#].*\sswap\s+.*)$'
+    replace: '# \1'

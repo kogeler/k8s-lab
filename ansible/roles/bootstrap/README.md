@@ -27,7 +27,8 @@ value that suits a real host. `bootstrap_enabled` and one
   with a proxy device `k3s-api` that publishes the k3s API on
   `<bootstrap_api_listen_address>:<bootstrap_api_port>` of the host.
 - In the instance: `/usr/local/bin/k3s`, `/etc/rancher/k3s/config.yaml` (dual-stack,
-  no ingress, load balancer or network policy), the `k3s` unit.
+  no ingress, load balancer or network policy; a Pod behind a Service sees the node's
+  address, not its client's), the `k3s` unit.
 - `<opt_root>/etc/bootstrap/` (staging) and `<opt_root>/etc/bootstrap.kubeconfig` on
   the host, `<artifacts_dir>/bootstrap.kubeconfig` on the runner: the same content,
   pointing at the published API.

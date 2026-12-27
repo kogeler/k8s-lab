@@ -1,6 +1,6 @@
 ---
-# The runner image ships Docker, swap and several GiB of toolchains that either
-# conflict with the LXD substrate or take the disk it needs.
+# The runner image ships Docker and several GiB of toolchains that either conflict
+# with the LXD substrate and the test VM or take the disk they need.
 - name: "gha | runner-cleanup | stop Docker"
   # Its NAT rules and bridge break Service routing inside the LXC nodes.
   ansible.builtin.systemd:
@@ -21,25 +21,6 @@
     chain: FORWARD
     jump: ACCEPT
     action: insert
-
-- name: "gha | runner-cleanup | active swap"
-  ansible.builtin.command:
-    cmd: swapon --show --noheadings
-  register: _gha_swap
-  changed_when: false
-
-- name: "gha | runner-cleanup | swap off"
-  # kubeadm refuses to start a kubelet with swap on.
-  ansible.builtin.command:
-    cmd: swapoff -a
-  changed_when: true
-  when: _gha_swap.stdout | length > 0
-
-- name: "gha | runner-cleanup | no swap entries in fstab"
-  ansible.builtin.replace:
-    path: /etc/fstab
-    regexp: '^([^#].*\sswap\s+.*)$'
-    replace: '# \1'
 
 - name: "gha | runner-cleanup | purge preinstalled packages"
   # Space on / for the snap and image caches.

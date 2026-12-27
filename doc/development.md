@@ -16,7 +16,9 @@ tests/playbooks/        the reference playbooks and their group_vars/all.yml, al
 tests/molecule/         one directory per scenario (below); shared/: preparation, test clusters, checks of one cluster, load
 tests/inventory/        the test host
 tests/vagrant/debian13/ the test VM
-tests/fixtures/         the Terraform roots and values of the test clusters; the external-probe and upgrade-probe charts
+tests/kernels/          where its kernel comes from
+tests/suites.yml        which scenarios share a VM and its size: for `make test-suite` and CI
+tests/fixtures/         the Terraform roots and values of the test clusters; the charts of the probes
 tests/examples/         an example of examples/ on the test VM (not a test)
 examples/               deployment repositories in the small, run by their own Makefile
 tests/charts/           chart checks run by make check
@@ -99,6 +101,7 @@ two disks for the mirrored node pool, 320 GiB each (`K8SLAB_LXD_POOL_GB`; sparse
 dozen GiB are written), which the guest names `/dev/disk/by-id/virtio-k8slab-lxdpool-<n>`. The scenarios with virtual machines
 create it with 60 GiB, 20 vCPUs and four 30 GiB disks for Ceph (`K8SLAB_CEPH_DISKS`), all in
 one volume group with a logical volume on each, as on a server; these sizes are taken when the VM is created.
+So is its [kernel](#the-kernel), the newest one of DKC Linux.
 `K8SLAB_VM_PREFIX` names the VM, for a second checkout with a VM of its own. `make
 vm-up` starts it and writes the SSH configuration the inventory uses;
 `make vm-destroy` removes it and the runner-side state; `make vm-reboot`
@@ -125,7 +128,7 @@ Each scenario checks one thing:
 | `upgrade-ceph` | the same with virtual machines and data on Ceph: no confirmed record lost | 60 GiB |
 | `repair` | an apply that broke off, a wrong template corrected, a dead worker replaced | 12 GiB |
 | `reboot` | the host reboots under a cluster with data on Ceph: no machine replaced, no record lost | 60 GiB |
-| `gha` | nothing by itself: makes a GitHub Actions runner the test host of the others | **CI only** |
+| `gha` | nothing by itself: makes a GitHub Actions runner the test host of the others, or the host of the test VM | **CI only** |
 
 A scenario runs `create → prepare → converge → idempotence → verify → destroy`; the second
 converge must change nothing. Those about a change leave `idempotence` out. `create` and
@@ -140,7 +143,8 @@ each cluster in `clusters/<name>/`, its state in a Terraform workspace of that n
 ```bash
 make test-day2                              # one scenario: test-<scenario>
 make test-substrate VARS=alt-vars.yml       # every name, address, port and path changed; also test-bootstrap; a new VM
-make test-all                               # every scenario, on new VMs where needed; many hours
+make test-suite SUITE=day2                  # a suite on a new VM of its own, next to this one
+make test-all JOBS=4                        # every suite, four at once; many hours
 make deploy-workload WORKLOAD=lab-small     # one of the test clusters, to look at; destroy-workload
 make -C tests/molecule day2-converge        # one action: <scenario>-<action>
 make -C tests/molecule reset                # forget Molecule's state
@@ -157,11 +161,55 @@ is accepted only from the external link (as a provider's anti-spoofing
 filter would — a node that answers through `eth0` fails the verify), and the
 volume group of the node pool.
 
-In CI the runner itself is the test host, without a VM: the `gha` scenario stops Docker, switches
-swap off, gives the pool two loop devices under the names of the VM's disks and lets the runner
-reach itself over SSH as the VM is reached. Then the ordinary scenarios run on it, with
-`tests/molecule/gha/runner.yml` as extra vars. It refuses to run outside GitHub Actions: `make
-test-gha`, every `gha-*` target and its playbook check `GITHUB_ACTIONS`.
+### The kernel
+
+The test VM does not run its box's kernel but the newest build of
+[DKC Linux](https://github.com/kogeler/dkc-linux), Debian Sid's kernel for Debian 13. Nodes in containers
+and the bootstrap cluster share it, so what a kernel changes shows here before the distributions
+have it ([why no older one](decisions/0016-test-strategy.md)); nodes that are virtual machines have the
+kernel of their image.
+
+It is one file, `tests/kernels/dkc.yml`: the APT repository, the URL and the fingerprint of its key, and
+the unversioned package that follows the newest build. `K8SLAB_KERNEL=<name>` takes another file of that
+directory. `make vm-up` adds the repository to a new VM, installs the package, reboots and checks that
+the VM runs what the package brought. The VM keeps that kernel; `vm-up` says when a newer one is out:
+`make vm-destroy` first to get it. No version is pinned
+([why](decisions/0015-pinned-verified-dependencies.md)), so the result depends on the day: every
+playbook names the release when it starts, and every failure does.
+
+### Suites
+
+`tests/suites.yml` says which scenarios share a test VM and how large that VM is. A run of suites and
+the jobs of CI are both made from it; nothing else has to be worked out.
+
+| Command | What it does |
+|---|---|
+| `make suites` | lists the suites, their VMs and scenarios, and which of them CI runs |
+| `make test-suite SUITE="day2 repair" JOBS=2` | runs them, each on a new VM of its own |
+| `make test-suite SUITE=day2 FROM=day2` | goes on with a failed suite, on the VM it left, from that scenario |
+| `make test-all JOBS=4` | every suite |
+| `make suites-destroy` | removes the VMs that failed suites left |
+
+`JOBS` is how many suites run at once, 1 by default; however many are asked for, no more start than
+the free memory holds. A suite works on a copy of the checkout, `.cache/stands/<suite>/`, with a VM,
+kubeconfigs and Terraform state of its own: the checkout and the VM of `make vm-up` stay free for
+other work. Its output is in `.cache/stands/<suite>.log`. A suite ends at its first failure and the
+others go on; the summary at the end is a table with the kernel, the result and the minutes of each,
+to quote in the pull request.
+
+### On a GitHub Actions runner
+
+`GHA_HOST` says what the test host is; the `gha` scenario prepares the runner for it, then the
+ordinary scenarios run, with `tests/molecule/gha/runner.yml` as extra vars.
+
+- `runner`: the runner itself, Ubuntu with its own kernel, without a VM. The scenario stops Docker, switches
+  swap off, gives the pool two loop devices under the names of the VM's disks and lets the runner
+  reach itself over SSH as the VM is reached.
+- `vm`: the test VM, as anywhere else but with 4 vCPUs. A runner cannot boot another kernel itself, the
+  job would end with the reboot. The scenario installs libvirt and Vagrant; the runner has `/dev/kvm`.
+
+It refuses to run outside GitHub Actions: `make test-gha`, every `gha-*` target and its playbook check
+`GITHUB_ACTIONS`.
 
 ## CI
 
@@ -171,19 +219,12 @@ test-gha`, every `gha-*` target and its playbook check `GITHUB_ACTIONS`.
 | `e2e.yml` | the scenarios below, on pull requests that touch code, tests or tooling, on pushes to `main`, nightly, on demand; on failure `scripts/collect-diagnostics.sh` |
 | `pages.yml` | the site and `llms-full.txt` from `doc/` on `main` |
 
-`e2e.yml` has one job per line, each on a runner of its own (4 CPUs, 16 GB of memory, about 100 GB
-of free disk), all at once:
+`e2e.yml` has two jobs per [suite](#suites), one for each [test host](#on-a-github-actions-runner): `day2
+(Ubuntu)` and `day2 (Debian, DKC)`. Each has a runner of its own (4 CPUs, 16 GB of memory, about 100 GB
+of free disk), and all run at once. A new suite is in CI without a change of the workflow.
 
-| Job | Scenarios |
-|---|---|
-| `substrate` | `substrate`, `pool`, `bootstrap` |
-| `substrate-prepared` | `substrate-prepared` |
-| `alt-vars` | `substrate` and `bootstrap` with `VARS=alt-vars.yml` |
-| `workload-lxc` | `management`, `workload-lxc` |
-| `isolation`, `day2`, `repair`, `upgrade` | the scenario of that name |
-
-Only on the local test host: the scenarios of 60 GiB, and `storage`, which fills the disks of a
-cluster on both halves of the mirror and needs more space than a runner has.
+Only on the local test host, `ci: false` in `tests/suites.yml`: the suites of 60 GiB, and `storage`,
+which fills the disks of a cluster on both halves of the mirror and needs more space than a runner has.
 
 Every job runs on `ubuntu-26.04`; actions are pinned by commit SHA; tools come
 from `uv.lock`, `ansible/requirements.lock.yml` and `.tool-versions`.
@@ -194,11 +235,10 @@ A change is done when:
 
 1. `make check` passes on the whole repository;
 2. the scenarios of what changed passed in this workspace, with the recap quoted in the pull
-   request: a role, its scenario (`make test-substrate`, `make test-substrate-prepared`,
-   `make test-bootstrap`); roles, playbooks, charts, modules or the harness, `make vm-destroy`, then
-   `make test-management`, `make test-workload-lxc`, `make test-isolation` and `make test-day2`; node templates, the upgrade
-   gate or an add-on, also `make test-upgrade` and `make test-repair`; virtual machines, Cilium or
-   Ceph, the scenarios of the large VM. A release: `make test-all`;
+   request: a role, suites `substrate` and `substrate-prepared`;
+   roles, playbooks, charts, modules or the harness, `workload-lxc`, `isolation` and `day2`; node templates, the upgrade
+   gate or an add-on, also `upgrade` and `repair`; virtual machines, Cilium or
+   Ceph, the suites of the large VM. A release: `make test-all`;
 3. the docs of what changed say what is true now: role README, the
    [architecture](architecture.md), a runbook if an operation changed, a
    [troubleshooting](troubleshooting.md) recipe for a failure found on the way;

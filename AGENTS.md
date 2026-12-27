@@ -84,6 +84,9 @@ The code is the truth for what is implemented; the decision records for why.
   `make deploy-workload`, `make destroy-workload`, `make vm-reboot`,
   `make vm-destroy`, `make clean`. `vm-destroy` and the `destroy-*` targets
   remove running infrastructure: only when the task needs it.
+- What is tested together and on how large a VM is in `tests/suites.yml`: run it with `make test-suite
+  SUITE=…` or `make test-all`, and choose only `JOBS`, how many VMs the machine takes at once. What is
+  missing goes into that file and `scripts/test_suites.py`, not into a script of your own.
 - Long runs go to a log you follow: `make test-day2 > .cache/day2.log 2>&1 &`.
   Watch the clusters too (machines, controller logs), not only the output.
 - **Never run the `gha` scenario outside GitHub Actions**: not `make test-gha`,

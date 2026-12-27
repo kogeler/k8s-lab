@@ -13,4 +13,4 @@
 
 - name: "Verify | from inside and outside | {{ _name }}"
   ansible.builtin.include_tasks: "{{ item }}.yml"
-  loop: [nodes, routes, paths, external-probe, external-pods, gates]
+  loop: [nodes, routes, paths, services, external-probe, external-pods, gates]

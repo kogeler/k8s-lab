@@ -11,6 +11,21 @@ copy of the section here (no rewriting, no expansion).
 
 ---
 
+## [Unreleased]
+
+### Added
+
+- **The test VM runs the newest [DKC kernel](https://github.com/kogeler/dkc-linux)**, which follows
+  mainline closely. CI runs its suites there and on Ubuntu with its own kernel.
+- **Test suites** (`tests/suites.yml`): `make test-suite` and `make test-all JOBS=<n>` run them side by
+  side, each on a VM of its own; CI takes its jobs from the same file.
+- Every verify asks the cluster DNS and a Service from Pods, on one node and between two.
+
+### Fixed
+
+- **A deployment on kernels from 7.3.11 on** (6.18.71 of the long-term series) stopped at `mgmt-1`: Pods
+  of the bootstrap cluster reached neither its DNS nor a Service whose Pod is on their node.
+
 ## [3.0.0] — 2026-12-26
 
 Ready for a server of one's own: virtual machines, Ceph, isolated clusters and upgrades behind

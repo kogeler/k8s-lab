@@ -1,0 +1,18 @@
+---
+# The kernel of the test VM (tests/vagrant/debian13/kernel.sh).
+# DKC Linux (https://github.com/kogeler/dkc-linux): Debian Sid's kernel rebuilt for Debian 13, from
+# the repository its README names. The v3 flavor needs a CPU with AVX2 (Intel Haswell, AMD Zen).
+harness_kernel:
+  repository:
+    name: dkc
+    types: [deb, deb-src]
+    uris: https://dkc-linux.romancello.net
+    suites: trixie
+    components: main
+    architectures: amd64
+  key:
+    url: https://dkc-linux.romancello.net/keys/dkc-archive-keyring.gpg
+    # Of the primary key, the only one in the file.
+    fingerprint: 7B98D4BE13418D38BAC037D276349629CC453C26
+  # The unversioned package, which follows the newest build.
+  package: dkc-linux-image-v3-amd64

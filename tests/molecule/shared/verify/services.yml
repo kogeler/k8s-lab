@@ -1,0 +1,120 @@
+---
+# Services inside the cluster `_c`, asked by a Pod on every worker (tests/fixtures/charts/service-probe):
+# the cluster DNS resolves a Service's name, and the ClusterIP leads to the only Pod behind it, on
+# the client's own node and on another one. Every question has to be answered, without a second try:
+# on a healthy cluster they are.
+- name: "Verify | services | {{ _c.name }}"
+  vars:
+    _pods: "{{ _verify_services.results[0].resources }}"
+    _service: "{{ _verify_services.results[1].resources[0] }}"
+    _server: "{{ _pods | selectattr('metadata.name', 'search', '-server-') | first }}"
+    _clients: "{{ _pods | selectattr('metadata.name', 'search', '-client-') | list }}"
+  block:
+    - name: "Verify | services | install the probe | {{ _c.name }}"
+      kubernetes.core.helm:
+        kubeconfig: "{{ _c.kubeconfig }}"
+        name: k8s-lab-service-probe
+        chart_ref: "{{ harness_repo_root }}/tests/fixtures/charts/service-probe"
+        release_namespace: default
+        wait: true
+        timeout: 5m
+      delegate_to: localhost
+      vars: &runner
+        ansible_python_interpreter: "{{ ansible_playbook_python }}"
+
+    - name: "Verify | services | its Pods and its Service | {{ _c.name }}"
+      kubernetes.core.k8s_info:
+        kubeconfig: "{{ _c.kubeconfig }}"
+        kind: "{{ item }}"
+        namespace: default
+        label_selectors: ["app.kubernetes.io/instance=k8s-lab-service-probe"]
+      loop: [Pod, Service]
+      register: _verify_services
+      delegate_to: localhost
+      vars: *runner
+
+    - name: "Verify | services | a client on the server's node, and one on another when there is one | {{ _c.name }}"
+      ansible.builtin.assert:
+        that:
+          - _server.spec.nodeName in _nodes
+          - _nodes | length > 1 or _c.nodes == 1
+        fail_msg: "the server is on {{ _server.spec.nodeName }}, the clients on {{ _nodes }}"
+        quiet: true
+      vars:
+        _nodes: "{{ _clients | map(attribute='spec.nodeName') | list }}"
+
+    # Not a check: without this directory the kernel does not show netfilter what a bridge
+    # forwards, and a cluster must not depend on it.
+    - name: "Verify | services | is there a /proc/sys/net/bridge | {{ _c.name }}"
+      ansible.builtin.shell: |
+        set -eu
+        look='echo "$0 (kernel $(uname -r)): $(test -d /proc/sys/net/bridge && echo yes || echo no)"'
+        sh -c "$look" "on the host"
+        /snap/bin/lxc exec --project {{ k8s_lab_project_name }} {{ _server.spec.nodeName }} -- sh -c "$look" "in {{ _server.spec.nodeName }}" </dev/null
+      register: _verify_services_bridge
+      changed_when: false
+      become: true
+
+    - name: "Verify | services | /proc/sys/net/bridge | {{ _c.name }}"
+      ansible.builtin.debug:
+        msg: "{{ _verify_services_bridge.stdout_lines }}"
+
+    - name: "Verify | services | ask from every client | {{ _c.name }}"
+      ansible.builtin.command:
+        argv: "{{ ['kubectl', '--kubeconfig', _c.kubeconfig, '--namespace', 'default', 'exec', item.metadata.name, '--',
+                   'sh', '-c', _script, 'probe', _service.metadata.name ~ '.default.svc.cluster.local', _server.metadata.name]
+                  + _service.spec.clusterIPs }}"
+      register: _verify_services_asked
+      changed_when: false
+      failed_when: false
+      loop: "{{ _clients }}"
+      loop_control:
+        label: "{{ item.spec.nodeName }}"
+      delegate_to: localhost
+      vars:
+        _script: |
+          name=$1 server=$2 bad=0
+          shift 2
+          ask() {
+            what=$1 want=$2 answered=0
+            shift 2
+            for i in 1 2 3 4 5; do
+              if "$@" 2>/dev/null | grep -qxF "$want"; then answered=$((answered + 1)); fi
+            done
+            echo "$what: $answered of 5"
+            [ $answered = 5 ] || bad=1
+          }
+          for dns in $(sed -n 's/^nameserver //p' /etc/resolv.conf); do
+            ask "$name from the DNS at $dns" "$1" dig +short +tries=1 +time=2 "@$dns" "$name" A
+          done
+          for address in "$@"; do
+            case $address in *:*) url="http://[$address]/hostname" ;; *) url="http://$address/hostname" ;; esac
+            ask "the Service at $address" "$server" curl -gfsS -m 3 "$url"
+          done
+          ask "the Service by its name" "$server" curl -fsS -m 3 "http://$name/hostname"
+          exit $bad
+
+    - name: "Verify | services | every question was answered | {{ _c.name }}"
+      ansible.builtin.assert:
+        that: item.rc == 0
+        success_msg: "{{ _where }}: {{ item.stdout_lines }}"
+        fail_msg: >-
+          {{ _where }}: {{ item.stdout_lines }} {{ item.stderr | default('') }};
+          /proc/sys/net/bridge: {{ _verify_services_bridge.stdout_lines }}
+      loop: "{{ _verify_services_asked.results }}"
+      loop_control:
+        label: "{{ item.item.spec.nodeName }}"
+      vars:
+        _where: >-
+          a client on {{ item.item.spec.nodeName }}, the server on
+          {{ 'the same node' if item.item.spec.nodeName == _server.spec.nodeName else _server.spec.nodeName }}
+  always:
+    - name: "Verify | services | remove the probe | {{ _c.name }}"
+      kubernetes.core.helm:
+        kubeconfig: "{{ _c.kubeconfig }}"
+        name: k8s-lab-service-probe
+        release_namespace: default
+        state: absent
+        wait: true
+      delegate_to: localhost
+      vars: *runner
