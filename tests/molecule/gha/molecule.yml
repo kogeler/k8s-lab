@@ -1,7 +1,7 @@
 ---
-# CI only: makes a GitHub Actions runner the test host, or with GHA_HOST=vm the host of the test
-# VM; the other scenarios then run on that (`make test-gha`). No `diff: always` anywhere: the job
-# log is public and a diff of a key or kubeconfig write would land in it.
+# CI only: makes a GitHub Actions runner the test host, on which the other scenarios then run
+# (`make test-gha`). No `diff: always` anywhere: the job log is public and a diff of a key or
+# kubeconfig write would land in it.
 ansible:
   playbooks:
     prepare: prepare.yml

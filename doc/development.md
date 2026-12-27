@@ -128,7 +128,7 @@ Each scenario checks one thing:
 | `upgrade-ceph` | the same with virtual machines and data on Ceph: no confirmed record lost | 60 GiB |
 | `repair` | an apply that broke off, a wrong template corrected, a dead worker replaced | 12 GiB |
 | `reboot` | the host reboots under a cluster with data on Ceph: no machine replaced, no record lost | 60 GiB |
-| `gha` | nothing by itself: makes a GitHub Actions runner the test host of the others, or the host of the test VM | **CI only** |
+| `gha` | nothing by itself: makes a GitHub Actions runner the test host of the others | **CI only** |
 
 A scenario runs `create → prepare → converge → idempotence → verify → destroy`; the second
 converge must change nothing. Those about a change leave `idempotence` out. `create` and
@@ -199,17 +199,12 @@ to quote in the pull request.
 
 ### On a GitHub Actions runner
 
-`GHA_HOST` says what the test host is; the `gha` scenario prepares the runner for it, then the
-ordinary scenarios run, with `tests/molecule/gha/runner.yml` as extra vars.
-
-- `runner`: the runner itself, Ubuntu with its own kernel, without a VM. The scenario stops Docker, switches
-  swap off, gives the pool two loop devices under the names of the VM's disks and lets the runner
-  reach itself over SSH as the VM is reached.
-- `vm`: the test VM, as anywhere else but with 4 vCPUs. A runner cannot boot another kernel itself, the
-  job would end with the reboot. The scenario installs libvirt and Vagrant; the runner has `/dev/kvm`.
-
-It refuses to run outside GitHub Actions: `make test-gha`, every `gha-*` target and its playbook check
-`GITHUB_ACTIONS`.
+In CI the runner itself is the test host, Ubuntu with its own kernel, without a VM: the `gha` scenario
+stops Docker, switches swap off, gives the pool two loop devices under the names of the VM's disks and
+lets the runner reach itself over SSH as the VM is reached. Then the ordinary scenarios run on it, with
+`tests/molecule/gha/runner.yml` as extra vars. The DKC kernel is tested on the local VM only: a runner
+cannot boot another kernel, the job would end with the reboot. The scenario refuses to run outside
+GitHub Actions: `make test-gha`, every `gha-*` target and its playbook check `GITHUB_ACTIONS`.
 
 ## CI
 
@@ -219,9 +214,9 @@ It refuses to run outside GitHub Actions: `make test-gha`, every `gha-*` target 
 | `e2e.yml` | the scenarios below, on pull requests that touch code, tests or tooling, on pushes to `main`, nightly, on demand; on failure `scripts/collect-diagnostics.sh` |
 | `pages.yml` | the site and `llms-full.txt` from `doc/` on `main` |
 
-`e2e.yml` has two jobs per [suite](#suites), one for each [test host](#on-a-github-actions-runner): `day2
-(Ubuntu)` and `day2 (Debian, DKC)`. Each has a runner of its own (4 CPUs, 16 GB of memory, about 100 GB
-of free disk), and all run at once. A new suite is in CI without a change of the workflow.
+`e2e.yml` has one job per [suite](#suites), each on a [runner](#on-a-github-actions-runner) of its own (4
+CPUs, 16 GB of memory, about 100 GB of free disk), all at once. A new suite is in CI without a change
+of the workflow.
 
 Only on the local test host, `ci: false` in `tests/suites.yml`: the suites of 60 GiB, and `storage`,
 which fills the disks of a cluster on both halves of the mirror and needs more space than a runner has.

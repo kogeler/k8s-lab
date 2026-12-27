@@ -1,12 +1,11 @@
 ---
-# The suites of tests/suites.yml a GitHub Actions runner has room for, each on two test hosts: the
-# runner itself, which is Ubuntu with its own kernel, without a VM; and the local test VM on the
-# runner, Debian with the newest DKC kernel, which a runner cannot boot itself. Each job has a runner
-# of its own and all run at once. The other suites need 60 GiB of memory, `storage` more disk than a
-# runner has: they run on the local test host.
+# The suites of tests/suites.yml a GitHub Actions runner has room for, with the runner itself as the
+# test host: LXD runs on it directly, with its kernel, no VM. Each job has a runner of its own and all
+# run at once. The others need 60 GiB of memory, `storage` more disk than a runner has: they run on
+# the local test host.
 #
 # Runs on pull requests that can change end-to-end behaviour, on main, nightly
-# (upstream drift: images, snap channel, charts, the newest kernel) and on demand.
+# (upstream drift: images, snap channel, charts) and on demand.
 
 name: e2e
 
@@ -87,7 +86,6 @@ jobs:
     env:
       ANSIBLE_FORCE_COLOR: "true"
       PY_COLORS: "1"
-      GHA_HOST: ${{ matrix.host }}
 
     steps:
       # GitHub's documentation and what a job gets have differed before.
@@ -137,13 +135,6 @@ jobs:
           path: ansible/collections
           key: collections-${{ hashFiles('ansible/requirements.lock.yml') }}
 
-      - name: Box of the test VM
-        if: matrix.host == 'vm'
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
-        with:
-          path: ~/.vagrant.d/boxes
-          key: vagrant-box-${{ hashFiles('tests/vagrant/debian13/Vagrantfile') }}
-
       - name: Dependencies (collections, chart dependencies)
         run: uv run --no-sync make deps
 
@@ -158,22 +149,21 @@ jobs:
 
       - name: What the run used
         if: always()
-        run: free -m; df -h /; sudo du -sh /mnt/k8slab /var/lib/libvirt/images || true; uptime; cat /proc/pressure/{cpu,io,memory}
+        run: free -m; df -h /; sudo du -sh /mnt/k8slab || true; uptime; cat /proc/pressure/{cpu,io,memory}
 
       - name: Collect diagnostics on failure
         if: failure()
         shell: bash
         env:
           OPT_ROOT: ${{ matrix.opt_root }}
-        # The runner and the VM are both reached as the test host.
-        run: ssh -F tests/vagrant/debian13/.vagrant/ssh-config host bash -s -- "$OPT_ROOT" < scripts/collect-diagnostics.sh 2>&1 | tee diagnostics.log
+        run: scripts/collect-diagnostics.sh "${OPT_ROOT:-/opt/capi-lab}" 2>&1 | tee diagnostics.log
 
       - name: Upload diagnostics on failure
         # Logs only: .artifacts/ holds admin kubeconfigs and is never uploaded.
         if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
         with:
-          name: k8s-lab-diagnostics-${{ matrix.id }}
+          name: k8s-lab-diagnostics-${{ matrix.name }}
           path: diagnostics.log
           retention-days: 7
           if-no-files-found: ignore

@@ -42,11 +42,9 @@ def config() -> dict:
 
 
 def matrix() -> list[dict]:
-    """Two jobs per suite a runner has room for: the runner itself is the test host, or the test VM on it."""
-    return [{"name": f"{name} ({title})", "id": f"{name}-{host}", "host": host,
-             "scenarios": " ".join(suite["scenarios"]), "vars": suite.get("vars", ""),
+    """One job per suite a runner has room for."""
+    return [{"name": name, "scenarios": " ".join(suite["scenarios"]), "vars": suite.get("vars", ""),
              "opt_root": suite.get("opt_root", "/opt/capi-lab")}
-            for host, title in (("runner", "Ubuntu"), ("vm", "Debian, DKC"))
             for name, suite in config()["suites"].items() if suite.get("ci", True)]
 
 

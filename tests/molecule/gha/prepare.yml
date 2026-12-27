@@ -1,8 +1,6 @@
 ---
-# Changes the machine it runs on: Docker, swap, iptables, disks. GHA_HOST=runner: the runner itself
-# becomes the test host. GHA_HOST=vm: it becomes the host of the test VM, whose kernel it cannot
-# boot itself, as a job ends with its machine.
-- name: "Prepare | gha | the runner"
+# Changes the machine it runs on: Docker, swap, iptables, disks.
+- name: "Prepare | gha | the runner as the test host"
   hosts: all
   connection: local
   gather_facts: false
@@ -10,11 +8,6 @@
   any_errors_fatal: true
   vars:
     ansible_python_interpreter: /usr/bin/python3
-    _gha_is_test_host: "{{ lookup('ansible.builtin.env', 'GHA_HOST') != 'vm' }}"
-    _gha_vagrant:
-      version: "2.4.9"
-      sha256: "42d830d05e6e9e647f8a5c854d9f5295e319dac74edd37d54b97b4f29cbbd70d"
-      libvirt: "0.12.2"
   tasks:
     - name: "Prepare | gha | refuse outside GitHub Actions"
       ansible.builtin.assert:
@@ -24,21 +17,11 @@
     - name: "Prepare | gha | runner cleanup"
       ansible.builtin.include_tasks: tasks/runner-cleanup.yml
 
-    - name: "Prepare | gha | the test host: swap"
-      ansible.builtin.include_tasks: tasks/swap.yml
-      when: _gha_is_test_host
-
-    - name: "Prepare | gha | the test host: disks of the node pool"
+    - name: "Prepare | gha | disks of the node pool"
       ansible.builtin.include_tasks: tasks/pool-disks.yml
-      when: _gha_is_test_host
 
-    - name: "Prepare | gha | the test host: reached over SSH like the VM"
+    - name: "Prepare | gha | reached over SSH like the VM"
       ansible.builtin.command:
         argv: ["{{ playbook_dir }}/files/ssh-to-itself.sh", "{{ harness_repo_root }}/tests/vagrant/debian13/.vagrant/ssh-config"]
       changed_when: true
       become: false
-      when: _gha_is_test_host
-
-    - name: "Prepare | gha | the host of the test VM"
-      ansible.builtin.include_tasks: tasks/vm-host.yml
-      when: not _gha_is_test_host

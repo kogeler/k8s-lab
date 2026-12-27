@@ -251,21 +251,15 @@ suites-destroy: ## Remove the VMs that failed suites left
 
 # What each job of CI runs: tests/suites.yml, .github/workflows/e2e.yml.
 GHA ?= management workload-lxc
-# The test host in CI: `runner`, the runner itself (Ubuntu), or `vm`, the test VM on it (Debian, DKC kernel).
-GHA_HOST ?= runner
 
 .PHONY: test-gha
-test-gha: export GHA_HOST := $(GHA_HOST)
-test-gha: export K8SLAB_VCPUS ?= 4
-test-gha: ## Scenarios GHA="<name> …" [VARS=alt-vars.yml] on a GitHub Actions runner [GHA_HOST=vm] (refuses to run anywhere else)
+test-gha: ## Scenarios GHA="<name> …" [VARS=alt-vars.yml] on a GitHub Actions runner (refuses to run anywhere else)
 	@if [ "$${GITHUB_ACTIONS:-}" != "true" ]; then
 	  echo "ERROR: test-gha runs only in GitHub Actions; use the other test-* targets locally." >&2
 	  exit 1
 	fi
 	$(MAKE) -C $(MOLECULE_DIR) gha-test
-	for s in $(GHA); do
-	  if [ "$(GHA_HOST)" = runner ]; then $(MAKE) -C $(MOLECULE_DIR) $$s-test VARS=$(VARS); else $(MAKE) test-$$s VARS=$(VARS); fi
-	done
+	for s in $(GHA); do $(MAKE) -C $(MOLECULE_DIR) $$s-test VARS=$(VARS); done
 
 # ---- Examples on the local test host ----------------------------------------
 # Not a test: the example's own Makefile, on a VM that plays its host.

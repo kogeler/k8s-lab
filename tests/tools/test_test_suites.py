@@ -22,13 +22,11 @@ class Suites(unittest.TestCase):
             self.assertTrue(suite["size"] == "small" or not suite["ci"], name)
 
     def test_the_jobs_of_ci(self):
-        jobs = {job["id"]: job for job in suites.matrix()}
-        self.assertEqual(len(jobs), len(suites.matrix()))
-        self.assertEqual({job["host"] for job in jobs.values()}, {"runner", "vm"})
-        self.assertEqual(jobs["alt-vars-vm"]["vars"], "alt-vars.yml")
-        self.assertEqual(jobs["workload-lxc-runner"]["scenarios"], "management workload-lxc")
-        self.assertNotIn("storage-vm", jobs)
-        self.assertNotIn("ceph-runner", jobs)
+        jobs = {job["name"]: job for job in suites.matrix()}
+        self.assertEqual(jobs["alt-vars"]["vars"], "alt-vars.yml")
+        self.assertEqual(jobs["workload-lxc"]["scenarios"], "management workload-lxc")
+        self.assertNotIn("storage", jobs)
+        self.assertNotIn("ceph", jobs)
 
     def test_going_on_starts_at_the_scenario_and_keeps_the_vm(self):
         known = suites.config()
