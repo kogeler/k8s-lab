@@ -64,6 +64,8 @@ sudo "$lxc" storage list
 sudo "$lxc" storage list --format csv -c n 2>/dev/null |
   while read -r pool; do [ -n "$pool" ] && sudo "$lxc" storage info "$pool" | head -6; done
 say "LXD: instances"; sudo "$lxc" list --all-projects
+# `lxc exec` reads its standard input: from the list it would take every instance but the first.
+inside() { sudo "$lxc" exec --project "$project" "$name" -- "$@" </dev/null; }
 # Columns: n = name, e = project (P would be the profiles).
 sudo "$lxc" list --all-projects --format csv -c ne 2>/dev/null |
   while IFS=, read -r name project; do
@@ -71,14 +73,13 @@ sudo "$lxc" list --all-projects --format csv -c ne 2>/dev/null |
     say "LXD: $project/$name"
     sudo "$lxc" info --project "$project" "$name" | head -40
     say "LXD: $project/$name addresses, routes, disk"
-    sudo "$lxc" exec --project "$project" "$name" -- ip -br addr
-    sudo "$lxc" exec --project "$project" "$name" -- ip route
-    sudo "$lxc" exec --project "$project" "$name" -- df -h /
+    inside ip -br addr
+    inside ip route
+    inside df -h /
     say "LXD: $project/$name egress (TCP/443 to registry.k8s.io)"
-    sudo "$lxc" exec --project "$project" "$name" -- \
-      timeout 10 curl -sS -o /dev/null -w '%{http_code}\n' https://registry.k8s.io/v2/
+    inside timeout 10 curl -sS -o /dev/null -w '%{http_code}\n' https://registry.k8s.io/v2/
     say "LXD: $project/$name journal errors"
-    sudo "$lxc" exec --project "$project" "$name" -- journalctl --no-pager -p err -n 80
+    inside journalctl --no-pager -p err -n 80
   done
 
 # ---- bootstrap cluster -------------------------------------------------------
