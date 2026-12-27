@@ -61,9 +61,9 @@ pyproject.toml, uv.lock the runner's Python tools
 **Charts.** Every Kubernetes object the project creates is in a chart. A value
 exists only if a caller sets it or an operator plausibly must; it is in
 `values.yaml`, in `values.schema.json` (`additionalProperties: false`) and
-read by a template. Values the chart needs to work are in the templates. Images do not
-come from Docker Hub, which limits pulls: its official images are in
-`public.ecr.aws/docker/library`, most projects have a registry of their own. Bump
+read by a template. Values the chart needs to work are in the templates. An image is taken from
+its project's own registry where there is one; one of Docker Hub is pinned by digest, which the
+mirrors of the nodes need to hand it out. Bump
 `version` on every chart change. Hook and test resources get least-privilege
 RBAC and leave nothing behind on success; scripts longer than a few lines live
 in `files/`.

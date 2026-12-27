@@ -1,8 +1,9 @@
 # Managed by the k8s-lab bootstrap role.
-# k3s's own images, the same ones from the k3s project's registry: Docker Hub refuses an address
-# after 100 pulls. When this one does not answer, containerd asks Docker Hub.
+# Docker Hub limits the pulls of an address. In this order, the next when one refuses, and Docker Hub
+# last: the k3s project's registry, which has k3s's own images; a mirror of Docker Hub; Docker's official
+# images at Amazon. The nodes of the clusters have the same (charts/capi-cluster-class).
 mirrors:
   docker.io:
-    endpoint: ["https://ghcr.io"]
+    endpoint: ["https://ghcr.io", "https://mirror.gcr.io", "https://public.ecr.aws/v2/docker"]
     rewrite:
       "^rancher/(.*)": "k3s-io/$1"

@@ -7,7 +7,7 @@ description: |
   Installed after charts/rook-operator.
 type: application
 
-version: 3.0.1
+version: 3.0.0
 
 # The Rook release pinned through the dependency, the same as rook-operator's.
 appVersion: v1.21.5

@@ -25,8 +25,9 @@ copy of the section here (no rewriting, no expansion).
 
 ### Changed
 
-- **No image comes from Docker Hub** any more, whose limit of pulls per address held deployments up: the
-  same images come from `public.ecr.aws` and `ghcr.io`.
+- **Images of Docker Hub come from its mirrors first**, `mirror.gcr.io` and `public.ecr.aws`: its limit of pulls
+  per address held deployments up. Those of k3s and Rook come from the projects' own registries. The node
+  templates change, so existing nodes are replaced.
 
 ### Fixed
 

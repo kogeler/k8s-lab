@@ -19,16 +19,16 @@ Every version the project pins, read from the file that pins it. Binaries the ho
 | rook-ceph-cluster chart | `v1.21.5` | `charts/rook-cluster/Chart.yaml` |
 | ceph-csi-drivers chart | `1.1.1` | `charts/rook-cluster/Chart.yaml` |
 | rook-ceph chart | `v1.21.5` | `charts/rook-operator/Chart.yaml` |
-| image `public.ecr.aws/docker/library/python` | `3.14.10-alpine3.24 (by digest)` | `charts/capi-workload-cluster/values.yaml` |
+| image `python` | `3.14.10-alpine3.24 (by digest)` | `charts/capi-workload-cluster/values.yaml` |
 | image `registry.k8s.io/kubectl` | `v1.37.2 (by digest)` | `charts/capi-workload-cluster/values.yaml` |
-| image `public.ecr.aws/docker/library/python` | `3.14.10-alpine3.24 (by digest)` | `charts/cluster-doctor/values.yaml` |
+| image `python` | `3.14.10-alpine3.24 (by digest)` | `charts/cluster-doctor/values.yaml` |
 | image `registry.k8s.io/kubectl` | `v1.37.2 (by digest)` | `charts/cni-calico-config/values.yaml` |
 | image `registry.k8s.io/kubectl` | `v1.37.2 (by digest)` | `charts/cni-cilium/values.yaml` |
 | image `registry.k8s.io/e2e-test-images/agnhost` | `2.66.1 (by digest)` | `charts/cni-gate/values.yaml` |
 | image `registry.k8s.io/kubectl` | `v1.37.2 (by digest)` | `charts/cni-gate/values.yaml` |
 | image `registry.k8s.io/e2e-test-images/agnhost` | `2.66.1 (by digest)` | `charts/metallb-config/values.yaml` |
-| image `public.ecr.aws/docker/library/python` | `3.14.10-alpine3.24 (by digest)` | `charts/rook-cluster/values.yaml` |
-| image `public.ecr.aws/docker/library/python` | `3.14.10-alpine3.24 (by digest)` | `charts/rook-cluster/values.yaml` |
+| image `python` | `3.14.10-alpine3.24 (by digest)` | `charts/rook-cluster/values.yaml` |
+| image `python` | `3.14.10-alpine3.24 (by digest)` | `charts/rook-cluster/values.yaml` |
 | Terraform provider `hashicorp/external` | `2.4.2` | fixture `.terraform.lock.hcl` |
 | Terraform provider `hashicorp/helm` | `3.3.0` | fixture `.terraform.lock.hcl` |
 | Terraform provider `hashicorp/kubernetes` | `3.5.0` | fixture `.terraform.lock.hcl` |
