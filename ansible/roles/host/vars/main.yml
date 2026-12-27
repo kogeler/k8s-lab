@@ -1,0 +1,10 @@
+---
+_host_sysctl_file: /etc/sysctl.d/60-k8s-lab.conf
+
+# The least the nodes need, whoever sets it (doc/deploy.md): forwarding for their networks,
+# inotify for the kubelets and containerds in them (stock: 128 instances).
+_host_minimum_sysctls:
+  net.ipv4.ip_forward: 1
+  net.ipv6.conf.all.forwarding: 1
+  fs.inotify.max_user_instances: 1024
+  fs.inotify.max_user_watches: 1048576

@@ -31,6 +31,25 @@
   loop_control:
     label: "{{ item.item }}"
 
+- name: "Verify | substrate | host | refusal | a sysctl below what the nodes need"
+  block:
+    - name: "Verify | substrate | host | refusal | run the preflight"
+      ansible.builtin.include_role:
+        name: host
+        tasks_from: preflight
+      vars:
+        host_sysctls: {fs.inotify.max_user_instances: 512}
+
+    - name: "Verify | substrate | host | refusal | it should have refused"
+      ansible.builtin.fail:
+        msg: "the preflight accepted fs.inotify.max_user_instances=512"
+  rescue:
+    - name: "Verify | substrate | host | refusal | it named the sysctl"
+      ansible.builtin.assert:
+        that: ansible_failed_result | to_json is search('fs.inotify.max_user_instances is 512 in host_sysctls')
+        fail_msg: "unexpected: {{ ansible_failed_result }}"
+        quiet: true
+
 - name: "Verify | substrate | host | the host's Python imports the Kubernetes client"
   ansible.builtin.command:
     argv: [python3, -c, "import kubernetes"]

@@ -129,7 +129,7 @@ Each checks one thing:
 | Scenario | What it shows | Test host |
 |---|---|---|
 | `substrate` | kernel state, binaries, LXD and every object role `lxd` creates; what its preflight refuses | 12 GiB, new |
-| `substrate-prepared` | the same on a host whose owner made LXD, the bridge and the volume group; nothing of the owner's changes | 12 GiB, new |
+| `substrate-prepared` | the same on a host whose owner made LXD, the bridge, the volume group and the sysctls; nothing of the owner's changes | 12 GiB, new |
 | `pool` | the node pool without a cluster: every layout, growth under writes, what is refused, space that comes back, a disk that failed | 12 GiB |
 | `bootstrap` | the bootstrap instance, k3s, the providers at their pins, the identity against LXD | 12 GiB |
 | `management` | `tests/playbooks/management.yml` twice: `mgmt-1` from inside and outside, the pivot, re-run safety, secrets hygiene | 12 GiB |

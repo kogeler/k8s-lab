@@ -23,13 +23,23 @@ are required ([variable contract](../../../doc/variable-contract.md)); every
 `host_flow_control_<area>` per area (`preflight`, `packages`, `kernel`, `dirs`,
 `binaries`) switch the role or an area off.
 
+`host_sysctls` is the map of sysctls the role sets. Its default is what the nodes need at least
+([the values](../../../doc/deploy.md#sysctls)). The role sets exactly what the map says, so it lowers a limit
+that is higher on the host. Where something else manages the host's sysctls, give `{}`: the role then sets none, and
+its preflight only checks that none is too low.
+
+```yaml
+host_sysctls: {}
+```
+
 ## What it changes
 
 - APT: `snapd`, `ca-certificates`, `python3-cryptography`.
 - Kernel: loads `overlay`, `br_netfilter`, `nf_conntrack`, and `nft_compat`,
   `xt_connmark`, `xt_mark`, `xt_conntrack` (the nodes' rules on `eth1`) and lists them in
-  `/etc/modules-load.d/`; writes `/etc/sysctl.d/60-k8s-lab.conf` (IPv4 and IPv6
-  forwarding, inotify limits) and applies it.
+  `/etc/modules-load.d/`; writes `host_sysctls` (IPv4 and IPv6 forwarding, inotify limits) to
+  `/etc/sysctl.d/60-k8s-lab.conf` and applies it. With `{}` it removes that file; the values
+  in force stay until `sysctl --system` or a reboot.
 - Files: `<opt_root>/`, `<opt_root>/etc/`, `<opt_root>/bin/{kubectl,clusterctl,k3s}`
   (root, 0755).
 

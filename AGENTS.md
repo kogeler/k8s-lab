@@ -67,7 +67,7 @@ The code is the truth for what is implemented; the decision records for why.
   closed on it; replies to what arrives on `eth1` leave through `eth1`; the rules
   live in each node's own namespace. No template names the external prefix. The
   roles never write the host's firewall.
-- A host its owner has prepared (LXD, bridge, volumes) stays the owner's: the
+- A host its owner has prepared (LXD, bridge, volumes, sysctls) stays the owner's: the
   roles check it and change nothing of it but a listener that is too narrow.
 - Every role guards itself: on a live, pivoted host it decides from the state
   whether it has work and never re-creates, restarts or re-addresses.

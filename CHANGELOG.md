@@ -20,6 +20,8 @@ copy of the section here (no rewriting, no expansion).
 - **Test suites** (`tests/suites.yml`): `make test-suite` and `make test-all JOBS=<n>` run them side by
   side, each on a VM of its own; CI takes its jobs from the same file.
 - Every verify asks the cluster DNS and a Service from Pods, on one node and between two.
+- **The host's sysctls are an input** of role `host`, `host_sysctls`; `{}` leaves them to the host's owner.
+  The role refuses a host where one is lower than the nodes need.
 
 ### Fixed
 

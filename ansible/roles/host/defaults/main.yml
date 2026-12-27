@@ -6,6 +6,11 @@ host_clusterctl_version: "{{ k8s_lab_clusterctl_version }}"
 host_clusterctl_sha256: "{{ k8s_lab_clusterctl_sha256 }}"
 host_k3s_version: "{{ k8s_lab_k3s_version }}"
 host_k3s_sha256: "{{ k8s_lab_k3s_sha256 }}"
+host_sysctls:                                             # {}: the host's owner sets them, no lower than this
+  net.ipv4.ip_forward: 1
+  net.ipv6.conf.all.forwarding: 1
+  fs.inotify.max_user_instances: 1024
+  fs.inotify.max_user_watches: 1048576
 host_enabled: true
 host_flow_control_preflight: true
 host_flow_control_packages: true

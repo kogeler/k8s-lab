@@ -9,6 +9,7 @@ provides the roles, charts and modules it uses, pinned to a release.
 
 - x86_64, Debian 13 or newer, or Ubuntu 22.04 or newer with kernel 5.19 or newer (on 22.04:
   `linux-generic-hwe-22.04`); role `host` checks this. Reachable over SSH by a user with sudo; swap off.
+- Sysctls no lower than [these](#sysctls); role `host` sets them unless you do.
 - Memory for every node of every cluster. A container uses what it needs, about
   1 GiB at rest, up to its limit (4 GiB by default); so does a virtual machine, which gives
   memory it frees back to the host within seconds (QEMU's free page reporting), though its page
@@ -60,12 +61,29 @@ provides the roles, charts and modules it uses, pinned to a release.
 - The external segment is shared by all clusters: router advertisements and neighbour
   discovery on it reach every node.
 
+### Sysctls
+
+| Sysctl of the host | At least | For |
+|---|---|---|
+| `net.ipv4.ip_forward` | `1` | the nodes' networks |
+| `net.ipv6.conf.all.forwarding` | `1` | the same, IPv6 |
+| `fs.inotify.max_user_instances` | `1024` | kubelet, containerd and the Pods of all nodes in containers |
+| `fs.inotify.max_user_watches` | `1048576` | the same |
+
+Role `host` sets exactly these values by default, also where the host has a higher one. Other values go into its input
+`host_sysctls`; `host_sysctls: {}` leaves all of them to you, for instance to a role of yours that manages the host's
+sysctls. Whoever sets them, the role stops before it changes anything if one is too low.
+
+The kernel counts the inotify use of all LXD containers of the host together, as root's. If the host runs
+other containers than the lab's, add what they need.
+
 ### A host that is already set up
 
 With LXD and the external bridge in place, the roles leave both alone:
 
 | Input | Value |
 |---|---|
+| `host_sysctls` | `{}`, if you set the [sysctls](#sysctls) yourself |
 | `lxd_flow_control_snap`, `lxd_flow_control_bridge` | `false` |
 | `lxd_bridge_name` | your bridge: no address of the host on it, `MulticastSnooping=no`, the external network behind one of its ports |
 | `lxd_pool` | your volume group, and which of its devices the node pool may use |

@@ -16,11 +16,12 @@
       listener_port: "{{ harness_owner_lxd_port | default(lxd_listener_port | default(8443)) }}"
       node_profiles: ["capi-base", "capi-worker", "capi-net-{{ k8s_lab_internal_network_name }}"]
       kernel_modules: ["overlay", "br_netfilter", "nf_conntrack", "nft_compat", "xt_connmark", "xt_mark", "xt_conntrack"]
-      sysctl:
-        fs.inotify.max_user_instances: 1024
-        fs.inotify.max_user_watches: 1048576
-        net.ipv4.ip_forward: 1
-        net.ipv6.conf.all.forwarding: 1
+      sysctl: "{{ harness_owner_sysctls | default(_verify_substrate_sysctl_default) }}"
+    _verify_substrate_sysctl_default:
+      fs.inotify.max_user_instances: 1024
+      fs.inotify.max_user_watches: 1048576
+      net.ipv4.ip_forward: 1
+      net.ipv6.conf.all.forwarding: 1
   tasks:
     - name: "Verify | substrate | host | kernel state and pinned binaries"
       ansible.builtin.include_tasks: verify/host.yml

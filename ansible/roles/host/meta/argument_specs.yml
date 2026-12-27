@@ -4,7 +4,7 @@ argument_specs:
     short_description: Host packages, kernel settings, the opt root and the pinned binaries
     description:
       - Prepares an x86_64 Debian 13+ or Ubuntu 22.04+ host for LXD and the Kubernetes nodes inside it.
-      - Fails before changing anything when the host has swap on.
+      - Fails before changing anything when the host has swap on or a sysctl below what the nodes need.
     options:
       k8s_lab_opt_root:
         type: path
@@ -55,12 +55,19 @@ argument_specs:
       host_k3s_sha256:
         type: str
         description: Its sha256.
+      host_sysctls:
+        type: dict
+        description: >-
+          Sysctls of the host, `<name>: <number or string>`, written to `/etc/sysctl.d/60-k8s-lab.conf` and applied on
+          every run, also over a higher value. The map replaces the default as a whole; a sysctl it does not name is
+          left to the host's owner, all of them with `{}`. The default is the least the nodes need: the role fails when
+          one of these is lower.
       host_enabled:
         type: bool
         description: Run the role at all.
       host_flow_control_preflight:
         type: bool
-        description: OS, architecture and swap checks.
+        description: OS, architecture, kernel, sysctl and swap checks.
       host_flow_control_packages:
         type: bool
         description: APT packages.

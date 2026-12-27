@@ -21,6 +21,27 @@
       Kernel {{ ansible_facts['kernel'] }} is older than 5.19. Ubuntu 22.04 has a newer one in
       linux-generic-hwe-22.04.
 
+# Those host_sysctls does not name are set by the host's owner.
+- name: "host | preflight | read the sysctls the nodes need"
+  ansible.builtin.slurp:
+    src: "/proc/sys/{{ item | replace('.', '/') }}"
+  loop: "{{ _host_minimum_sysctls | list }}"
+  register: _host_preflight_sysctls
+
+- name: "host | preflight | no sysctl is below what the nodes need"
+  ansible.builtin.assert:
+    that: _value | int >= _host_minimum_sysctls[item.item]
+    fail_msg: >-
+      {{ item.item }} is {{ _value }}{{ ' in host_sysctls' if item.item in _planned else ' on this host and not in host_sysctls' }};
+      the nodes need at least {{ _host_minimum_sysctls[item.item] }}. Raise it where it is set, or name it in host_sysctls.
+    quiet: true
+  loop: "{{ _host_preflight_sysctls.results }}"
+  loop_control:
+    label: "{{ item.item }}"
+  vars:
+    _planned: "{{ host_sysctls if host_flow_control_kernel | bool else {} }}"
+    _value: "{{ _planned[item.item] | default(item.content | b64decode | trim) }}"
+
 - name: "host | preflight | read active swap"
   ansible.builtin.slurp:
     src: /proc/swaps
