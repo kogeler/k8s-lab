@@ -129,9 +129,8 @@ _lxd_node_profile_body: &lxd_node_profile_body
   config:
     <<: *lxd_node_security
     linux.kernel_modules: "br_netfilter,ip_vs,nf_conntrack,nf_tables,overlay,vxlan"
-    # eth1 stays without an address until the node configures it (systemd-networkd
-    # takes the advertisements itself): CAPN gives the load balancer the first
-    # address a new control-plane node has, and eth1 serves no API.
+    # systemd-networkd in the node takes the advertisements itself; the kernel would
+    # add a second route of them, in the main table.
     linux.sysctl.net.ipv6.conf.eth1.accept_ra: "0"
   devices:
     kmsg: *lxd_kmsg

@@ -33,6 +33,10 @@ copy of the section here (no rewriting, no expansion).
 
 - **A deployment on kernels from 7.3.11 on** (6.18.71 of the long-term series) stopped at `mgmt-1`: Pods
   of the bootstrap cluster reached neither its DNS nor a Service whose Pod is on their node.
+- **A new cluster's API sometimes never answered**: its load balancer had taken the external address of
+  the first control-plane node, where no API listens. It now finds the nodes by name.
+- **Role `lxd` failed on a new host** when something else, such as monitoring, asked LXD first, and its next
+  run left LXD with the LVM of its snap instead of the host's.
 
 ## [3.0.0] — 2026-12-26
 

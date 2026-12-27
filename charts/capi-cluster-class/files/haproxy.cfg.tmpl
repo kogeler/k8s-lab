@@ -4,6 +4,13 @@ global
   daemon
   maxconn 100000
 
+resolvers lxd
+  parse-resolv-conf
+  hold nx 1h
+  hold timeout 1h
+  hold refused 1h
+  hold other 1h
+
 defaults
   log global
   mode tcp
@@ -11,7 +18,7 @@ defaults
   timeout connect 5000
   timeout client 50000
   timeout server 50000
-  default-server init-addr none
+  default-server init-addr libc,none
 
 frontend stats
   mode http
@@ -30,5 +37,5 @@ backend kube-apiservers
   option httpchk GET /healthz
   {{- end }}
   {{range $server, $backend := .BackendServers}}
-  server {{ $server }} {{ JoinHostPort $backend.Address $.BackendControlPlanePort }} weight {{ $backend.Weight }} check check-ssl verify none
+  server {{ $server }} {{ $server }}.lxd:{{ $.BackendControlPlanePort }} weight {{ $backend.Weight }} check check-ssl verify none resolvers lxd resolve-prefer ipv4
   {{- end}}
