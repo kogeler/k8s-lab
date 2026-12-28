@@ -132,7 +132,7 @@ README: [ansible/roles/clusterctl](../../ansible/roles/clusterctl/README.md)
 
 ## host
 
-Host packages, kernel settings, the opt root and the pinned binaries. Prepares an x86_64 Debian 13+ or Ubuntu 22.04+ host for LXD and the Kubernetes nodes inside it. Fails before changing anything when the host has swap on.
+Host packages, kernel settings, the opt root and the pinned binaries. Prepares an x86_64 Debian 13+ or Ubuntu 22.04+ host for LXD and the Kubernetes nodes inside it. Fails before changing anything when the host has swap on or a sysctl below what the nodes need.
 
 | Input | Type | Default | Description |
 |---|---|---|---|
@@ -150,8 +150,9 @@ Host packages, kernel settings, the opt root and the pinned binaries. Prepares a
 | `host_clusterctl_sha256` | str | `{{ k8s_lab_clusterctl_sha256 }}` | Its sha256. |
 | `host_k3s_version` | str | `{{ k8s_lab_k3s_version }}` | k3s release installed into bin/ (copied into the bootstrap instance). |
 | `host_k3s_sha256` | str | `{{ k8s_lab_k3s_sha256 }}` | Its sha256. |
+| `host_sysctls` | dict | `{"net.ipv4.ip_forward": 1, "net.ipv6.conf.all.forwarding": 1, "fs.inotify.max_user_instances": 1024, "fs.inotify.max_user_watches": 1048576}` | Sysctls of the host, `<name>: <number or string>`, written to `/etc/sysctl.d/60-k8s-lab.conf` and applied on every run, also over a higher value. The map replaces the default as a whole; a sysctl it does not name is left to the host's owner, all of them with `{}`. The default is the least the nodes need: the role fails when one of these is lower. |
 | `host_enabled` | bool | `true` | Run the role at all. |
-| `host_flow_control_preflight` | bool | `true` | OS, architecture and swap checks. |
+| `host_flow_control_preflight` | bool | `true` | OS, architecture, kernel, sysctl and swap checks. |
 | `host_flow_control_packages` | bool | `true` | APT packages. |
 | `host_flow_control_kernel` | bool | `true` | Kernel modules and sysctls. |
 | `host_flow_control_dirs` | bool | `true` | The opt root and its etc/ directory. |

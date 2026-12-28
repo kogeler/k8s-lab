@@ -105,7 +105,7 @@ check-ansible: ## Part of check: YAML, roles, playbooks, scenarios, examples
 	@echo "== yamllint"
 	$(YAMLLINT) -c .yamllint .
 	@echo "== ansible-lint"
-	ANSIBLE_ROLES_PATH=$(ANSIBLE_DIR)/roles $(ANSIBLE_LINT) ansible/ tests/molecule/ tests/playbooks/ tests/examples/ examples/
+	ANSIBLE_ROLES_PATH=$(ANSIBLE_DIR)/roles $(ANSIBLE_LINT) ansible/ tests/molecule/ tests/playbooks/ tests/kernels/ tests/vagrant/ tests/examples/ examples/
 	@echo "== reference playbooks: syntax, variable contract"
 	ANSIBLE_ROLES_PATH=$(ANSIBLE_DIR)/roles $(ANSIBLE_PLAY) --syntax-check -i tests/inventory/hosts.yml \
 		tests/playbooks/substrate.yml tests/playbooks/management.yml
@@ -180,7 +180,7 @@ check-docs: ## Part of check: generated pages, shell, workflows, the site
 # ---- Local test host and scenarios -----------------------------------------
 
 .PHONY: vm-up
-vm-up: ## Start the local test VM (Vagrant + libvirt) and write its SSH config
+vm-up: ## Start the local test VM (Vagrant + libvirt), a new one with the newest DKC kernel, and write its SSH config
 	$(MAKE) -C $(VAGRANT_DIR) up
 
 .PHONY: vm-reboot
@@ -200,9 +200,10 @@ SCENARIOS    := substrate pool bootstrap management workload-lxc isolation day2 
 SCENARIOS_VM := workload-vm routing ceph ceph-disk upgrade-ceph reboot
 
 # Virtual machines need a larger test host; `vm-up` takes the size when it creates it.
-$(SCENARIOS_VM:%=test-%): export K8SLAB_MEM_MB ?= 60416
-$(SCENARIOS_VM:%=test-%): export K8SLAB_VCPUS ?= 20
-$(SCENARIOS_VM:%=test-%): export K8SLAB_CEPH_DISKS ?= 4
+large = $(shell sed -n 's/^  large: .*$1: *\([0-9]*\).*/\1/p' $(REPO_ROOT)/tests/suites.yml)
+$(SCENARIOS_VM:%=test-%): export K8SLAB_MEM_MB ?= $(call large,K8SLAB_MEM_MB)
+$(SCENARIOS_VM:%=test-%): export K8SLAB_VCPUS ?= $(call large,K8SLAB_VCPUS)
+$(SCENARIOS_VM:%=test-%): export K8SLAB_CEPH_DISKS ?= $(call large,K8SLAB_CEPH_DISKS)
 
 .PHONY: $(SCENARIOS:%=test-%) $(SCENARIOS_VM:%=test-%)
 test-substrate: ## Host and LXD from nothing, refusals [VARS=alt-vars.yml]
@@ -227,16 +228,28 @@ $(SCENARIOS:%=test-%) $(SCENARIOS_VM:%=test-%): vm-up
 	@case "$@:$(VARS)" in *:|test-substrate:alt-vars.yml|test-bootstrap:alt-vars.yml) ;; *) echo "ERROR: VARS=alt-vars.yml is for test-substrate and test-bootstrap" >&2; exit 1 ;; esac
 	$(MAKE) -C $(MOLECULE_DIR) $(@:test-%=%)-test VARS=$(VARS)
 
-.PHONY: test-all
-test-all: ## Every scenario on fresh test hosts, stops at the first failure (many hours)
-	@run() { $(MAKE) vm-destroy; for s in "$$@"; do $(MAKE) test-$$s; done; }
-	run substrate pool bootstrap management workload-lxc isolation day2 storage repair
-	run substrate-prepared
-	run "substrate VARS=alt-vars.yml" "bootstrap VARS=alt-vars.yml"
-	run upgrade
-	run $(SCENARIOS_VM)
+# Suites (tests/suites.yml): scenarios that share a test VM. Each run makes VMs of its own, next to
+# the one of `vm-up`, from a copy of the checkout. JOBS: how many at once, as far as the free memory goes.
+JOBS   ?= 1
+SUITE  ?=
+FROM   ?=
+SUITES := $(PYTHON) $(REPO_ROOT)/scripts/test_suites.py
 
-# Which scenarios run in CI, and which of them share a runner: .github/workflows/e2e.yml.
+.PHONY: suites test-suite test-all suites-destroy
+suites: ## The test suites: their VMs, their scenarios, which of them CI runs
+	@$(SUITES) list
+
+test-suite: ## Suites SUITE="<name> …" on new VMs of their own [JOBS=4]; FROM=<scenario> goes on with a failed one on its VM
+	@test -n "$(SUITE)" || { echo "ERROR: SUITE=<name>; make suites lists them" >&2; exit 1; }
+	$(SUITES) run --jobs $(JOBS) $(if $(FROM),--from $(FROM)) $(SUITE)
+
+test-all: ## Every suite [JOBS=4] (many hours)
+	@$(SUITES) run --jobs $(JOBS)
+
+suites-destroy: ## Remove the VMs that failed suites left
+	@$(SUITES) destroy
+
+# What each job of CI runs: tests/suites.yml, .github/workflows/e2e.yml.
 GHA ?= management workload-lxc
 
 .PHONY: test-gha

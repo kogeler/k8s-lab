@@ -11,7 +11,7 @@ unprivileged containers or virtual machines: LXCClusterTemplate,
 KubeadmControlPlaneTemplate, KubeadmConfigTemplate, and an LXCMachineTemplate for
 the control plane and for each worker group.
 
-Version `3.0.0`, appVersion `0.9.1`. `values.schema.json` validates the values (`additionalProperties: false`).
+Version `3.0.1`, appVersion `0.9.1`. `values.schema.json` validates the values (`additionalProperties: false`).
 
 ```yaml
 # capi-cluster-class — the ClusterClass of one cluster.
@@ -575,10 +575,13 @@ tests:
 The Rook operator and the Ceph CSI operator with their CRDs. The Ceph cluster and
 its CSI driver are in charts/rook-cluster, installed after this release.
 
-Version `3.0.0`, appVersion `v1.21.5`. Dependency `rook-ceph` `v1.21.5` from https://charts.rook.io/release. `values.schema.json` validates the values (`additionalProperties: false`).
+Version `3.0.1`, appVersion `v1.21.5`. Dependency `rook-ceph` `v1.21.5` from https://charts.rook.io/release. `values.schema.json` validates the values (`additionalProperties: false`).
 
 ```yaml
 # Upstream's defaults: the operator and the Ceph CSI operator. The CSI driver is
 # declared in charts/rook-cluster.
-rook-ceph: {}
+rook-ceph:
+  image:
+    # Rook's own registry: Docker Hub, the default, limits pulls.
+    repository: ghcr.io/rook/ceph
 ```

@@ -9,7 +9,7 @@ type: application
 
 # Object names do not depend on this version: templates are named after a hash of
 # their content (templates/_helpers.tpl).
-version: 3.0.0
+version: 3.0.1
 
 # The CAPN provider the chart is tested against.
 appVersion: "0.9.1"

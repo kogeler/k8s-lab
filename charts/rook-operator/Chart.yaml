@@ -5,7 +5,7 @@ description: |
   its CSI driver are in charts/rook-cluster, installed after this release.
 type: application
 
-version: 3.0.0
+version: 3.0.1
 
 # The Rook release pinned through the dependency.
 appVersion: v1.21.5

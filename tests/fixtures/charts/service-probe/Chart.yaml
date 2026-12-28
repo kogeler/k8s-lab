@@ -1,0 +1,7 @@
+apiVersion: v2
+name: service-probe
+description: |
+  Test fixture: one agnhost server behind a dual-stack ClusterIP Service and a client Pod on
+  every worker. The verify of a cluster asks the cluster DNS and the Service from each client.
+type: application
+version: 1.0.0

@@ -23,6 +23,7 @@
     mode: "0600"
   loop:
     - {src: k3s-config.yaml.j2, dest: config.yaml}
+    - {src: k3s-registries.yaml.j2, dest: registries.yaml}
     - {src: k3s.service.j2, dest: k3s.service}
   vars:
     _global: "{{ _bootstrap_k3s_state.json.metadata.network.eth0.addresses | selectattr('scope', 'eq', 'global') | list }}"

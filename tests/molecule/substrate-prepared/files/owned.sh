@@ -1,7 +1,8 @@
 #!/bin/sh
-# What the owner of a prepared host made: files, the bridge, volumes, the LXD snap.
+# What the owner of a prepared host made: files, the bridge, volumes, the LXD snap. No file of role host among the sysctls.
 set -eu
-sha256sum /etc/systemd/network/2*-owner-*
+sha256sum /etc/systemd/network/2*-owner-* /etc/sysctl.d/99-owner.conf
+ls /etc/sysctl.d
 stat -c %i "/sys/class/net/$1"
 cat "/sys/class/net/$1/ifindex" "/sys/class/net/$1/address"
 lvs --noheadings -o lv_uuid,lv_size "$2/keep"

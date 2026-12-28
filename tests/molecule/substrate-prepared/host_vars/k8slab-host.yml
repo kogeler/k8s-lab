@@ -1,6 +1,7 @@
 ---
-# A host its owner has prepared: LXD, the external bridge, a volume group. The
-# roles install and create none of them.
+# A host its owner has prepared: LXD, the external bridge, a volume group, the sysctls. The
+# roles install, create and set none of them.
+host_sysctls: {}
 lxd_flow_control_snap: false
 lxd_flow_control_bridge: false
 lxd_bridge_name: "br-owner6"
@@ -16,5 +17,11 @@ lxd_pool:
 # What tasks/owner.yml prepares: LXD from another channel, listening on one address.
 harness_owner_lxd_channel: "latest/candidate"
 harness_owner_lxd_port: 9443
+# Limits above those role host would set.
+harness_owner_sysctls:
+  net.ipv4.ip_forward: 1
+  net.ipv6.conf.all.forwarding: 1
+  fs.inotify.max_user_instances: 8192
+  fs.inotify.max_user_watches: 4194304
 # The group has a second disk, which the pool must not touch.
 harness_owner_disks: [/dev/disk/by-id/virtio-k8slab-lxdpool-0, /dev/disk/by-id/virtio-k8slab-lxdpool-1]

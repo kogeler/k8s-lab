@@ -12,5 +12,11 @@ cluster-cidr: "{{ bootstrap_pod_cidrs | join(',') }}"
 service-cidr: "{{ bootstrap_service_cidrs | join(',') }}"
 cluster-dns: "{{ bootstrap_cluster_dns | join(',') }}"
 flannel-ipv6-masq: true
+# All Pods are on one node, behind the bridge cni0. The answer of a Pod to a Service's client would
+# cross only that bridge, where conntrack, which has to put the Service's address back, sees it with
+# br_netfilter alone; in a container kernels from 7.3.11 on have none. With the node's address as
+# the source the answer goes to the node.
+kube-proxy-arg:
+  - "masquerade-all=true"
 kubelet-arg:
   - "feature-gates=KubeletInUserNamespace=true"

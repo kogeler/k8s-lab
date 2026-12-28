@@ -1,0 +1,98 @@
+---
+# Another kernel for the new test VM: the newest one of `harness_kernel` (tests/kernels/<name>.yml),
+# through the unversioned package. No version on purpose: the kernel is what is tested, not a
+# dependency (doc/decisions/0015-pinned-verified-dependencies.md). Pinned is the repository's key.
+- name: "Test VM | kernel"
+  hosts: all
+  gather_facts: true
+  become: true
+  vars:
+    _keyring: "/etc/apt/keyrings/{{ harness_kernel.key.url | basename }}"
+  tasks:
+    - name: "Test VM | kernel | before"
+      ansible.builtin.debug:
+        msg: "running {{ ansible_facts['kernel'] }}, wanted: the newest {{ harness_kernel.package }}"
+
+    - name: "Test VM | kernel | what reads the key and writes the source"
+      ansible.builtin.apt:
+        name: [gpg, python3-debian]
+        state: present
+        install_recommends: false
+        update_cache: true
+      register: _kernel_tools
+      retries: 3
+      delay: 10
+      until: _kernel_tools is succeeded
+
+    - name: "Test VM | kernel | key of the repository"
+      ansible.builtin.get_url:
+        url: "{{ harness_kernel.key.url }}"
+        dest: "{{ _keyring }}"
+        owner: root
+        group: root
+        mode: "0644"
+      register: _kernel_keyring
+      retries: 3
+      delay: 10
+      until: _kernel_keyring is succeeded
+
+    - name: "Test VM | kernel | read the key"
+      ansible.builtin.command:
+        argv: [gpg, --show-keys, --with-colons, "{{ _keyring }}"]
+      register: _kernel_key
+      changed_when: false
+
+    - name: "Test VM | kernel | the pinned key and no other"
+      ansible.builtin.assert:
+        that: _fingerprints == [harness_kernel.key.fingerprint]
+        fail_msg: "{{ harness_kernel.key.url }} holds {{ _fingerprints }}, pinned is {{ harness_kernel.key.fingerprint }}"
+      vars:
+        _fingerprints: "{{ _kernel_key.stdout | regex_findall('(?m)^pub:.*\\nfpr:+([0-9A-F]+):') }}"
+
+    - name: "Test VM | kernel | repository"
+      ansible.builtin.deb822_repository:
+        name: "{{ harness_kernel.repository.name }}"
+        types: "{{ harness_kernel.repository.types }}"
+        uris: "{{ harness_kernel.repository.uris }}"
+        suites: "{{ harness_kernel.repository.suites }}"
+        components: "{{ harness_kernel.repository.components }}"
+        architectures: "{{ harness_kernel.repository.architectures }}"
+        signed_by: "{{ _keyring }}"
+
+    - name: "Test VM | kernel | newest package"  # noqa: package-latest
+      ansible.builtin.apt:
+        name: "{{ harness_kernel.package }}"
+        state: latest
+        update_cache: true
+      register: _kernel_package
+      retries: 3
+      delay: 10
+      until: _kernel_package is succeeded
+
+    # The image is in one of the packages the unversioned one leads to.
+    - name: "Test VM | kernel | release of the package"
+      ansible.builtin.shell:
+        executable: /bin/bash
+        cmd: |
+          set -euo pipefail
+          apt-cache depends --recurse --installed --no-pre-depends --no-recommends --no-suggests --no-conflicts --no-breaks \
+            --no-replaces --no-enhances {{ harness_kernel.package }} | grep '^[a-z0-9]' | sort -u \
+            | xargs dpkg-query --listfiles | sed -n 's|^/boot/vmlinuz-||p'
+      register: _kernel_release
+      changed_when: false
+      failed_when: _kernel_release.rc != 0 or _kernel_release.stdout_lines | length != 1
+
+    - name: "Test VM | kernel | boot {{ _kernel_release.stdout }}"
+      ansible.builtin.reboot:
+        reboot_timeout: 600
+      when: ansible_facts['kernel'] != _kernel_release.stdout
+
+    - name: "Test VM | kernel | what runs now"
+      ansible.builtin.setup:
+        gather_subset: [min]
+
+    - name: "Test VM | kernel | it is the newest of the package"
+      ansible.builtin.assert:
+        that: ansible_facts['kernel'] == _kernel_release.stdout
+        success_msg: "running {{ ansible_facts['kernel'] }}, the newest {{ harness_kernel.package }}"
+        fail_msg: "running {{ ansible_facts['kernel'] }}, the newest {{ harness_kernel.package }} is {{ _kernel_release.stdout }}"

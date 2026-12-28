@@ -24,3 +24,8 @@
 
     - name: "Verify | bootstrap | runner | runner-side kubeconfig and the management state"
       ansible.builtin.include_tasks: verify/runner.yml
+
+    - name: "Verify | bootstrap | services | its Pods reach the cluster DNS and Services"
+      ansible.builtin.include_tasks: ../shared/verify/services.yml
+      vars:
+        _c: {name: bootstrap, kubeconfig: "{{ _kubeconfig_runner }}", nodes: 1}

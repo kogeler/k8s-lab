@@ -1,7 +1,8 @@
 ---
-# The scenarios a GitHub Actions runner has room for, with the runner itself as the test host: LXD
-# runs on it directly, no VM. Each job has a runner of its own and all run at once. The others need
-# 60 GiB of memory, `storage` more disk than a runner has: they run on the local test host.
+# The suites of tests/suites.yml a GitHub Actions runner has room for, with the runner itself as the
+# test host: LXD runs on it directly, with its kernel, no VM. Each job has a runner of its own and all
+# run at once. The others need 60 GiB of memory, `storage` more disk than a runner has: they run on
+# the local test host.
 #
 # Runs on pull requests that can change end-to-end behaviour, on main, nightly
 # (upstream drift: images, snap channel, charts) and on demand.
@@ -44,21 +45,39 @@ permissions:
   contents: read
 
 jobs:
+  # tests/suites.yml says what is tested together and what a runner has room for.
+  suites:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 10
+    outputs:
+      matrix: ${{ steps.matrix.outputs.matrix }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Read tool versions
+        id: tools
+        run: awk '{ print $1 "=" $2 }' .tool-versions >> "$GITHUB_OUTPUT"
+
+      - name: Set up uv
+        uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2  # v10.3.3
+        with:
+          version: ${{ steps.tools.outputs.uv }}
+          enable-cache: true
+
+      - name: Suites
+        id: matrix
+        run: echo "matrix=$(uv run --locked --group test scripts/test_suites.py matrix)" >> "$GITHUB_OUTPUT"
+
   e2e:
+    needs: suites
     name: ${{ matrix.name }}
     strategy:
       # What one job finds does not hide what the others would.
       fail-fast: false
-      matrix:
-        include:
-          - {name: substrate, scenarios: substrate pool bootstrap}
-          - {name: substrate-prepared, scenarios: substrate-prepared}
-          - {name: alt-vars, scenarios: substrate bootstrap, vars: alt-vars.yml, opt_root: /opt/k8s-lab-alt}
-          - {name: workload-lxc, scenarios: management workload-lxc}
-          - {name: isolation, scenarios: isolation}
-          - {name: day2, scenarios: day2}
-          - {name: repair, scenarios: repair}
-          - {name: upgrade, scenarios: upgrade}
+      matrix: ${{ fromJSON(needs.suites.outputs.matrix) }}
     # Pinned so a move of `ubuntu-latest` is a deliberate change: the jobs
     # change snap, networking, swap and /etc/fstab on the runner.
     runs-on: ubuntu-26.04

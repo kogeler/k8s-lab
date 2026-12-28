@@ -43,6 +43,12 @@
   when: "'held' not in ((_lxd_snap_list.stdout_lines | last).split() | last).split(',')"
   changed_when: true
 
+# The first client starts a new LXD, and the reload below fails while it starts.
+- name: "lxd | snap | daemon answers"
+  ansible.builtin.command:
+    argv: [/snap/bin/lxd, waitready, --timeout=300]
+  changed_when: false
+
 # The snap brings an LVM of its own, which neither knows the host's profiles nor
 # leaves its monitoring on: one LVM per host. A reload restarts no instance.
 - name: "lxd | snap | LXD uses the host's LVM?"
@@ -65,7 +71,12 @@
     state: reloaded
   when: _lxd_snap_lvm_set is changed
 
-- name: "lxd | snap | daemon answers"
+# The old daemon answers at once that it is shutting down.
+- name: "lxd | snap | daemon answers again"
   ansible.builtin.command:
     argv: [/snap/bin/lxd, waitready, --timeout=300]
+  register: _lxd_snap_ready
+  retries: 30
+  delay: 2
+  until: _lxd_snap_ready is succeeded
   changed_when: false

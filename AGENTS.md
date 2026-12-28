@@ -67,7 +67,7 @@ The code is the truth for what is implemented; the decision records for why.
   closed on it; replies to what arrives on `eth1` leave through `eth1`; the rules
   live in each node's own namespace. No template names the external prefix. The
   roles never write the host's firewall.
-- A host its owner has prepared (LXD, bridge, volumes) stays the owner's: the
+- A host its owner has prepared (LXD, bridge, volumes, sysctls) stays the owner's: the
   roles check it and change nothing of it but a listener that is too narrow.
 - Every role guards itself: on a live, pivoted host it decides from the state
   whether it has work and never re-creates, restarts or re-addresses.
@@ -84,6 +84,9 @@ The code is the truth for what is implemented; the decision records for why.
   `make deploy-workload`, `make destroy-workload`, `make vm-reboot`,
   `make vm-destroy`, `make clean`. `vm-destroy` and the `destroy-*` targets
   remove running infrastructure: only when the task needs it.
+- What is tested together and on how large a VM is in `tests/suites.yml`: run it with `make test-suite
+  SUITE=…` or `make test-all`, and choose only `JOBS`, how many VMs the machine takes at once. What is
+  missing goes into that file and `scripts/test_suites.py`, not into a script of your own.
 - Long runs go to a log you follow: `make test-day2 > .cache/day2.log 2>&1 &`.
   Watch the clusters too (machines, controller logs), not only the output.
 - **Never run the `gha` scenario outside GitHub Actions**: not `make test-gha`,

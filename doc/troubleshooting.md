@@ -106,16 +106,6 @@ could not load its `eth1` rules, and the kubelet requires them;
 it), or the modules on the host (role `host` loads them persistently); then
 delete the Machine or let Cluster API replace it.
 
-### A new cluster's API never answers, its first control-plane node runs
-
-**Symptom.** The cluster root waits at `[4/4] /livez`; kubeadm has finished in the node.
-**Cause.** CAPN writes the first address it sees of a new node into the load balancer;
-if that was the one of `eth1` (a router advertisement in the first milliseconds of the
-node's life, before DHCP answered), the load balancer talks to a closed port. **Check.**
-`lxc exec --project capi-lab <cluster>-…-lb -- grep 'server ' /etc/haproxy/haproxy.cfg`
-shows an address of the external prefix. **Fix.** Delete the Machine; its replacement is
-registered anew.
-
 ### A node has no global address on `eth1`
 
 **Cause.** No router advertisement reaches the external network, or the node's

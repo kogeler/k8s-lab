@@ -7,6 +7,14 @@
     - name: "Prepare | substrate-prepared | LXD, the bridge, the volume group"
       ansible.builtin.include_tasks: ../shared/tasks/owner.yml
 
+    - name: "Prepare | substrate-prepared | the owner's sysctls"
+      ansible.posix.sysctl:
+        name: "{{ item.key }}"
+        value: "{{ item.value }}"
+        sysctl_file: /etc/sysctl.d/99-owner.conf
+        reload: true
+      loop: "{{ harness_owner_sysctls | dict2items }}"
+
     # What the roles must leave as it is; verify.yml takes it again.
     - name: "Prepare | substrate-prepared | what is the owner's"
       ansible.builtin.script:
@@ -20,6 +28,13 @@
         content: "{{ _owner_before.stdout }}"
         mode: "0600"
         force: false
+
+    # As a run before the owner took the sysctls over left it: the role removes the file.
+    - name: "Prepare | substrate-prepared | a sysctl file of role host from before"
+      ansible.builtin.copy:
+        dest: /etc/sysctl.d/60-k8s-lab.conf
+        content: "fs.inotify.max_user_instances=1024\n"
+        mode: "0644"
 
 - name: "Prepare | substrate-prepared | harness"
   ansible.builtin.import_playbook: ../shared/prepare.yml

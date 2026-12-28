@@ -27,6 +27,10 @@ with a decision record if it changes the architecture.
 
 ## Upstream changes to adopt
 
+- **`br_netfilter` leaves the kernel in 2027**, as new kernels say when they load it. Role `host` and
+  the instances' profiles (`linux.kernel_modules`) load it, the files of virtual machine nodes set its sysctls,
+  and the host's netfilter rules see frames inside LXD's bridges only with it. No cluster in containers needs
+  it; what the others need has to be shown before it is dropped.
 - **Cluster API v1.15** (planned for December 2026): ClusterClass takes
   inline templates next to template references, which could replace the
   content-hash template objects; `ClusterTopology` on by default.

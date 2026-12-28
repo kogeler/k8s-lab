@@ -11,6 +11,33 @@ copy of the section here (no rewriting, no expansion).
 
 ---
 
+## [Unreleased]
+
+### Added
+
+- **The local test VM runs the newest [DKC kernel](https://github.com/kogeler/dkc-linux)**, which
+  follows mainline closely. CI stays on Ubuntu runners with their own kernel.
+- **Test suites** (`tests/suites.yml`): `make test-suite` and `make test-all JOBS=<n>` run them side by
+  side, each on a VM of its own; CI takes its jobs from the same file.
+- Every verify asks the cluster DNS and a Service from Pods, on one node and between two.
+- **The host's sysctls are an input** of role `host`, `host_sysctls`; `{}` leaves them to the host's owner.
+  The role refuses a host where one is lower than the nodes need.
+
+### Changed
+
+- **Images of Docker Hub come from its mirrors first**, `mirror.gcr.io` and `public.ecr.aws`: its limit of pulls
+  per address held deployments up. Those of k3s and Rook come from the projects' own registries. The node
+  templates change, so existing nodes are replaced.
+
+### Fixed
+
+- **A deployment on kernels from 7.3.11 on** (6.18.71 of the long-term series) stopped at `mgmt-1`: Pods
+  of the bootstrap cluster reached neither its DNS nor a Service whose Pod is on their node.
+- **A new cluster's API sometimes never answered**: its load balancer had taken the external address of
+  the first control-plane node, where no API listens. It now finds the nodes by name.
+- **Role `lxd` failed on a new host** when something else, such as monitoring, asked LXD first, and its next
+  run left LXD with the LVM of its snap instead of the host's.
+
 ## [3.0.0] — 2026-12-26
 
 Ready for a server of one's own: virtual machines, Ceph, isolated clusters and upgrades behind

@@ -39,7 +39,8 @@ haproxy): port `20000 + (adler32 of the cluster name) mod 10000`, on
 `api_proxy.listenAddress` for a workload cluster (`0.0.0.0` by default). The
 bootstrap cluster's k3s API is a proxy device on the bootstrap instance itself:
 port `16443` (`bootstrap_api_port`) on `k8s_lab_api_listen_address`. The runner
-reaches every cluster there.
+reaches every cluster there. The load balancer finds the control-plane nodes by name in
+the DNS of the cluster's LXD network, which knows their `eth0` alone.
 
 ## How a deployment comes up
 
@@ -175,6 +176,11 @@ every address of a node. The rules live in each node's own network namespace:
 the host's firewall never sees them. The host loads the kernel modules they
 need in a container (`nft_compat`, `xt_connmark`, `xt_mark`, `xt_conntrack`;
 role `host`); a virtual machine loads its own.
+
+**No cluster in containers needs `br_netfilter` in its own namespace.** Kernels from 7.3.11 on (6.18.71 of
+the long-term series) do not offer it there: netfilter in a container does not see what a bridge in it
+forwards. Calico has no bridge; the bootstrap cluster has one, and sends traffic to a Service
+under the node's address, so that the answer passes the node and not only the bridge.
 
 **Host ports into a cluster** (`ingress_proxy`, off by default) lead through
 proxy devices of the cluster's load balancer to an address of its internal

@@ -28,7 +28,13 @@ template:
           {{- with $lb.target }}
           target: {{ . | quote }}
           {{- end }}
-        {{- /* CAPN's own template binds IPv4 only, but the endpoint may be IPv6. */}}
+        {{- /*
+        CAPN's own template binds IPv4 only, but the endpoint may be IPv6. It also names a node by the
+        first address CAPN sees, which can be the one of eth1, where no API answers: a new container's
+        kernel takes an advertisement before the profile's accept_ra=0 holds. This one asks LXD's DNS, which
+        knows eth0 alone, for the node's name. `libc` finds the addresses before a reload takes over, so that
+        none drops a connection; a node LXD's DNS does not know yet is found while HAProxy runs.
+        */}}
         customHAProxyConfigTemplate: |
           {{- .Files.Get "files/haproxy.cfg.tmpl" | trimSuffix "\n" | nindent 10 }}
         {{- if $lb.disableHealthzCheck }}

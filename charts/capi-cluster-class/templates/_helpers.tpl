@@ -95,6 +95,10 @@ A node does not upgrade its own packages, which the image would do every day at 
 of its own: a new systemd restarts systemd-networkd, a new containerd its Pods. New
 packages come with new nodes.
 
+Docker Hub limits the pulls of an address, and a Pod can name one image only: containerd
+asks two mirrors first and goes on when one refuses, has no such image or is not reached.
+They only hand out content (`pull`): what a tag means Docker Hub says, not a cache.
+
 A container shares the host's kernel, whose modules and sysctls role host sets.
 A virtual machine has its own: the same modules, rbd for Ceph volumes, and the
 same sysctls.
@@ -125,6 +129,21 @@ same sysctls.
     fs.inotify.max_user_instances = 1024
     fs.inotify.max_user_watches = 1048576
 {{ end -}}
+- path: /etc/containerd/certs.d/docker.io/hosts.toml
+  owner: root:root
+  permissions: "0644"
+  content: |
+    server = "https://registry-1.docker.io"
+
+    [host."https://mirror.gcr.io"]
+      capabilities = ["pull"]
+      dial_timeout = "5s"
+
+    # Docker's official images only.
+    [host."https://public.ecr.aws/v2/docker"]
+      capabilities = ["pull"]
+      override_path = true
+      dial_timeout = "5s"
 - path: /etc/apt/apt.conf.d/99-k8s-lab
   owner: root:root
   permissions: "0644"

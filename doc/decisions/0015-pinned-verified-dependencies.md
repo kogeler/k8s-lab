@@ -1,6 +1,6 @@
 # 0015. Every dependency is pinned at its latest stable release and verified
 
-Status: Accepted, 2026-11-16
+Status: Accepted, 2026-11-16, updated 2026-12-27
 
 ## Context
 
@@ -27,6 +27,11 @@ it is checked.
   binaries at the versions in `.tool-versions`, which CI installs; Terraform providers locked
   in each root's `.terraform.lock.hcl`; GitHub Actions pinned by commit SHA; the Vagrant box
   by version.
+- One exception: the kernel of the test VM (`tests/kernels/`). It is the newest build of an
+  unversioned package on the day the VM is made, because the kernel is what is tested, not a
+  dependency: hosts follow it the same way, and a pin would hide what its next release breaks.
+  Pinned is what identifies the repository, the fingerprint of its signing key. Every failure
+  names the kernel it happened on.
 - `make deps-upgrade` re-resolves both locks. There is no update bot: every bump is a
   deliberate change, tested on the harness.
 

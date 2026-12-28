@@ -81,6 +81,7 @@ roots of its own, as [`examples/example-a`](../examples/example-a/README.md) doe
 | `make test-day2` | scaling, worker groups, host ports, another external prefix |
 | `make test-upgrade` | both clusters one minor version up, under load (a new VM) |
 | `make test-workload-vm`, `make test-ceph` | virtual machines, Ceph: 60 GiB of memory, nested KVM; on a VM created by them (`make vm-destroy` first) |
+| `make test-suite SUITE="day2 repair" JOBS=2` | [suites](development.md#suites) of scenarios side by side, each on a VM of its own |
 | `make example-up` | a complete deployment repository, `examples/example-a`, on a VM of 76 GiB |
 | `make -C tests/molecule day2-converge` | one action of a scenario: `prepare`, `converge`, `idempotence`, `verify`, `destroy` |
 

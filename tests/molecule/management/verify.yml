@@ -7,7 +7,7 @@
   tasks:
     - name: "Verify | management | mgmt-1 from inside and outside"
       ansible.builtin.include_tasks: "../shared/verify/{{ item }}.yml"
-      loop: [nodes, routes, paths, external-probe, external-pods, gates]
+      loop: [nodes, routes, paths, services, external-probe, external-pods, gates]
       vars:
         _c: "{{ _mgmt }}"
 
