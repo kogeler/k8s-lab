@@ -11,7 +11,7 @@ copy of the section here (no rewriting, no expansion).
 
 ---
 
-## [Unreleased]
+## [3.1.0] — 2026-12-28
 
 ### Added
 
@@ -127,5 +127,6 @@ Cluster API, with unprivileged LXC system containers as nodes.
 
 ---
 
+[3.1.0]: https://github.com/kogeler/k8s-lab/releases/tag/v3.1.0
 [3.0.0]: https://github.com/kogeler/k8s-lab/releases/tag/v3.0.0
 [2.0.0]: https://github.com/kogeler/k8s-lab/releases/tag/v2.0.0

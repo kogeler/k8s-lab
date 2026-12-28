@@ -7,7 +7,7 @@ MAKEFLAGS += --no-print-directory
 
 # Where the roles, charts and modules come from. Empty: the repository this example is in. In a
 # repository of its own a release tag, which `make deps` clones into vendor/:
-#   K8S_LAB_VERSION := v3.0.0
+#   K8S_LAB_VERSION := v3.1.0
 # with the same tag in the `source` lines of terraform/ and `roles_path` of ansible/ansible.cfg
 # set to vendor/ (README.md).
 K8S_LAB_VERSION ?=
