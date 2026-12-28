@@ -53,7 +53,7 @@ provider "kubernetes" {
 
 module "access" {
   # In a repository of its own:
-  #   source = "git::https://github.com/kogeler/k8s-lab.git//terraform/modules/workload_addons/modules/access?ref=v3.0.0"
+  #   source = "git::https://github.com/kogeler/k8s-lab.git//terraform/modules/workload_addons/modules/access?ref=v3.1.0"
   source = "../../../../../../terraform/modules/workload_addons/modules/access"
 
   cluster_name = var.name
@@ -67,7 +67,7 @@ provider "helm" {
 
 module "workload_addons" {
   # In a repository of its own:
-  #   source = "git::https://github.com/kogeler/k8s-lab.git//terraform/modules/workload_addons?ref=v3.0.0"
+  #   source = "git::https://github.com/kogeler/k8s-lab.git//terraform/modules/workload_addons?ref=v3.1.0"
   source = "../../../../../../terraform/modules/workload_addons"
 
   cluster              = module.access.cluster

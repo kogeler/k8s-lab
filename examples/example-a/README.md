@@ -146,9 +146,9 @@ Copy the directory, then change where k8s-lab comes from: a comment at each plac
 
 | File | From | To |
 |---|---|---|
-| `Makefile` | `K8S_LAB_VERSION ?=` | `K8S_LAB_VERSION ?= v3.0.0`: `make deps` clones the release into `vendor/k8s-lab` |
+| `Makefile` | `K8S_LAB_VERSION ?=` | `K8S_LAB_VERSION ?= v3.1.0`: `make deps` clones the release into `vendor/k8s-lab` |
 | `ansible/ansible.cfg` | `roles_path = ../../../ansible/roles` | `roles_path = ../vendor/k8s-lab/ansible/roles` |
-| `terraform/clusters/lab-a/*/main.tf`, three `source` | `../../../../../../terraform/modules/…` | `git::https://github.com/kogeler/k8s-lab.git//terraform/modules/…?ref=v3.0.0` |
+| `terraform/clusters/lab-a/*/main.tf`, three `source` | `../../../../../../terraform/modules/…` | `git::https://github.com/kogeler/k8s-lab.git//terraform/modules/…?ref=v3.1.0` |
 
 Then `make deps check`. The release is the same in all of them; a new one is a change of
 all of them, and `.tool-versions`, `ansible/collections/requirements.yml` and the pins at the end of

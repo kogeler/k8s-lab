@@ -45,7 +45,7 @@ On a real host: [deploy](doc/deploy.md).
 
 | | |
 |---|---|
-| Release | v3.0.0 ([changelog](CHANGELOG.md)) |
+| Release | v3.1.0 ([changelog](CHANGELOG.md)) |
 | Versions | Kubernetes, Cluster API, CAPN, LXD, Calico, Cilium, MetalLB, Rook and every tool: [versions](doc/reference/versions.md) |
 | Tested on every change | the whole flow, a second run that must change nothing, a scale and a destroy — on a Debian 13 VM and in CI (Ubuntu 26.04) |
 | Tested on a larger local VM | virtual machines with Cilium and Ceph; upgrades of every kind of cluster under load, with data |
