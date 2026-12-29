@@ -133,6 +133,15 @@ def versions() -> str:
             name, digest = image.split("@")
             rows.append((f"image `{name.rsplit(':', 1)[0]}`", f"{name.rsplit(':', 1)[1]} (by digest)",
                          str(values.relative_to(ROOT))))
+    # The platform of an example: one file per service, two releases of a chart have one version.
+    for source in sorted((ROOT / "examples").glob("*/terraform/clusters/*/*/*.tf")):
+        text = source.read_text()
+        for chart, version in sorted(set(re.findall(r'(?m)^\s*chart\s*=\s*"([\w-]+)"\n\s*version\s*=\s*"([^"]+)"', text))):
+            rows.append((f"{chart} chart (example)", version, str(source.relative_to(ROOT))))
+        for chart, version in re.findall(r'(?m)^\s*(\w+)_chart_version\s*=\s*"([^"]+)"', text):
+            rows.append((f"{chart} chart (example)", version, str(source.relative_to(ROOT))))
+        for image, tag in re.findall(r'(?m)^\s*imageName\s*=\s*"([^":]+):([^"@]+)@', text):
+            rows.append((f"image `{image}` (example)", f"{tag} (by digest)", str(source.relative_to(ROOT))))
     fixture = ROOT / "tests/fixtures/terraform/workload"
     providers: dict[str, dict[str, str]] = {}
     for lock in sorted(fixture.glob("*/.terraform.lock.hcl")):

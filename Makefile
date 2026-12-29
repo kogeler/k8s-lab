@@ -19,6 +19,7 @@ WORKLOAD_DIR    := $(REPO_ROOT)/tests/fixtures/terraform/workload
 WORKLOAD_VALUES := $(WORKLOAD_DIR)/clusters/$(WORKLOAD)
 WORKLOAD_ROOTS  := $(WORKLOAD_DIR)/cluster $(WORKLOAD_DIR)/addons
 EXAMPLES        := $(notdir $(patsubst %/,%,$(wildcard $(REPO_ROOT)/examples/*/)))
+EXAMPLE_CHARTS  := $(wildcard $(REPO_ROOT)/examples/*/terraform/clusters/*/*/charts/*/)
 EXAMPLE_ROOTS   := $(patsubst %/main.tf,%,$(wildcard $(REPO_ROOT)/examples/*/terraform/clusters/*/*/main.tf))
 
 ANSIBLE_COLLECTIONS_DIR := $(ANSIBLE_DIR)/collections
@@ -160,7 +161,7 @@ check-tofu: ## Part of check: the tests of the modules and the examples, with Op
 check-charts: ## Part of check: charts, their Python, the upgrade gate's decisions
 	@echo "== helm lint / template / kubeconform"
 	mkdir -p $(CHECK_CACHE)/kubeconform
-	for c in $(REPO_ROOT)/charts/*/ $(REPO_ROOT)/tests/fixtures/charts/*/; do
+	for c in $(REPO_ROOT)/charts/*/ $(REPO_ROOT)/tests/fixtures/charts/*/ $(EXAMPLE_CHARTS); do
 	  values=""; if [ -f $$c/ci/default-values.yaml ]; then values="-f $$c/ci/default-values.yaml"; fi
 	  $(HELM) lint $$c $$values
 	  # A chart that does not support that version yet names its own.

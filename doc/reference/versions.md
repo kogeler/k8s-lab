@@ -29,6 +29,18 @@ Every version the project pins, read from the file that pins it. Binaries the ho
 | image `registry.k8s.io/e2e-test-images/agnhost` | `2.66.1 (by digest)` | `charts/metallb-config/values.yaml` |
 | image `python` | `3.14.10-alpine3.24 (by digest)` | `charts/rook-cluster/values.yaml` |
 | image `python` | `3.14.10-alpine3.24 (by digest)` | `charts/rook-cluster/values.yaml` |
+| alloy chart (example) | `1.17.0` | `examples/example-a/terraform/clusters/lab-a/platform/helm-alloy.tf` |
+| argo-cd chart (example) | `10.20.14` | `examples/example-a/terraform/clusters/lab-a/platform/helm-argocd.tf` |
+| cert-manager chart (example) | `v1.22.0` | `examples/example-a/terraform/clusters/lab-a/platform/helm-cert-manager.tf` |
+| cloudnative-pg chart (example) | `0.30.0` | `examples/example-a/terraform/clusters/lab-a/platform/helm-cloudnative-pg.tf` |
+| kube-state-metrics chart (example) | `9.2.0` | `examples/example-a/terraform/clusters/lab-a/platform/helm-exporters.tf` |
+| prometheus-node-exporter chart (example) | `6.0.1` | `examples/example-a/terraform/clusters/lab-a/platform/helm-exporters.tf` |
+| grafana chart (example) | `15.7.1` | `examples/example-a/terraform/clusters/lab-a/platform/helm-grafana.tf` |
+| image `ghcr.io/cloudnative-pg/postgresql` (example) | `19.0-202612280809-minimal-trixie (by digest)` | `examples/example-a/terraform/clusters/lab-a/platform/helm-grafana.tf` |
+| loki chart (example) | `22.8.1` | `examples/example-a/terraform/clusters/lab-a/platform/helm-loki.tf` |
+| traefik chart (example) | `43.4.0` | `examples/example-a/terraform/clusters/lab-a/platform/helm-traefik.tf` |
+| victoria-metrics-agent chart (example) | `0.55.0` | `examples/example-a/terraform/clusters/lab-a/platform/helm-victoria-metrics.tf` |
+| victoria-metrics-cluster chart (example) | `0.58.0` | `examples/example-a/terraform/clusters/lab-a/platform/helm-victoria-metrics.tf` |
 | Terraform provider `hashicorp/external` | `2.4.2` | fixture `.terraform.lock.hcl` |
 | Terraform provider `hashicorp/helm` | `3.3.0` | fixture `.terraform.lock.hcl` |
 | Terraform provider `hashicorp/kubernetes` | `3.5.0` | fixture `.terraform.lock.hcl` |

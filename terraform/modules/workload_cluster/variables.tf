@@ -144,9 +144,9 @@ variable "cluster_class_values" {
 }
 
 variable "ingress_proxy" {
-  description = "Host ports that lead into the cluster, off by default: each of `ports` (name = port) of the host address `listen_address` goes through the cluster's load-balancer instance to the same port of `target_address`, an address of the cluster's internal MetalLB range (`metallb.pool.internalRangeV4` of the add-on root) that the ingress controller's Service asks for. With `proxy_protocol` the target gets the client's address in a PROXY header and must expect one."
+  description = "Host ports that lead into the cluster, off by default: each of `ports` (name = port, any that is free on the host) of the host address `listen_address` (every IPv4 address by default; the host's firewall says who reaches it) goes through the cluster's load-balancer instance to the same port of `target_address`, an address of the cluster's internal MetalLB range (`metallb.pool.internalRangeV4` of the add-on root) that the ingress controller's Service asks for. With `proxy_protocol` the target gets the client's address in a PROXY header and must expect one."
   type = object({
-    listen_address = string
+    listen_address = optional(string, "0.0.0.0")
     target_address = string
     ports          = map(number)
     proxy_protocol = optional(bool, false)

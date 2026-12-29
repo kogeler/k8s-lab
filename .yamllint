@@ -43,3 +43,4 @@ ignore: |
   charts/**/charts/
   charts/**/templates/
   tests/fixtures/charts/**/templates/
+  examples/**/templates/

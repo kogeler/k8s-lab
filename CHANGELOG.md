@@ -20,11 +20,30 @@ copy of the section here (no rewriting, no expansion).
   `TERRAFORM=tofu` chooses it for the other targets of the harness.
 - **A runbook for the [encrypted state](doc/runbooks/state-encryption.md)**: a passphrase from a secret manager
   such as SOPS, encrypting a state that exists, another passphrase, the way back to Terraform.
+- **A platform in `examples/example-a`**, a root of its own with an encrypted state, easy to leave out: a public and an
+  internal Traefik, cert-manager with a CA of the cluster's own, Argo CD, Grafana on PostgreSQL (CloudNativePG),
+  VictoriaMetrics with vmagent and exporters, Loki on Ceph's S3 with Alloy. Every namespace is closed but for a list of who
+  talks to whom.
+- **Its internal services open from the LAN and a VPN**, on one port of the host and with that CA; they need no DNS and no internet.
+- `make -C tests/examples verify` checks the platform on the local test host, `watch` shows which service answers while nodes are replaced.
 
 ### Changed
 
 - **`examples/example-a` is deployed with OpenTofu**, its state and saved plans encrypted with a passphrase from
   `TF_VAR_state_passphrase`. Its lock files are OpenTofu's.
+- **The node pool of `examples/example-a` is a RAID 10 on four SSDs**, next to Ceph's volumes on the same SSDs, without
+  the settings for slow disks. `make example-up` gives its test VM the same four disks.
+- **The disks of the local test VMs are in a libvirt pool of their own**, `k8slab`, on btrfs without copy-on-write.
+- **A local test VM gives memory back to the machine**, its page cache included, and is refused when the machine has no room for
+  it next to the VMs that run. The one of `make example-up` has 60 GiB.
+- **`ingress_proxy` needs no `listen_address`**: the ports of the host listen on `0.0.0.0` by default, as the API does.
+
+### Fixed
+
+- **Ceph warns of clocks that differ only above 0.25 s**, not 0.05: every node asks a time server by itself, and a busy line was
+  enough for a warning that stops an upgrade at the gate.
+- **A new workload cluster with Calico or Ceph no longer fails now and then on `calico_crds` or `rook_crds`**: `kubectl
+  wait` ended with an error when it saw a CRD in the moment it was made.
 
 ## [3.1.0] — 2026-12-28
 

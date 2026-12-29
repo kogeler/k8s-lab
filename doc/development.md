@@ -77,8 +77,8 @@ run `given`, and an override names every attribute.
 
 **Everywhere.** English, American spelling, one-line comments that say why.
 Terms: management cluster (`mgmt-1`), workload cluster, bootstrap cluster /
-bootstrap instance, runner, host, Gate A, Gate B, Gate C, upgrade gate, worker group, storage node. No Kubernetes object is
-applied as a raw manifest.
+bootstrap instance, runner, host, Gate A, Gate B, Gate C, upgrade gate, worker group, storage node. Kubernetes objects come from
+Helm charts by default; a manifest needs a reason, written next to it ([decision](decisions/0008-helm-charts-only.md)).
 
 ## Checks
 
@@ -119,6 +119,10 @@ two disks for the mirrored node pool, 320 GiB each (`K8SLAB_LXD_POOL_GB`; sparse
 dozen GiB are written), which the guest names `/dev/disk/by-id/virtio-k8slab-lxdpool-<n>`. The scenarios with virtual machines
 create it with 60 GiB, 20 vCPUs and four 30 GiB disks for Ceph (`K8SLAB_CEPH_DISKS`), all in
 one volume group with a logical volume on each, as on a server.
+The disks are in a storage pool of libvirt of their own, `k8slab` in `/var/lib/libvirt/k8slab`; on btrfs it is
+without copy-on-write, which images of a VM do badly with. `vm-destroy` leaves the pool and the image of the box in it.
+The VM gives back what it frees, its page cache every minute; so it holds what runs in it, not its whole size. `vm-up` and the
+suites refuse a new VM when the machine has no memory for it, counting what running VMs may still take.
 `K8SLAB_VM_PREFIX` names the VM, for a second checkout with a VM of its own.
 
 `make vm-up` starts it and writes the SSH configuration the inventory uses. A new VM takes its size and
@@ -175,11 +179,13 @@ make test-all JOBS=4                        # every suite, four at once; many ho
 make deploy-workload WORKLOAD=lab-small     # one of the test clusters, to look at; destroy-workload
 make -C tests/molecule day2-converge        # one action: <scenario>-<action>
 make -C tests/molecule reset                # forget Molecule's state
-make example-up                             # examples/example-a on a VM of 76 GiB; example-down
+make example-up                             # examples/example-a on a VM of 60 GiB; example-down
 ```
 
 `make example-up` is not a test: it runs the example's own `Makefile` against a test VM that
-`tests/examples/` prepares as the owner of a host would. No scenario and no CI job uses `examples/`.
+`tests/examples/` prepares as the owner of a host would, with the example's four disks. `make -C tests/examples verify` then looks
+at its platform from outside: what opens and what must not, metrics, logs, an application of Argo CD, and what is left when a Pod
+goes; `make -C tests/examples watch SECONDS=<n>` asks every service each second while something else goes on. No scenario and no CI job uses `examples/`.
 
 `tests/molecule/shared/prepare.yml` gives the VM what a real host has: a
 router on the external network (a veth into `br-ext6`, radvd advertising the

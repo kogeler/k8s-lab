@@ -1,0 +1,6 @@
+apiVersion: v2
+name: extra-objects
+description: Objects given as values, for what no chart of a service brings
+type: application
+# Raise it with every change of a template: OpenTofu sees a changed chart by its version.
+version: 1.0.0

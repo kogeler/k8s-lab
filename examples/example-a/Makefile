@@ -1,4 +1,4 @@
-# The lab on one host: `make deps`, then `make host`, `make cluster`, `make addons`.
+# The lab on one host: `make deps`, then `make host`, `make cluster`, `make addons`, `make platform`.
 
 SHELL := /bin/bash
 .ONESHELL:
@@ -15,14 +15,17 @@ K8S_LAB_URL     ?= https://github.com/kogeler/k8s-lab.git
 K8S_LAB         := $(if $(K8S_LAB_VERSION),$(CURDIR)/vendor/k8s-lab,$(abspath $(CURDIR)/../..))
 
 # The roots of the workload cluster are applied with OpenTofu, which encrypts their state: `cluster`,
-# `addons` and the destroy targets need TF_VAR_state_passphrase in the environment (README.md, The state).
+# `addons`, `platform` and the destroy targets need TF_VAR_state_passphrase in the environment (README.md, The state).
 CLUSTER ?= lab-a
 ROOTS   := $(CURDIR)/terraform/clusters/$(CLUSTER)
 # More arguments for ansible-playbook, e.g. ANSIBLE_ARGS="--ask-become-pass".
 ANSIBLE_ARGS ?=
 
 .DEFAULT_GOAL := help
-.PHONY: help deps check host cluster addons all destroy-cluster destroy
+# The cluster's roots there are: `platform` is optional.
+PRESENT = $(notdir $(patsubst %/main.tf,%,$(wildcard $(ROOTS)/*/main.tf)))
+
+.PHONY: help deps check host cluster addons platform all destroy-cluster destroy
 
 help:
 	@awk 'BEGIN {FS = ":.*##"} /^[a-z-]+:.*##/ {printf "  %-16s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
@@ -41,7 +44,7 @@ deps: ## k8s-lab (when K8S_LAB_VERSION is set), the Ansible collections, the cha
 
 check: ## Syntax and types, without the host
 	cd $(CURDIR)/ansible && ansible-playbook --syntax-check playbooks/management.yml playbooks/destroy.yml
-	for r in cluster addons; do
+	for r in $(PRESENT); do
 	  tofu -chdir=$(ROOTS)/$$r init -backend=false -input=false >/dev/null
 	  tofu -chdir=$(ROOTS)/$$r validate
 	done
@@ -59,8 +62,24 @@ addons: ## Its CNI, MetalLB and Ceph, the checks, credentials/<cluster>.kubeconf
 	umask 077
 	tofu -chdir=$(ROOTS)/addons output -raw kubeconfig > credentials/$(CLUSTER).kubeconfig
 
-all: ## host, cluster, addons
-	@for t in host cluster addons; do $(MAKE) $$t; done
+platform: ## Ingress, certificates, Argo CD, metrics, logs, Grafana; credentials/<cluster>-ca.crt; ends with both pages fetched through the host's port
+	tofu -chdir=$(ROOTS)/platform init -input=false
+	tofu -chdir=$(ROOTS)/platform apply $(TF_ARGS)
+	kubectl="kubectl --kubeconfig credentials/$(CLUSTER).kubeconfig"
+	$$kubectl -n cert-manager wait certificate/internal-ca --for=condition=Ready --timeout=300s
+	$$kubectl -n traefik-internal wait certificate/wildcard --for=condition=Ready --timeout=300s
+	$$kubectl -n cert-manager get secret internal-ca -o 'jsonpath={.data.tls\.crt}' | base64 -d > credentials/$(CLUSTER)-ca.crt
+	out() { tofu -chdir=$(ROOTS)/platform output -raw $$1; }
+	port=$$(out port)
+	for host in argocd.$$(out domain) grafana.$$(out domain); do
+	  curl -sSL --fail --retry 30 --retry-delay 5 --retry-all-errors --noproxy '*' --cacert credentials/$(CLUSTER)-ca.crt \
+	    --resolve "$$host:$$port:$$(out host_address)" -o /dev/null "https://$$host:$$port/"
+	  echo "== https://$$host:$$port answers on $$(out host_address)"
+	done
+	echo "== the CA to import is credentials/$(CLUSTER)-ca.crt"
+
+all: ## host, cluster, addons and, where there is one, platform
+	@for t in host cluster addons $(filter platform,$(PRESENT)); do $(MAKE) $$t; done
 
 # What is destroyed is named on the command line: no default, nothing from the environment.
 destroy-cluster: ## One workload cluster and its data, nothing else; CLUSTER=<name> CONFIRM=<name>
@@ -70,11 +89,11 @@ destroy-cluster: ## One workload cluster and its data, nothing else; CLUSTER=<na
 	if [ "$(CONFIRM)" != "$(CLUSTER)" ]; then
 	  echo "ERROR: this removes $(CLUSTER) and its data: make destroy-cluster CLUSTER=$(CLUSTER) CONFIRM=$(CLUSTER)" >&2; exit 1
 	fi
-	for r in addons cluster; do
+	for r in $(filter platform,$(PRESENT)) addons cluster; do
 	  tofu -chdir=$(ROOTS)/$$r init -input=false >/dev/null
 	  if [ -n "$$(tofu -chdir=$(ROOTS)/$$r state list 2>/dev/null)" ]; then tofu -chdir=$(ROOTS)/$$r destroy $(TF_ARGS); fi
 	done
-	rm -f credentials/$(CLUSTER).kubeconfig
+	rm -f credentials/$(CLUSTER).kubeconfig credentials/$(CLUSTER)-ca.crt
 
 destroy: ## The last workload cluster, mgmt-1 and all else of the above; CLUSTER=<name> CONFIRM=<k8s_lab_project_name>
 	@if [ "$(origin CLUSTER)" != "command line" ] || [ ! -d "$(ROOTS)" ]; then

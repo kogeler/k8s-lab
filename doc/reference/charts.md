@@ -440,7 +440,7 @@ have: block volumes (StorageClass ceph-block, the default) and S3 buckets
 (ceph-bucket), three copies on three nodes; and Gate C as `helm test`.
 Installed after charts/rook-operator.
 
-Version `3.0.0`, appVersion `v1.21.5`. Dependency `rook-ceph-cluster` `v1.21.5` from https://charts.rook.io/release. Dependency `ceph-csi-drivers` `1.1.1` from https://ceph.github.io/ceph-csi-operator. `values.schema.json` validates the values (`additionalProperties: false`).
+Version `3.0.1`, appVersion `v1.21.5`. Dependency `rook-ceph-cluster` `v1.21.5` from https://charts.rook.io/release. Dependency `ceph-csi-drivers` `1.1.1` from https://ceph.github.io/ceph-csi-operator. `values.schema.json` validates the values (`additionalProperties: false`).
 
 ```yaml
 rook-ceph-cluster:
@@ -459,6 +459,11 @@ rook-ceph-cluster:
         csi:
           # The newer key type needs a kernel >= 7.0; the node image has 6.8.
           keyType: aes
+    cephConfig:
+      global:
+        # Every node asks a time server of its own accord, and an answer over a busy line is off by some hundredths of a second: at
+        # Ceph's 0.05 that is a warning, and the gate then stops every upgrade. Monitors count in leases of 5 seconds.
+        mon_clock_drift_allowed: "0.25"
     mon: {count: 3, allowMultiplePerNode: false}
     mgr: {count: 2, allowMultiplePerNode: false}
     # The nodes come and go with every upgrade: storage nodes are recognized by

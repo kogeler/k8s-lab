@@ -1,0 +1,29 @@
+# Services for the LAN and the VPN: an Ingress with `ingressClassName: internal` and a name in the zone.
+ingressClass:
+  name: internal
+  isDefaultClass: false
+providers:
+  kubernetesIngress:
+    ingressClass: internal
+  # Its own namespace only, as in helm-values-traefik-external.yaml.
+  kubernetesCRD:
+    ingressClass: internal
+    namespaces: [traefik-internal]
+
+# HTTPS only.
+ports:
+  web:
+    enabled: false
+
+# On the cluster's internal network and nowhere else: IPv4, no NodePorts. With IPv6 it would get a public address.
+service:
+  spec:
+    type: LoadBalancer
+    ipFamilyPolicy: SingleStack
+    ipFamilies: [IPv4]
+    allocateLoadBalancerNodePorts: false
+
+tlsStore:
+  default:
+    defaultCertificate:
+      secretName: wildcard

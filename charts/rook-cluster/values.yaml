@@ -14,6 +14,11 @@ rook-ceph-cluster:
         csi:
           # The newer key type needs a kernel >= 7.0; the node image has 6.8.
           keyType: aes
+    cephConfig:
+      global:
+        # Every node asks a time server of its own accord, and an answer over a busy line is off by some hundredths of a second: at
+        # Ceph's 0.05 that is a warning, and the gate then stops every upgrade. Monitors count in leases of 5 seconds.
+        mon_clock_drift_allowed: "0.25"
     mon: {count: 3, allowMultiplePerNode: false}
     mgr: {count: 2, allowMultiplePerNode: false}
     # The nodes come and go with every upgrade: storage nodes are recognized by

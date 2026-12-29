@@ -1,0 +1,6 @@
+objects:
+  one:
+    apiVersion: v1
+    kind: ConfigMap
+    metadata: {name: one}
+    data: {key: value}

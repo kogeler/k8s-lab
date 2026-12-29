@@ -51,8 +51,8 @@ with a decision record if it changes the architecture.
   LXC instance is not wanted.
 - **Labels and taints of worker groups**, and the version upgrade of one group at
   a time.
-- **Add-ons**: an ingress controller, cert-manager issuers for workloads, an
-  observability stack — each its own chart.
+- **The platform of `examples/example-a`**: alert rules, dashboards, backups of Grafana's database. It stays an
+  example: the modules install no ingress controller and no observability stack.
 - **Virtual machines and Ceph in CI**: the hosted runners have neither the memory
   nor the disks.
 - **Routed networks**: Pod IPv6 routed to the host instead of outgoing NAT

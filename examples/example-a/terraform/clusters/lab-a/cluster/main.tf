@@ -26,6 +26,12 @@ variable "cluster" {
   type        = any
 }
 
+variable "ingress_proxy" {
+  description = "Ports of the host that lead into the cluster: input `ingress_proxy` of the module; null for none."
+  type        = any
+  default     = null
+}
+
 variable "credentials_dir" {
   description = "Where the playbook left mgmt.kubeconfig and handoff.json."
   type        = string
@@ -52,4 +58,6 @@ module "workload_cluster" {
   management = merge(local.handoff, { mgmt_kubeconfig_path = "${var.credentials_dir}/mgmt.kubeconfig" })
   backup_dir = "${var.credentials_dir}/backup"
   cluster    = var.cluster
+
+  ingress_proxy = var.ingress_proxy
 }

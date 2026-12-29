@@ -2,7 +2,7 @@
 
 OpenTofu encrypts the state and saved plans of a workload cluster's roots; Terraform cannot. The add-on
 root's state holds the cluster's admin kubeconfig. [`examples/example-a`](../../examples/example-a/README.md#the-state)
-is encrypted from its first apply: `encryption.tofu` in both roots, with a passphrase from the environment,
+is encrypted from its first apply: `encryption.tofu` in every root, with a passphrase from the environment,
 `TF_VAR_state_passphrase`.
 
 ## When to use

@@ -279,6 +279,22 @@ run "host_ports_into_the_cluster" {
   }
 }
 
+run "host_ports_listen_on_every_ipv4_address_by_default" {
+  command = plan
+  override_resource {
+    target          = helm_release.capi_cluster_class
+    override_during = plan
+    values          = { metadata = { revision = 1, app_version = "", chart = "", first_deployed = 0, last_deployed = 0, name = "", namespace = "", notes = "", values = "", version = "" } }
+  }
+  variables {
+    ingress_proxy = { target_address = "10.77.0.200", ports = { https = 10443 } }
+  }
+  assert {
+    condition     = yamldecode(helm_release.capi_workload_cluster.values[0]).ingressProxy.listenAddress == "0.0.0.0"
+    error_message = "without listen_address a host port listens on 0.0.0.0"
+  }
+}
+
 run "refuses_a_host_port_out_of_range" {
   command = plan
   variables {

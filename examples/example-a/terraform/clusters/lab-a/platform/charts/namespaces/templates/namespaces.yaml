@@ -1,0 +1,59 @@
+{{- $root := . }}
+{{- range $ns, $policies := .Values.namespaces }}
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: {{ $ns }}
+---
+# Nothing in, nothing out but DNS: a Pod without a policy of its own below has no network.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default
+  namespace: {{ $ns }}
+spec:
+  podSelector: {}
+  policyTypes: [Ingress, Egress]
+  egress:
+    - ports: [{port: 53, protocol: UDP}, {port: 53, protocol: TCP}]
+{{- range $name, $p := $policies }}
+{{- range $key, $_ := $p }}
+{{- if not (has $key (list "pods" "from" "to" "metrics" "api" "internet")) }}{{ fail (printf "%s/%s: unknown key %s" $ns $name $key) }}{{ end }}
+{{- end }}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ $name }}
+  namespace: {{ $ns }}
+spec:
+  podSelector:
+    matchLabels: {{- toYaml $p.pods | nindent 6 }}
+  policyTypes: [Ingress, Egress]
+  {{- $from := $p.from | default list }}
+  {{- with $p.metrics }}
+  {{- $from = append $from (merge (dict "ports" .) $root.Values.vmagent) }}
+  {{- end }}
+  {{- with $from }}
+  ingress:
+    {{- include "namespaces.rules" (dict "key" "from" "peers" .) | nindent 4 }}
+  {{- end }}
+  {{- if or $p.to $p.api $p.internet }}
+  egress:
+    {{- with $p.to }}
+    {{- include "namespaces.rules" (dict "key" "to" "peers" .) | nindent 4 }}
+    {{- end }}
+    {{- if $p.api }}
+    # By port: the API server's address is a node's.
+    - ports: [{port: 6443, protocol: TCP}]
+    {{- end }}
+    {{- if $p.internet }}
+    - to:
+        - ipBlock: {cidr: 0.0.0.0/0, except: {{ toJson $root.Values.private.v4 }}}
+        - ipBlock: {cidr: "::/0", except: {{ toJson $root.Values.private.v6 }}}
+      ports: [{port: 22, protocol: TCP}, {port: 443, protocol: TCP}]
+    {{- end }}
+  {{- end }}
+{{- end }}
+{{- end }}

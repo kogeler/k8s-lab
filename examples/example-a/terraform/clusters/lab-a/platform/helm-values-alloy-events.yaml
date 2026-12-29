@@ -1,0 +1,80 @@
+fullnameOverride: alloy-events
+crds:
+  create: false
+
+controller:
+  type: deployment
+  replicas: 1
+  podAnnotations:
+    prometheus.io/scrape: "true"
+    prometheus.io/port: "12345"
+  volumes:
+    extra:
+      - name: data
+        emptyDir: {}
+
+alloy:
+  enableReporting: false
+  storagePath: /var/lib/alloy
+  mounts:
+    extra:
+      - name: data
+        mountPath: /var/lib/alloy
+  securityContext:
+    runAsNonRoot: true
+    runAsUser: 473
+    runAsGroup: 473
+    allowPrivilegeEscalation: false
+    readOnlyRootFilesystem: true
+    capabilities:
+      drop: [ALL]
+    seccompProfile:
+      type: RuntimeDefault
+  resources:
+    requests:
+      cpu: 10m
+      memory: 96Mi
+    limits:
+      memory: 256Mi
+  configMap:
+    content: |
+      logging {
+        level  = "warn"
+        format = "logfmt"
+      }
+
+      // After a restart it reads again what the API server still has, an hour; Loki keeps an identical line once.
+      loki.source.kubernetes_events "events" {
+        job_name   = "kubernetes-events"
+        log_format = "json"
+        forward_to = [loki.write.loki.receiver]
+      }
+
+      loki.write "loki" {
+        endpoint {
+          url = "http://loki.loki.svc:3100/loki/api/v1/push"
+          max_backoff_retries = 0
+        }
+      }
+
+global:
+  podSecurityContext:
+    fsGroup: 473
+
+rbac:
+  rules:
+    - apiGroups: [""]
+      resources: [events]
+      verbs: [get, list, watch]
+  # The chart needs an entry here as well.
+  clusterRules:
+    - nonResourceURLs: [/metrics]
+      verbs: [get]
+
+configReloader:
+  resources:
+    requests:
+      cpu: 5m
+      memory: 16Mi
+    limits:
+      memory: 64Mi

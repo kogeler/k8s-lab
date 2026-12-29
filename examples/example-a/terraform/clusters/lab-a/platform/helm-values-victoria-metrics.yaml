@@ -1,0 +1,87 @@
+# Every value is on two of three vmstorage: with one away answers stay complete and writes keep two copies.
+vmstorage:
+  fullnameOverride: vmstorage
+  replicaCount: 3
+  persistentVolume:
+    storageClassName: ceph-block
+  # One may be away at a time, and they are never on one node.
+  podDisruptionBudget:
+    enabled: true
+    maxUnavailable: 1
+  topologySpreadConstraints:
+    - maxSkew: 1
+      topologyKey: kubernetes.io/hostname
+      whenUnsatisfiable: DoNotSchedule
+      labelSelector:
+        matchLabels:
+          app: vmstorage
+  extraArgs:
+    # The scrape interval of vmagent: the two copies count once.
+    dedup.minScrapeInterval: 20s
+    memory.allowedPercent: 50
+  podAnnotations:
+    prometheus.io/scrape: "true"
+    prometheus.io/port: "8482"
+  podSecurityContext: &pod-security
+    enabled: true
+    runAsNonRoot: true
+    runAsUser: 65534
+    runAsGroup: 65534
+    fsGroup: 65534
+    fsGroupChangePolicy: OnRootMismatch
+    seccompProfile:
+      type: RuntimeDefault
+  securityContext: &container-security
+    enabled: true
+    allowPrivilegeEscalation: false
+    readOnlyRootFilesystem: true
+    capabilities:
+      drop: [ALL]
+  resources:
+    requests:
+      cpu: 100m
+      memory: 384Mi
+    limits:
+      memory: 1Gi
+
+vminsert:
+  fullnameOverride: vminsert
+  replicaCount: 1
+  extraArgs:
+    replicationFactor: 2
+  podAnnotations:
+    prometheus.io/scrape: "true"
+    prometheus.io/port: "8480"
+  podSecurityContext: *pod-security
+  securityContext: *container-security
+  resources:
+    requests:
+      cpu: 50m
+      memory: 128Mi
+    limits:
+      memory: 512Mi
+
+vmselect:
+  fullnameOverride: vmselect
+  replicaCount: 1
+  extraArgs:
+    # An answer with one vmstorage away is complete.
+    replicationFactor: 2
+    dedup.minScrapeInterval: 20s
+    # Heavy queries wait or are refused, instead of taking the memory of all others.
+    search.maxConcurrentRequests: 8
+    search.maxMemoryPerQuery: 128MiB
+  podAnnotations:
+    prometheus.io/scrape: "true"
+    prometheus.io/port: "8481"
+  podSecurityContext: *pod-security
+  securityContext: *container-security
+  resources:
+    requests:
+      cpu: 50m
+      memory: 128Mi
+    limits:
+      memory: 768Mi
+
+vmauth:
+  enabled: false

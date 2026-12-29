@@ -1,0 +1,156 @@
+fullnameOverride: vmagent
+
+# One, on a volume that keeps what cannot be written for now. While it moves to another node nothing is scraped.
+mode: deployment
+replicaCount: 1
+deployment:
+  spec:
+    strategy:
+      type: Recreate
+persistentVolume:
+  enabled: true
+  storageClassName: ceph-block
+
+remoteWrite:
+  - url: http://vminsert.victoria-metrics.svc:8480/insert/0/prometheus/
+extraArgs:
+  # Below the size of its volume.
+  remoteWrite.maxDiskUsagePerURL: 4GiB
+
+podAnnotations:
+  prometheus.io/scrape: "true"
+  prometheus.io/port: "8429"
+podSecurityContext:
+  enabled: true
+  runAsNonRoot: true
+  runAsUser: 65534
+  runAsGroup: 65534
+  fsGroup: 65534
+  fsGroupChangePolicy: OnRootMismatch
+  seccompProfile:
+    type: RuntimeDefault
+securityContext:
+  enabled: true
+  allowPrivilegeEscalation: false
+  readOnlyRootFilesystem: true
+  capabilities:
+    drop: [ALL]
+resources:
+  requests:
+    cpu: 100m
+    memory: 192Mi
+  limits:
+    memory: 512Mi
+
+config:
+  global:
+    # Also `dedup.minScrapeInterval` in helm-values-victoria-metrics.yaml.
+    scrape_interval: 20s
+  scrape_configs:
+    # Every Pod with `prometheus.io/scrape: "true"` and `prometheus.io/port`; the port has to be one the container names.
+    # Rook marks Ceph's Pods this way: its health and fill level come from the manager. A full Ceph stops every volume.
+    - job_name: pods
+      kubernetes_sd_configs:
+        - role: pod
+      relabel_configs:
+        - action: keep
+          source_labels: [__meta_kubernetes_pod_annotation_prometheus_io_scrape]
+          regex: "true"
+        - action: drop
+          source_labels: [__meta_kubernetes_pod_phase]
+          regex: Pending|Succeeded|Failed
+        - action: keep_if_equal
+          source_labels: [__meta_kubernetes_pod_annotation_prometheus_io_port, __meta_kubernetes_pod_container_port_number]
+        - source_labels: [__meta_kubernetes_pod_annotation_prometheus_io_scheme]
+          regex: (https?)
+          target_label: __scheme__
+        - source_labels: [__meta_kubernetes_pod_annotation_prometheus_io_path]
+          regex: (.+)
+          target_label: __metrics_path__
+        - source_labels: [__meta_kubernetes_namespace]
+          target_label: namespace
+        - source_labels: [__meta_kubernetes_pod_name]
+          target_label: pod
+        - source_labels: [__meta_kubernetes_pod_container_name]
+          target_label: container
+        - source_labels: [__meta_kubernetes_pod_node_name]
+          target_label: node
+        - source_labels: [__meta_kubernetes_pod_label_app_kubernetes_io_name]
+          target_label: app
+
+    - job_name: apiserver
+      scheme: https
+      kubernetes_sd_configs:
+        - role: endpointslices
+          namespaces:
+            names: [default]
+      bearer_token_file: /var/run/secrets/kubernetes.io/serviceaccount/token
+      tls_config:
+        ca_file: /var/run/secrets/kubernetes.io/serviceaccount/ca.crt
+        server_name: kubernetes.default.svc
+      relabel_configs:
+        - action: keep
+          source_labels: [__meta_kubernetes_service_name, __meta_kubernetes_endpointslice_port_name]
+          regex: kubernetes;https
+      # The buckets of its histograms are two thirds of all series of the cluster, more than a month of them the volumes would hold.
+      # Sums and counts stay: rates and averages, no percentiles.
+      metric_relabel_configs: &no-buckets
+        - action: drop
+          source_labels: [__name__]
+          regex: .+_bucket
+
+    # A kubelet's certificate is signed by itself: it cannot be verified. The token vmagent shows it reads metrics and lists objects,
+    # no more. The way round through the API server would need `nodes/proxy`, which is a shell in every Pod.
+    - job_name: kubelet
+      scheme: https
+      kubernetes_sd_configs: &nodes
+        - role: node
+      bearer_token_file: /var/run/secrets/kubernetes.io/serviceaccount/token
+      tls_config: &kubelet-tls
+        insecure_skip_verify: true
+      relabel_configs: &node-label
+        - source_labels: [__meta_kubernetes_node_name]
+          target_label: node
+      metric_relabel_configs: *no-buckets
+    - job_name: cadvisor
+      scheme: https
+      metrics_path: /metrics/cadvisor
+      kubernetes_sd_configs: *nodes
+      bearer_token_file: /var/run/secrets/kubernetes.io/serviceaccount/token
+      tls_config: *kubelet-tls
+      relabel_configs: *node-label
+      metric_relabel_configs:
+        # Of no use to anybody, a third of what it says.
+        - action: drop
+          source_labels: [__name__]
+          regex: container_(memory_failures_total|blkio_device_usage_total|health_state|spec_.+|tasks_state|network_.+_(errors|packets_dropped)_total)
+
+    - job_name: node-exporter
+      kubernetes_sd_configs:
+        - role: pod
+          namespaces:
+            names: [exporters]
+      relabel_configs:
+        - action: keep
+          source_labels: [__meta_kubernetes_pod_container_name]
+          regex: node-exporter
+        - source_labels: [__meta_kubernetes_pod_node_name]
+          target_label: node
+
+    - job_name: kube-state-metrics
+      static_configs:
+        - targets: [kube-state-metrics.exporters.svc:8080]
+
+    - job_name: coredns
+      kubernetes_sd_configs:
+        - role: pod
+          namespaces:
+            names: [kube-system]
+      relabel_configs:
+        - action: keep
+          source_labels: [__meta_kubernetes_pod_label_k8s_app, __meta_kubernetes_pod_container_port_name]
+          regex: kube-dns;metrics
+        - source_labels: [__meta_kubernetes_pod_name]
+          target_label: pod
+        - source_labels: [__meta_kubernetes_pod_node_name]
+          target_label: node

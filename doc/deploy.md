@@ -19,13 +19,15 @@ provides the roles, charts and modules it uses, pinned to a release.
 - An LVM volume group. Role `lxd` makes one thin pool in it for the root disks of all nodes
   (`lxd_pool`); the group and its physical volumes stay yours, the role creates and extends neither. etcd of
   every cluster is on the pool, so SSDs are better; on hard disks set `media: hdd` and expect slower
-  control planes; if etcd cannot keep up, `slow_disk_tuning: true` ([host-and-lxd.md](runbooks/host-and-lxd.md#the-node-pool)); a pool on two disks is a mirror with `type: raid1`.
-  `max_size_gib` must be free on each device the pool names (for a mirror on both), though the pool
+  control planes; if etcd cannot keep up, `slow_disk_tuning: true` ([host-and-lxd.md](runbooks/host-and-lxd.md#the-node-pool)); a pool on two disks is a mirror with `type: raid1`, on four a
+  `raid10`, faster and as safe.
+  `max_size_gib` must be free on each device the pool names (for a mirror on both, for a `raid10` of four half of it on each), though the pool
   starts smaller: it holds the sum of all node disks
   ([how to count](runbooks/workload-clusters.md#disks)).
 - For Ceph: three or more logical volumes or disks, one per storage node, each on a disk of its
   own. A linear volume pinned to its SSD, not a mirror: Ceph makes the copies (`lvcreate --size 500G
-  --name ceph-a <vg> /dev/disk/by-id/<ssd>`). It may be in the same volume group, on other disks than the node pool ([ceph.md](runbooks/ceph.md)).
+  --name ceph-a <vg> /dev/disk/by-id/<ssd>`). It may be in the same volume group, on other disks than the node pool or on SSDs next to
+  it: then the two share their speed, and one failed disk is a copy lost in both ([ceph.md](runbooks/ceph.md)).
 - An uplink interface to the external network, other than the interface of
   the default route: it becomes a port of the bridge `br-ext6` and loses its
   own addresses. Role `lxd` enables systemd-networkd and hands it the uplink:
@@ -115,20 +117,21 @@ chart repositories: `docs.tigera.io`, `metallb.github.io`, `helm.cilium.io`,
 ## The consumer repository
 
 [`examples/example-a`](../examples/example-a/README.md) is one, complete: `mgmt-1` in containers, a
-workload cluster of virtual machines with Calico and Ceph; one volume group on six disks, two for the
-node pool and four for Ceph. Copy the directory and
+workload cluster of virtual machines with Calico and Ceph, and on it ingress, certificates, Argo CD, metrics, logs and
+Grafana; one volume group on four SSDs, which the node pool and Ceph share. Copy the directory and
 follow its README: which values are the host's, and which lines take the roles, charts and modules
 from a release of this repository instead of the checkout the example is in.
 
 ```text
 example-a/
-├── Makefile                     deps, check, host, cluster, addons, destroy
+├── Makefile                     deps, check, host, cluster, addons, platform, destroy
 ├── ansible/ansible.cfg          roles_path = <checkout>/ansible/roles
 ├── ansible/collections/requirements.yml
 ├── ansible/inventory/hosts.yml  the host, in a group the playbook targets
 ├── ansible/inventory/group_vars/all.yml   every k8s_lab_* variable and the required role inputs
 ├── ansible/playbooks/management.yml       derived from tests/playbooks/management.yml
 ├── terraform/clusters/<name>/{cluster,addons}/   two Terraform roots per workload cluster
+├── terraform/clusters/<name>/platform/   optional: what services on it need
 └── credentials/                 kubeconfigs, handoff.json, etcd snapshots; not in Git
 ```
 
@@ -245,7 +248,8 @@ Without external IPv6 for its clients, a cluster can be reached through ports of
 the host: `ingress_proxy` in the cluster root (listen address, ports, an internal
 target address) and `metallb.pool.internalRangeV4` in the add-on root, for a
 Service that asks for that address
-([workload-clusters.md](runbooks/workload-clusters.md#host-ports-into-a-cluster)).
+([workload-clusters.md](runbooks/workload-clusters.md#host-ports-into-a-cluster)). The example opens its
+internal services that way ([README](../examples/example-a/README.md#internal-and-public-services)).
 
 The add-on apply returns when the cluster has converged and every gate has
 passed. Its kubeconfig:

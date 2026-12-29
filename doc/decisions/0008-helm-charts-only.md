@@ -1,6 +1,6 @@
-# 0008. Helm charts carry every Kubernetes object the repository creates
+# 0008. Helm charts carry Kubernetes objects by default
 
-Status: Accepted, 2026-11-16
+Status: Accepted, 2026-11-16; manifests where they are justified, 2026-12-29
 
 ## Context
 
@@ -11,7 +11,7 @@ ship as Helm charts already, and both owners (Ansible and Terraform) can drive H
 
 ## Decision
 
-- Every Kubernetes object this repository creates comes from a chart under
+- Kubernetes objects come from Helm charts by default, this repository's own from
   [`charts/`](../../charts/): the ClusterClass and its templates, the Cluster and its API
   hook, the CNI, MetalLB, Rook, their configuration, the gates and the health check. Ansible installs them with
   `kubernetes.core.helm` (`mgmt-1`), Terraform with `helm_release` (workload clusters).
@@ -23,8 +23,10 @@ ship as Helm charts already, and both owners (Ansible and Terraform) can drive H
   ([charts.md](../reference/charts.md)).
 - Reads are allowed anywhere: `k8s_info`, `kubectl wait`, Terraform data sources, and
   server-side dry runs that store nothing (the MetalLB webhook probe).
-- Two exceptions: the providers (Cluster API, CAPN, cert-manager), which `clusterctl`
-  installs, upgrades and moves; and the CAPN identity Secrets and their Namespaces, which
+- A manifest is used where a chart does not serve the purpose, with the reason next to it. Today: the CRDs of Traefik in
+  `examples/example-a` (`kubernetes_manifest`), since Helm installs what is in a chart's `crds/` once and never upgrades it;
+  the providers (Cluster API, CAPN, cert-manager), which `clusterctl`
+  installs, upgrades and moves; the CAPN identity Secrets and their Namespaces, which
   `capn_identity` writes. A Secret carries the client key, which must not land in a Helm
   release record, and every chart that creates a cluster needs it first. The Secret is
   applied server-side and carries the move label, so the pivot takes it along; the
