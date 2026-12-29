@@ -39,7 +39,6 @@ with a decision record if it changes the architecture.
   supported there yet.
 - **vagrant-libvirt** has had no release since 0.12.2 (2023); the harness
   depends on it.
-- **OpenTofu** as a second Terraform implementation in CI.
 - **Dependency updates** stay manual (no Renovate): verify each pin upstream.
 
 ## Features

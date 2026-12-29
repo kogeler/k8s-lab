@@ -34,7 +34,7 @@
 
 - name: "Verify | upgrade | workload | no change in a second plan"
   ansible.builtin.command:
-    argv: "{{ ['terraform', '-chdir=' ~ _roots ~ '/' ~ item, 'plan', '-detailed-exitcode'] + _c.args[item] }}"
+    argv: "{{ [_terraform, '-chdir=' ~ _roots ~ '/' ~ item, 'plan', '-detailed-exitcode'] + _c.args[item] }}"
   environment: "{{ _c.env }}"
   changed_when: false
   loop: [cluster, addons]

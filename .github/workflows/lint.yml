@@ -51,6 +51,12 @@ jobs:
           terraform_version: ${{ steps.tools.outputs.terraform }}
           terraform_wrapper: false
 
+      - name: Install OpenTofu
+        uses: opentofu/setup-opentofu@a1320f892987e89d278cc92dc5adc984fb93aca4  # v2.0.2
+        with:
+          tofu_version: ${{ steps.tools.outputs.opentofu }}
+          tofu_wrapper: false
+
       - name: Install tflint, terraform-docs, kubeconform, actionlint, shellcheck
         env:
           TFLINT_VERSION: ${{ steps.tools.outputs.tflint }}

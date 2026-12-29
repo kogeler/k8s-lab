@@ -11,6 +11,21 @@ copy of the section here (no rewriting, no expansion).
 
 ---
 
+## [3.2.0] — 2026-12-29
+
+### Added
+
+- **OpenTofu next to Terraform.** The modules run with both: `make check` tests them with each, and suite
+  `workload-lxc` creates, checks and destroys its cluster with OpenTofu and an encrypted state.
+  `TERRAFORM=tofu` chooses it for the other targets of the harness.
+- **A runbook for the [encrypted state](doc/runbooks/state-encryption.md)**: a passphrase from a secret manager
+  such as SOPS, encrypting a state that exists, another passphrase, the way back to Terraform.
+
+### Changed
+
+- **`examples/example-a` is deployed with OpenTofu**, its state and saved plans encrypted with a passphrase from
+  `TF_VAR_state_passphrase`. Its lock files are OpenTofu's.
+
 ## [3.1.0] — 2026-12-28
 
 ### Added

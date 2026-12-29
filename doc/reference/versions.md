@@ -35,6 +35,7 @@ Every version the project pins, read from the file that pins it. Binaries the ho
 | uv (runner) | `0.13.8` | `.tool-versions` |
 | helm (runner) | `4.3.2` | `.tool-versions` |
 | terraform (runner) | `1.17.2` | `.tool-versions` |
+| opentofu (runner) | `1.13.14` | `.tool-versions` |
 | tflint (runner) | `0.66.0` | `.tool-versions` |
 | terraform-docs (runner) | `0.25.1` | `.tool-versions` |
 | kubectl (runner) | `1.37.2` | `.tool-versions` |
@@ -64,3 +65,4 @@ Every version the project pins, read from the file that pins it. Binaries the ho
 | action `azure/setup-helm` | `v5.1.0 (2f5e7bc67f1f)` | `.github/workflows/` |
 | action `azure/setup-kubectl` | `v5.2.0 (bda439f5f36b)` | `.github/workflows/` |
 | action `hashicorp/setup-terraform` | `v4.0.1 (dfe3c3f87815)` | `.github/workflows/` |
+| action `opentofu/setup-opentofu` | `v2.0.2 (a1320f892987)` | `.github/workflows/` |

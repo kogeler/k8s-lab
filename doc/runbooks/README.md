@@ -20,7 +20,8 @@ names any step that was not exercised.
 Commands marked *host* run as root on the host; `lxc`, `snap` and the
 binaries under `k8s_lab_opt_root` (`/opt/capi-lab/bin`) live there. Every other
 command runs on the runner, where the playbook and Terraform run; `jq` is a
-runner tool. Other names in the commands — `/opt/capi-lab`, the network
+runner tool. With OpenTofu, as in the example, `terraform` in a command is `tofu`, with the passphrase
+of the [encrypted state](state-encryption.md) in the environment. Other names in the commands — `/opt/capi-lab`, the network
 `capi-int` (and one per workload cluster), the pool `capi-fast`, the bridge `br-ext6`, the Secret
 `incus-identity` — are the reference values: substitute your deployment's.
 
@@ -42,6 +43,7 @@ runner tool. Other names in the commands — `/opt/capi-lab`, the network
 | CAPN identity rotation, a new namespace | [capn-identity.md](capn-identity.md) | role `capn_identity` |
 | Lost or expired kubeconfig | [kubeconfig.md](kubeconfig.md) | playbook / Terraform |
 | Add or remove a workload cluster | [workload-clusters.md](workload-clusters.md) | a new pair of roots |
+| Encrypt the state, change its passphrase | [state-encryption.md](state-encryption.md) | OpenTofu root |
 | Teardown | [teardown.md](teardown.md) | Terraform; manual for the rest |
 | Backup and disaster recovery | [backup-restore.md](backup-restore.md) | manual |
 | Certificate expiry | [certificates.md](certificates.md) | automatic + re-export |

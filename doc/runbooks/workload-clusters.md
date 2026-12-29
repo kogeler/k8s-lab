@@ -76,8 +76,8 @@ space ([host-and-lxd.md](host-and-lxd.md#the-node-pool)) and run `make host`.
 
    ```bash
    mkdir -p terraform/clusters/lab-two/{cluster,addons}
-   cp terraform/clusters/lab-a/cluster/{main.tf,terraform.tfvars} terraform/clusters/lab-two/cluster/
-   cp terraform/clusters/lab-a/addons/{main.tf,terraform.tfvars} terraform/clusters/lab-two/addons/
+   cp terraform/clusters/lab-a/cluster/{main.tf,encryption.tofu,terraform.tfvars} terraform/clusters/lab-two/cluster/
+   cp terraform/clusters/lab-a/addons/{main.tf,encryption.tofu,terraform.tfvars} terraform/clusters/lab-two/addons/
    ```
 
    With a state backend, give each root a key of its own.

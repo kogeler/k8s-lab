@@ -13,14 +13,14 @@
 
 - name: "Workload | destroy the add-on root | {{ _name }}"
   ansible.builtin.command:
-    argv: "{{ ['terraform', '-chdir=' ~ _roots ~ '/addons', 'destroy', '-auto-approve'] + _c.args.addons }}"
+    argv: "{{ [_terraform, '-chdir=' ~ _roots ~ '/addons', 'destroy', '-auto-approve'] + _c.args.addons }}"
   environment: "{{ _c.env }}"
   changed_when: true
   delegate_to: localhost
 
 - name: "Workload | destroy the cluster root | {{ _name }}"
   ansible.builtin.command:
-    argv: "{{ ['terraform', '-chdir=' ~ _roots ~ '/cluster', 'destroy', '-auto-approve'] + _c.args.cluster }}"
+    argv: "{{ [_terraform, '-chdir=' ~ _roots ~ '/cluster', 'destroy', '-auto-approve'] + _c.args.cluster }}"
   environment: "{{ _c.env }}"
   changed_when: true
   delegate_to: localhost
@@ -64,8 +64,8 @@
   ansible.builtin.shell:
     cmd: |
       set -eu
-      terraform -chdir={{ _roots }}/{{ item }} workspace select -no-color default
-      terraform -chdir={{ _roots }}/{{ item }} workspace delete -no-color {{ _name }}
+      {{ _terraform }} -chdir={{ _roots }}/{{ item }} workspace select -no-color default
+      {{ _terraform }} -chdir={{ _roots }}/{{ item }} workspace delete -no-color {{ _name }}
   changed_when: true
   loop: [cluster, addons]
   delegate_to: localhost

@@ -24,3 +24,4 @@ Why the repository is built the way it is: one record per decision, with its con
 | [0018](0018-ceph-on-host-disks.md) | Ceph through Rook on host disks of single-machine worker groups | Accepted, 2026-12-24 |
 | [0019](0019-one-network-per-cluster.md) | Every cluster has an internal network of its own | Accepted, 2026-12-25 |
 | [0020](0020-node-disks-in-one-thin-pool.md) | The nodes' root disks are volumes of one LVM thin pool | Accepted, 2026-12-25 |
+| [0021](0021-terraform-and-opentofu.md) | The modules run with Terraform and OpenTofu; the example uses OpenTofu | Accepted, 2026-12-29 |

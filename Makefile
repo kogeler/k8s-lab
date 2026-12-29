@@ -20,7 +20,6 @@ WORKLOAD_VALUES := $(WORKLOAD_DIR)/clusters/$(WORKLOAD)
 WORKLOAD_ROOTS  := $(WORKLOAD_DIR)/cluster $(WORKLOAD_DIR)/addons
 EXAMPLES        := $(notdir $(patsubst %/,%,$(wildcard $(REPO_ROOT)/examples/*/)))
 EXAMPLE_ROOTS   := $(patsubst %/main.tf,%,$(wildcard $(REPO_ROOT)/examples/*/terraform/clusters/*/*/main.tf))
-ALL_ROOTS       := $(WORKLOAD_ROOTS) $(EXAMPLE_ROOTS)
 
 ANSIBLE_COLLECTIONS_DIR := $(ANSIBLE_DIR)/collections
 export ANSIBLE_COLLECTIONS_PATH := $(ANSIBLE_COLLECTIONS_DIR)
@@ -33,7 +32,9 @@ ANSIBLE_LINT   ?= ansible-lint
 YAMLLINT       ?= yamllint
 MKDOCS         ?= mkdocs
 PYTHON         ?= python3
+# Which of the two the test clusters are made with: TERRAFORM=tofu is OpenTofu, with an encrypted state.
 TERRAFORM      ?= terraform
+TOFU           ?= tofu
 TFLINT         ?= tflint
 TERRAFORM_DOCS ?= terraform-docs
 HELM           ?= helm
@@ -41,6 +42,8 @@ KUBECONFORM    ?= kubeconform
 SHELLCHECK     ?= shellcheck
 ACTIONLINT     ?= actionlint
 UV             ?= uv
+
+include $(REPO_ROOT)/tests/fixtures/terraform/tofu.mk
 
 # VARS=alt-vars.yml: other names, addresses and ports, for test-substrate and test-bootstrap.
 VARS ?=
@@ -98,8 +101,8 @@ KUBECONFORM_CRD_SCHEMAS := https://raw.githubusercontent.com/datreeio/CRDs-catal
 # the catalog's CephCluster is older than the pinned Rook.
 KUBECONFORM_SKIP := LXCClusterTemplate,LXCMachineTemplate,CustomResourceDefinition,CephCluster
 
-.PHONY: check check-ansible check-terraform check-charts check-docs
-check: check-ansible check-terraform check-charts check-docs ## Every static and render-time check; needs `make deps` first; `make -j4 -O check` runs its parts at once
+.PHONY: check check-ansible check-terraform check-tofu check-charts check-docs
+check: check-ansible check-terraform check-tofu check-charts check-docs ## Every static and render-time check; needs `make deps` first; `make -j4 -O check` runs its parts at once
 
 check-ansible: ## Part of check: YAML, roles, playbooks, scenarios, examples
 	@echo "== yamllint"
@@ -114,21 +117,44 @@ check-ansible: ## Part of check: YAML, roles, playbooks, scenarios, examples
 	for e in $(EXAMPLES); do (cd examples/$$e/ansible && $(ANSIBLE_PLAY) --syntax-check playbooks/*.yml); done
 	$(PYTHON) scripts/check_examples.py
 
-check-terraform: ## Part of check: modules, the roots of the harness and the examples
+check-terraform: ## Part of check: modules and the roots of the harness, with Terraform
 	@echo "== terraform fmt / validate / tflint / test; module READMEs"
-	for d in $(TF_MODULES) $(ALL_ROOTS); do
+	for d in $(TF_MODULES) $(WORKLOAD_ROOTS); do
 	  export TF_DATA_DIR=$(CHECK_CACHE)/terraform/$$(echo $${d#$(REPO_ROOT)/} | tr / _)
-	  $(TERRAFORM) -chdir=$$d fmt -check -recursive
+	  terraform -chdir=$$d fmt -check -recursive
 	  # A root's committed lock is enforced; a module has none and resolves the newest providers.
 	  case $$d in */terraform/modules/*) lock=-upgrade ;; *) lock=-lockfile=readonly ;; esac
-	  $(TERRAFORM) -chdir=$$d init -backend=false -input=false $$lock >/dev/null
-	  $(TERRAFORM) -chdir=$$d validate
+	  terraform -chdir=$$d init -backend=false -input=false $$lock >/dev/null
+	  terraform -chdir=$$d validate
 	  $(TFLINT) --chdir=$$d --config=$(REPO_ROOT)/.tflint.hcl
-	  if [ -d $$d/tests ]; then $(TERRAFORM) -chdir=$$d test; fi
+	  if [ -d $$d/tests ]; then terraform -chdir=$$d test; fi
 	done
 	for d in $(TF_MODULES); do
 	  $(TERRAFORM_DOCS) markdown table --lockfile=false --output-file README.md --output-check $$d \
 	    || { echo "regenerate: $(TERRAFORM_DOCS) markdown table --lockfile=false --output-file README.md $$d" >&2; exit 1; }
+	done
+
+check-tofu: ## Part of check: the tests of the modules and the examples, with OpenTofu
+	@echo "== tofu fmt / validate / test"
+	# OpenTofu does not know `override_during`, which Terraform needs: the tests run in a copy without it.
+	copy=$(CHECK_CACHE)/tofu
+	rm -rf $$copy
+	mkdir -p $$copy
+	cp -r $(REPO_ROOT)/terraform $$copy/
+	ln -s $(REPO_ROOT)/charts $$copy/charts
+	find $$copy -name '*.tftest.hcl' -exec sed -i '/^ *override_during /d' {} +
+	for d in $(TF_MODULES:$(REPO_ROOT)/%=%); do
+	  export TF_DATA_DIR=$(CHECK_CACHE)/tofu-data/$$(echo $$d | tr / _)
+	  $(TOFU) -chdir=$$copy/$$d init -backend=false -input=false -upgrade >/dev/null
+	  $(TOFU) -chdir=$$copy/$$d validate
+	  $(TOFU) -chdir=$$copy/$$d test
+	done
+	for d in $(EXAMPLE_ROOTS); do
+	  export TF_DATA_DIR=$(CHECK_CACHE)/tofu-data/$$(echo $${d#$(REPO_ROOT)/} | tr / _)
+	  $(TOFU) -chdir=$$d fmt -check
+	  $(TOFU) -chdir=$$d init -backend=false -input=false -lockfile=readonly >/dev/null
+	  $(TOFU) -chdir=$$d validate
+	  $(TFLINT) --chdir=$$d --config=$(REPO_ROOT)/.tflint.hcl
 	done
 
 check-charts: ## Part of check: charts, their Python, the upgrade gate's decisions
@@ -276,7 +302,7 @@ example-down: ## Destroy what example-up deployed, workload cluster first; the t
 TF_WORKLOAD = $(TERRAFORM) -chdir=$$d
 
 .PHONY: deploy-workload
-deploy-workload: ## Terraform apply of the test cluster WORKLOAD=<name> (lab-default): the cluster root, then the add-on root
+deploy-workload: ## Apply the test cluster WORKLOAD=<name> (lab-default) [TERRAFORM=tofu]: the cluster root, then the add-on root
 	@test -f $(HANDOFF) \
 	  || { echo "ERROR: $(HANDOFF) missing; make mgmt-1 first (make test-management)" >&2; exit 1; }
 	test -d $(WORKLOAD_VALUES) || { echo "ERROR: no $(WORKLOAD_VALUES)" >&2; exit 1; }
@@ -287,7 +313,7 @@ deploy-workload: ## Terraform apply of the test cluster WORKLOAD=<name> (lab-def
 	done
 
 .PHONY: destroy-workload
-destroy-workload: ## Terraform destroy of WORKLOAD=<name> (add-on root only while its API answers), then its state
+destroy-workload: ## Destroy WORKLOAD=<name> [TERRAFORM as at its apply] (add-on root only while its API answers), then its state
 	@d=$(WORKLOAD_DIR)/addons
 	if [ -f $$d/terraform.tfstate.d/$(WORKLOAD)/terraform.tfstate ]; then
 	  $(TF_WORKLOAD) init -input=false >/dev/null

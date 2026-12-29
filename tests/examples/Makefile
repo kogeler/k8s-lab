@@ -21,6 +21,9 @@ export K8SLAB_VCPUS      ?= 24
 export K8SLAB_LXD_POOL_GB ?= 440
 export K8SLAB_CEPH_DISKS ?= 4
 
+# What the owner of a real host keeps in a secret manager. Not a secret here: a test cluster's state.
+export TF_VAR_state_passphrase ?= k8s-lab-tests-not-a-secret
+
 .PHONY: up down
 up:
 	$(MAKE) -C $(ROOT)/tests/vagrant/debian13 up

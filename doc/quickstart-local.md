@@ -16,7 +16,7 @@ On the runner (Linux, x86_64):
   `K8SLAB_LXD_POOL_GB` change that).
 - [uv](https://docs.astral.sh/uv/), and the binaries in
   [`.tool-versions`](../.tool-versions) on `PATH` (Terraform, Helm, kubectl;
-  tflint, terraform-docs, kubeconform, shellcheck and actionlint for
+  OpenTofu, tflint, terraform-docs, kubeconform, shellcheck and actionlint for
   `make check`), plus `curl`, `jq`, `git`, GNU `make`.
 
 On Debian or Ubuntu:

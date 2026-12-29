@@ -11,8 +11,8 @@ terraform {
     }
   }
 
-  # The state is a file in this directory. A repository several people or machines use
-  # keeps it elsewhere, encrypted; each root under a key of its own, e.g.
+  # The state is a file in this directory, encrypted (encryption.tofu). A repository several people
+  # or machines use keeps it elsewhere; each root under a key of its own, e.g.
   #   backend "s3" {
   #     bucket       = "<bucket>"
   #     key          = "lab-a/cluster.tfstate"
@@ -46,7 +46,7 @@ provider "helm" {
 module "workload_cluster" {
   # The repository this example is in. In a repository of its own, from Git at the tag of
   # vendor/k8s-lab:
-  #   source = "git::https://github.com/kogeler/k8s-lab.git//terraform/modules/workload_cluster?ref=v3.1.0"
+  #   source = "git::https://github.com/kogeler/k8s-lab.git//terraform/modules/workload_cluster?ref=v3.2.0"
   source = "../../../../../../terraform/modules/workload_cluster"
 
   management = merge(local.handoff, { mgmt_kubeconfig_path = "${var.credentials_dir}/mgmt.kubeconfig" })

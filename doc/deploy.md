@@ -101,7 +101,7 @@ the snap, run `make test-substrate-prepared` with the same release (the scenario
 ## The runner
 
 The machine that runs Ansible and Terraform: the binaries in
-[`.tool-versions`](../.tool-versions) (Terraform, Helm, kubectl), Ansible and
+[`.tool-versions`](../.tool-versions) (Terraform or OpenTofu, Helm, kubectl), Ansible and
 the Kubernetes Python client at the versions in [`uv.lock`](../uv.lock), and
 the collections at the versions in
 [`ansible/requirements.lock.yml`](../ansible/requirements.lock.yml)
@@ -194,8 +194,10 @@ on `mgmt-1`) and `addons/` (the CNI, MetalLB, Ceph and the checks, on the new cl
 
 - point each `source` at this repository's modules at a release tag
   (`git::https://github.com/kogeler/k8s-lab.git//terraform/modules/workload_cluster?ref=<tag>`);
-- decide on a state backend for each root: the add-on root's state holds the
-  cluster's admin kubeconfig;
+- decide on Terraform or OpenTofu and on a state backend for each root. The add-on root's state holds the
+  cluster's admin kubeconfig: OpenTofu encrypts it, as in the example, with a passphrase from the
+  environment or from a secret manager such as SOPS ([state-encryption.md](runbooks/state-encryption.md)).
+  With Terraform the backend has to protect it;
 - to run Terraform on another machine, copy `handoff.json` and `mgmt.kubeconfig` there; the path in
   the handoff is the one on the machine that ran Ansible, so the roots name the kubeconfig themselves;
 - `backup_dir` of the module is a directory on the machine that runs
@@ -213,7 +215,7 @@ terraform -chdir=terraform/clusters/<name>/cluster init && terraform -chdir=terr
 terraform -chdir=terraform/clusters/<name>/addons init && terraform -chdir=terraform/clusters/<name>/addons apply
 ```
 
-For example, virtual machines with Cilium and three storage nodes:
+(`tofu` in place of `terraform` with OpenTofu.) For example, virtual machines with Cilium and three storage nodes:
 
 ```hcl
 # cluster/terraform.tfvars

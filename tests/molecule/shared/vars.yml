@@ -1,5 +1,7 @@
 ---
 # What the verifies of the scenarios share.
+# `terraform`, or OpenTofu's `tofu` (tests/fixtures/terraform/tofu.mk).
+_terraform: "{{ lookup('ansible.builtin.env', 'TERRAFORM') | default('terraform', true) }}"
 _roots: "{{ harness_repo_root }}/tests/fixtures/terraform/workload"
 _handoff_var: "-var=handoff_path={{ k8s_lab_artifacts_dir }}/handoff.json"
 _mgmt_kubeconfig: "{{ k8s_lab_artifacts_dir }}/mgmt.kubeconfig"
@@ -27,5 +29,5 @@ _mgmt:
 # with Ceph the application stores what the client sends.
 _storage: "{{ _c.cluster.worker_groups.values() | selectattr('host_disk', 'defined') | list | length > 0 }}"
 _state_file: /run/k8slab-upgrade-client.json
-_cluster_apply: "{{ ['terraform', '-chdir=' ~ _roots ~ '/cluster', 'apply', '-auto-approve'] + _c.args.cluster }}"
-_addons_apply: "{{ ['terraform', '-chdir=' ~ _roots ~ '/addons', 'apply', '-auto-approve'] + _c.args.addons }}"
+_cluster_apply: "{{ [_terraform, '-chdir=' ~ _roots ~ '/cluster', 'apply', '-auto-approve'] + _c.args.cluster }}"
+_addons_apply: "{{ [_terraform, '-chdir=' ~ _roots ~ '/addons', 'apply', '-auto-approve'] + _c.args.addons }}"

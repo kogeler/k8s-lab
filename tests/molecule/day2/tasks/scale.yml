@@ -32,7 +32,7 @@
 
 - name: "Verify | day2 | scale | no change in the plan of either root"
   ansible.builtin.command:
-    argv: "{{ ['terraform', '-chdir=' ~ _roots ~ '/' ~ item, 'plan', '-detailed-exitcode'] + _c.args[item] + ([_scaled] if item == 'cluster' else []) }}"
+    argv: "{{ [_terraform, '-chdir=' ~ _roots ~ '/' ~ item, 'plan', '-detailed-exitcode'] + _c.args[item] + ([_scaled] if item == 'cluster' else []) }}"
   environment: "{{ _c.env }}"
   changed_when: false
   loop: [cluster, addons]

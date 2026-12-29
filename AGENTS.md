@@ -71,6 +71,8 @@ The code is the truth for what is implemented; the decision records for why.
   roles check it and change nothing of it but a listener that is too narrow.
 - Every role guards itself: on a live, pivoted host it decides from the state
   whether it has work and never re-creates, restarts or re-addresses.
+- The Terraform modules run with Terraform and OpenTofu: nothing only one of them knows. The example is for
+  OpenTofu with an encrypted state; how a deployment keeps its passphrase is not this repository's.
 - Common variables (`k8s_lab_*`) are read only as role-input defaults; a change
   updates [the contract](doc/variable-contract.md) and
   `tests/playbooks/group_vars/all.yml` in the same change (`make check`).

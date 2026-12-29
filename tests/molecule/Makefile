@@ -5,6 +5,7 @@
 #
 #   VARS=alt-vars.yml   apply tests/playbooks/alt-vars.yml on top of the
 #                       reference values (every playbook of the scenario)
+#   TERRAFORM=tofu      OpenTofu for the workload clusters, their state encrypted
 
 SHELL := /bin/bash
 .SHELLFLAGS := -eu -o pipefail -c
@@ -17,6 +18,9 @@ REPO_ROOT := $(abspath $(TESTS_DIR)/..)
 STATE_DIR := $(REPO_ROOT)/.cache/molecule
 MOLECULE  ?= molecule
 VARS      ?=
+TERRAFORM ?= terraform
+
+include $(TESTS_DIR)/fixtures/terraform/tofu.mk
 
 SCENARIOS := substrate substrate-prepared pool bootstrap management workload-lxc workload-vm routing isolation day2 storage ceph ceph-disk upgrade upgrade-ceph repair reboot gha
 ACTIONS   := prepare converge idempotence verify test destroy
@@ -35,7 +39,7 @@ TARGETS := $(foreach s,$(SCENARIOS),$(addprefix $(s)-,$(ACTIONS)))
 .PHONY: help reset $(TARGETS)
 
 help:
-	@echo "make <scenario>-<action> [VARS=alt-vars.yml]"
+	@echo "make <scenario>-<action> [VARS=alt-vars.yml] [TERRAFORM=tofu]"
 	@echo "  scenarios: $(SCENARIOS)"
 	@echo "  actions:   $(ACTIONS)"
 	@echo "make reset   forget the Molecule state of this checkout's scenarios"

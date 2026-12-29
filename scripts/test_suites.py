@@ -44,6 +44,7 @@ def config() -> dict:
 def matrix() -> list[dict]:
     """One job per suite a runner has room for."""
     return [{"name": name, "scenarios": " ".join(suite["scenarios"]), "vars": suite.get("vars", ""),
+             "terraform": suite.get("terraform", "terraform"),
              "opt_root": suite.get("opt_root", "/opt/capi-lab")}
             for name, suite in config()["suites"].items() if suite.get("ci", True)]
 
@@ -62,6 +63,7 @@ class Run:
         # Options and variables of the `make` that called this script are not the stand's.
         for inherited in ("MAKEFLAGS", "MFLAGS", "MAKEOVERRIDES", "MAKELEVEL", "VARS"):
             self.env.pop(inherited, None)
+        self.env["TERRAFORM"] = suite.get("terraform", "terraform")
         self.process: subprocess.Popen | None = None
         self.result, self.minutes = "not started", 0
 
@@ -182,7 +184,7 @@ def show() -> int:
         size = known["sizes"][suite["size"]]
         where = "local and CI" if suite.get("ci", True) else "local"
         print(f"{name:19} {size['K8SLAB_MEM_MB'] // 1024:3} GiB {size['K8SLAB_VCPUS']:3} vCPUs  {where:13} {' '.join(suite['scenarios'])}"
-              f"{' VARS=' + suite['vars'] if 'vars' in suite else ''}")
+              f"{' VARS=' + suite['vars'] if 'vars' in suite else ''}{' TERRAFORM=' + suite['terraform'] if 'terraform' in suite else ''}")
     return 0
 
 

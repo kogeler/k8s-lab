@@ -10,6 +10,16 @@
       vars:
         _name: lab-default
 
+    # The suite runs with OpenTofu (tests/suites.yml).
+    - name: "Verify | workload-lxc | the states are encrypted"
+      ansible.builtin.command:
+        argv: [python3, -c, "import json, sys; state = json.load(open(sys.argv[1])); sys.exit('encrypted_data' not in state or 'resources' in state)",
+               "{{ _roots }}/{{ item }}/terraform.tfstate.d/lab-default/terraform.tfstate"]
+      changed_when: false
+      loop: [cluster, addons]
+      delegate_to: localhost
+      when: _terraform | basename == 'tofu'
+
     - name: "Verify | workload-lxc | managed by mgmt-1"
       ansible.builtin.include_tasks: ../shared/verify/cluster-api.yml
       vars:

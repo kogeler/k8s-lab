@@ -1,7 +1,7 @@
 # Example A: one server, virtual machines, Ceph
 
 A deployment repository for one bare-metal server, complete: Ansible for the host and
-`mgmt-1`, Terraform for a workload cluster. It runs as it is on the test host of k8s-lab
+`mgmt-1`, OpenTofu for a workload cluster, with its state encrypted. It runs as it is on the test host of k8s-lab
 (`make example-up` at the root of that repository); for a server of your own, copy the
 directory into a repository of its own and change what the last two sections name.
 
@@ -26,7 +26,7 @@ ansible/                     the host and mgmt-1
   inventory/group_vars/all.yml   everything about the host, the networks and mgmt-1
   playbooks/management.yml   makes and upgrades; playbooks/destroy.yml removes
 terraform/clusters/lab-a/    the workload cluster: cluster/ first, then addons/
-credentials/                 kubeconfigs, the handoff to Terraform, etcd snapshots (not in Git)
+credentials/                 kubeconfigs, the handoff to OpenTofu, etcd snapshots (not in Git)
 ```
 
 ## The host, before the first run
@@ -87,7 +87,7 @@ node goes first.
 | images | 20 |
 | **together** | **345 of 400** |
 
-`terraform plan` refuses a cluster, more nodes or larger disks that do not fit. A small test cluster of
+`tofu plan` refuses a cluster, more nodes or larger disks that do not fit. A small test cluster of
 three control-plane nodes and two workers with disks of 15 takes 4 × 15 + 3 × 15 + 5 = 110: for it raise
 `max_size_gib` to 460 first, if the two disks have the room, and run `make host`.
 
@@ -108,6 +108,7 @@ On the runner: the programs of `.tool-versions`, Ansible and the Python package 
 make deps      # collections and charts
 make check     # syntax and types
 make host      # LXD objects, mgmt-1: 15–20 minutes
+export TF_VAR_state_passphrase=…   # encrypts the state: see "The state"
 make cluster   # lab-a's machines
 make addons    # Calico, MetalLB, Ceph and their checks
 kubectl --kubeconfig credentials/lab-a.kubeconfig get nodes
@@ -123,6 +124,24 @@ addons`. The upgrade gate checks the cluster before and after and cannot be skip
 touches nothing else. `make destroy CLUSTER=lab-a CONFIRM=k8s-lab` removes it, then `mgmt-1`, every
 object in LXD, the node pool and the data on Ceph's volumes; it refuses, before it deletes anything, while
 there is another workload cluster. Neither has a default. The volume group and your volumes stay.
+
+## The state
+
+OpenTofu writes down what it has made in a state file next to each root; that of `addons` holds the
+cluster's admin kubeconfig. Both, and saved plans, are encrypted (`encryption.tofu`) with a passphrase of 16
+characters or more from the environment, `TF_VAR_state_passphrase`. `cluster`, `addons`, `destroy-cluster` and
+`destroy` need it and stop without it. **Without the passphrase the state is lost**: keep a copy away from
+the runner (`openssl rand -base64 32` makes one).
+
+A secret manager can hand it over for one command, for example [SOPS](https://getsops.io/) from an encrypted
+file, which may be in Git:
+
+```bash
+sops exec-env secrets.env 'make cluster addons'
+```
+
+`credentials/` is not encrypted: keep it on an encrypted disk. Another passphrase, and other ways to keep it:
+`doc/runbooks/state-encryption.md` of k8s-lab.
 
 ## Your server
 
@@ -146,12 +165,11 @@ Copy the directory, then change where k8s-lab comes from: a comment at each plac
 
 | File | From | To |
 |---|---|---|
-| `Makefile` | `K8S_LAB_VERSION ?=` | `K8S_LAB_VERSION ?= v3.1.0`: `make deps` clones the release into `vendor/k8s-lab` |
+| `Makefile` | `K8S_LAB_VERSION ?=` | `K8S_LAB_VERSION ?= v3.2.0`: `make deps` clones the release into `vendor/k8s-lab` |
 | `ansible/ansible.cfg` | `roles_path = ../../../ansible/roles` | `roles_path = ../vendor/k8s-lab/ansible/roles` |
-| `terraform/clusters/lab-a/*/main.tf`, three `source` | `../../../../../../terraform/modules/…` | `git::https://github.com/kogeler/k8s-lab.git//terraform/modules/…?ref=v3.1.0` |
+| `terraform/clusters/lab-a/*/main.tf`, three `source` | `../../../../../../terraform/modules/…` | `git::https://github.com/kogeler/k8s-lab.git//terraform/modules/…?ref=v3.2.0` |
 
 Then `make deps check`. The release is the same in all of them; a new one is a change of
 all of them, and `.tool-versions`, `ansible/collections/requirements.yml` and the pins at the end of
-`group_vars/all.yml` follow that release. Decide where the Terraform state lives (the comment on
-`backend` in each root): it is a file next to the root now, Git ignores it, and it holds the
-cluster's admin kubeconfig.
+`group_vars/all.yml` follow that release. Decide where the state lives (the comment on `backend` in
+each root): it is a file next to the root now, and Git ignores it.

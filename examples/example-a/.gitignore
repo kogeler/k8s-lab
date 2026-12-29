@@ -2,7 +2,7 @@
 credentials/*
 !credentials/README.md
 
-# Terraform: the add-on root's state holds the cluster's admin kubeconfig.
+# OpenTofu: the state, encrypted, holds the cluster's admin kubeconfig.
 .terraform/
 terraform.tfstate*
 *.tfplan
