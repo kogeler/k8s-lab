@@ -22,9 +22,21 @@ Vagrant.configure("2") do |config|
     host.vm.hostname = "k8slab-host"
   end
 
+  # Every minute, the page cache of the VM and of the virtual machines in it: each would fill its whole memory with it and keep it.
   config.vm.provision "shell", inline: <<~'SHELL'
-    printf '[Service]\nType=oneshot\nExecStart=/bin/sh -c "echo 1 > /proc/sys/vm/drop_caches"\n' > /etc/systemd/system/k8slab-drop-caches.service
-    printf '[Timer]\nOnBootSec=60\nOnUnitActiveSec=60\n[Install]\nWantedBy=timers.target\n' > /etc/systemd/system/k8slab-drop-caches.timer
+    cat > /usr/local/sbin/k8slab-drop-caches <<'SCRIPT'
+    #!/bin/sh
+    lxc=/snap/bin/lxc
+    if [ -x $lxc ]; then
+      $lxc list --all-projects --format csv --columns en type=virtual-machine status=running </dev/null 2>/dev/null | while IFS=, read -r project name; do
+        timeout 10 $lxc exec --project "$project" "$name" -- sh -c 'echo 1 > /proc/sys/vm/drop_caches' </dev/null >/dev/null 2>&1
+      done
+    fi
+    echo 1 > /proc/sys/vm/drop_caches
+    SCRIPT
+    chmod 0755 /usr/local/sbin/k8slab-drop-caches
+    printf '[Service]\nType=oneshot\nEnvironment=HOME=/root\nExecStart=/usr/local/sbin/k8slab-drop-caches\n' > /etc/systemd/system/k8slab-drop-caches.service
+    printf '[Timer]\nOnBootSec=60\nOnUnitInactiveSec=60\n[Install]\nWantedBy=timers.target\n' > /etc/systemd/system/k8slab-drop-caches.timer
     systemctl daemon-reload
     systemctl enable --now --quiet k8slab-drop-caches.timer
   SHELL

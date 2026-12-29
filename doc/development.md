@@ -121,7 +121,8 @@ create it with 60 GiB, 20 vCPUs and four 30 GiB disks for Ceph (`K8SLAB_CEPH_DIS
 one volume group with a logical volume on each, as on a server.
 The disks are in a storage pool of libvirt of their own, `k8slab` in `/var/lib/libvirt/k8slab`; on btrfs it is
 without copy-on-write, which images of a VM do badly with. `vm-destroy` leaves the pool and the image of the box in it.
-The VM gives back what it frees, its page cache every minute; so it holds what runs in it, not its whole size. `vm-up` and the
+The VM gives back what it frees, and every minute the page cache of its own and of the virtual machines in it: suite
+`ceph` holds 31 GiB of its 60 at most. `vm-up` and the
 suites refuse a new VM when the machine has no memory for it, counting what running VMs may still take.
 `K8SLAB_VM_PREFIX` names the VM, for a second checkout with a VM of its own.
 

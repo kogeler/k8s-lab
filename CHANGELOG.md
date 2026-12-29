@@ -34,7 +34,7 @@ copy of the section here (no rewriting, no expansion).
 - **The node pool of `examples/example-a` is a RAID 10 on four SSDs**, next to Ceph's volumes on the same SSDs, without
   the settings for slow disks. `make example-up` gives its test VM the same four disks.
 - **The disks of the local test VMs are in a libvirt pool of their own**, `k8slab`, on btrfs without copy-on-write.
-- **A local test VM gives memory back to the machine**, its page cache included, and is refused when the machine has no room for
+- **A local test VM gives memory back to the machine**, its page cache and that of the machines in it included, and is refused when the machine has no room for
   it next to the VMs that run. The one of `make example-up` has 60 GiB.
 - **`ingress_proxy` needs no `listen_address`**: the ports of the host listen on `0.0.0.0` by default, as the API does.
 

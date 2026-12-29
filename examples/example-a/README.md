@@ -201,8 +201,13 @@ Both logins are `admin`. The passwords in `platform/terraform.tfvars` are exampl
 `TF_VAR_argocd_admin_password` and `TF_VAR_grafana_admin_password` the way the state gets its passphrase ([The state](#the-state)).
 
 - Argo CD: another password in the input and `make platform` change it.
-- Grafana reads its password once, when its database is made. Later:
-  `kubectl -n grafana exec deploy/grafana -- grafana cli admin reset-admin-password '<new>'`, then the same in the input.
+- Grafana reads its password once, when its database is made. Later change it in Grafana, or with the command below, and then in the
+  input. Without `--config` the command says it succeeded, and has changed an empty database of its own:
+
+  ```bash
+  kubectl -n grafana exec deploy/grafana -- grafana cli --homepath /usr/share/grafana --config /etc/grafana/grafana.ini \
+    admin reset-admin-password '<new>'
+  ```
 
 Whoever has the password of Argo CD has a shell in every Pod it deploys: its web terminal is on (`exec.enabled` in `helm-values-argocd.yaml`).
 
