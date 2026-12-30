@@ -1,0 +1,30 @@
+# Public services: an Ingress with `ingressClassName: external`. An Ingress without a class is served by nobody.
+ingressClass:
+  name: external
+  isDefaultClass: false
+providers:
+  kubernetesIngress:
+    ingressClass: external
+  # Its own namespace only. A TLSStore `default` counts for every Traefik that sees it, whatever its class: without this one would
+  # answer with the other's certificate.
+  kubernetesCRD:
+    ingressClass: external
+    namespaces: [traefik-external]
+
+ports:
+  web:
+    http:
+      redirections:
+        entryPoint:
+          to: websecure
+          scheme: https
+          permanent: true
+
+# An address of MetalLB's public range. `Local`: Traefik sees the client's address, not a node's.
+service:
+  spec:
+    type: LoadBalancer
+    ipFamilyPolicy: SingleStack
+    ipFamilies: [IPv6]
+    externalTrafficPolicy: Local
+    allocateLoadBalancerNodePorts: false

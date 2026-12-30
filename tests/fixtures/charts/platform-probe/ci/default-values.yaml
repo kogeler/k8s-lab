@@ -1,0 +1,3 @@
+domain: infra.lab.arpa
+line: probe-line
+closed: "loki.loki.svc:3100,vmselect.victoria-metrics.svc:8481"

@@ -28,6 +28,11 @@ class Suites(unittest.TestCase):
         self.assertNotIn("storage", jobs)
         self.assertNotIn("ceph", jobs)
 
+    def test_running_vms_keep_what_they_have_not_taken_yet(self):
+        stats = "Domain: 'a'\n  balloon.current=8388608\n  balloon.maximum=9999999\n  balloon.rss=2097152\nDomain: 'b'\n  balloon.current=1048576\n  balloon.rss=1572864\n"
+        self.assertEqual(suites.still_to_take_mb(stats), 5632)
+        self.assertEqual(suites.still_to_take_mb(""), 0)
+
     def test_going_on_starts_at_the_scenario_and_keeps_the_vm(self):
         known = suites.config()
         one = suites.Run("substrate", known["suites"]["substrate"], known["sizes"]["small"])

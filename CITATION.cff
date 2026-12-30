@@ -1,8 +1,8 @@
 cff-version: 1.2.0
 message: "If you use this software, please cite it as below."
 title: "k8s-lab"
-version: "3.1.0"
-date-released: "2026-12-28"
+version: "3.2.0"
+date-released: "2026-12-29"
 abstract: >-
   Kubernetes clusters on one Debian or Ubuntu host, managed by Cluster API:
   unprivileged LXC system containers (LXD) as nodes, a self-hosted management

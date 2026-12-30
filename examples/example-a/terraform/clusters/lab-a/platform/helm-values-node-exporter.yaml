@@ -1,0 +1,15 @@
+fullnameOverride: node-exporter
+# vmagent has a job for it (helm-values-vmagent.yaml).
+prometheusScrape: false
+service:
+  # On the node's internal address only, never on the external network: no NetworkPolicy covers a Pod on the host's network.
+  listenOnAllInterfaces: false
+# Every node, the control plane included.
+tolerations:
+  - operator: Exists
+resources:
+  requests:
+    cpu: 10m
+    memory: 32Mi
+  limits:
+    memory: 96Mi

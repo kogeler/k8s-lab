@@ -8,6 +8,12 @@
   tasks:
     - name: "Prepare | example | LXD, the bridge, the volume group"
       ansible.builtin.include_tasks: ../molecule/shared/tasks/owner.yml
+    # The client on the external network (verify.py).
+    - name: "Prepare | example | curl"
+      ansible.builtin.apt:
+        name: curl
+        state: present
+        install_recommends: false
 
 - name: "Prepare | example | the external network, the volumes for Ceph"
   ansible.builtin.import_playbook: ../molecule/shared/prepare.yml

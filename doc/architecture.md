@@ -95,7 +95,8 @@ which `clusterctl` installs and upgrades, and the CAPN identity Secrets and
 their namespaces, which role `capn_identity` writes with a server-side apply so
 that the key never lands in a Helm release record. Reads (`kubectl get`,
 `kubectl wait`, `helm test`) are fine. Terraform modules hold no provider
-blocks; the roots configure them.
+blocks; the roots configure them. They run with Terraform and with OpenTofu, which can also encrypt the
+state ([decision](decisions/0021-terraform-and-opentofu.md)).
 
 ## Clusters and templates
 

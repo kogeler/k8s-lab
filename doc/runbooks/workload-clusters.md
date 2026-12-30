@@ -76,8 +76,8 @@ space ([host-and-lxd.md](host-and-lxd.md#the-node-pool)) and run `make host`.
 
    ```bash
    mkdir -p terraform/clusters/lab-two/{cluster,addons}
-   cp terraform/clusters/lab-a/cluster/{main.tf,terraform.tfvars} terraform/clusters/lab-two/cluster/
-   cp terraform/clusters/lab-a/addons/{main.tf,terraform.tfvars} terraform/clusters/lab-two/addons/
+   cp terraform/clusters/lab-a/cluster/{main.tf,encryption.tofu,terraform.tfvars} terraform/clusters/lab-two/cluster/
+   cp terraform/clusters/lab-a/addons/{main.tf,encryption.tofu,terraform.tfvars} terraform/clusters/lab-two/addons/
    ```
 
    With a state backend, give each root a key of its own.
@@ -136,12 +136,14 @@ to an ingress controller in the cluster, through its load-balancer instance:
 
 2. The ingress controller's Service (type LoadBalancer, IPv4) asks for one
    address of it: annotation `metallb.io/loadBalancerIPs: "10.92.0.200"`.
-3. In the cluster root, the ports. With `proxy_protocol` the controller must
+3. In the cluster root, the ports: any that are free on the host, the same on the Service. Without
+   `listen_address` they listen on every IPv4 address of the host, and its firewall says who reaches
+   them. With `proxy_protocol` the controller must
    expect the PROXY header and then sees the client's address:
 
    ```hcl
    ingress_proxy = {
-     listen_address = "192.0.2.10"     # of the host
+     listen_address = "192.0.2.10"     # of the host; 0.0.0.0 by default
      target_address = "10.92.0.200"
      ports          = { http = 80, https = 443 }
      proxy_protocol = true
@@ -150,6 +152,9 @@ to an ingress controller in the cluster, through its load-balancer instance:
 
 Changing or removing `ingress_proxy` and applying the cluster root changes the
 ports at once; no node is replaced. A host port that is in use fails the apply.
+
+[`examples/example-a`](../../examples/example-a/README.md#internal-and-public-services) has all of it, with Traefik, a CA of the
+cluster's own and names that need no DNS: for services that should open from the LAN and not from the internet.
 
 ## Steps — remove
 

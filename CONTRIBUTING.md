@@ -33,7 +33,7 @@ generated pages, and adds an entry under `## [Unreleased]` at the top of
 |---|---|
 | Fixes in the roles, charts, modules and harness | Site-specific inventories, secrets, variables |
 | Documentation fixes | Privileged containers, in any form |
-| Tests for existing behavior | Raw manifest application (`kubectl apply -f`) |
+| Tests for existing behavior | Manifests where a Helm chart would do |
 | Items of the [roadmap](ROADMAP.md), after the design is agreed in an issue | Rules in the host's firewall |
 
 A change of architecture comes with a new [decision record](doc/decisions/README.md).

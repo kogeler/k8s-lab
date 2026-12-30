@@ -29,12 +29,25 @@ Every version the project pins, read from the file that pins it. Binaries the ho
 | image `registry.k8s.io/e2e-test-images/agnhost` | `2.66.1 (by digest)` | `charts/metallb-config/values.yaml` |
 | image `python` | `3.14.10-alpine3.24 (by digest)` | `charts/rook-cluster/values.yaml` |
 | image `python` | `3.14.10-alpine3.24 (by digest)` | `charts/rook-cluster/values.yaml` |
+| alloy chart (example) | `1.17.0` | `examples/example-a/terraform/clusters/lab-a/platform/helm-alloy.tf` |
+| argo-cd chart (example) | `10.20.14` | `examples/example-a/terraform/clusters/lab-a/platform/helm-argocd.tf` |
+| cert-manager chart (example) | `v1.22.0` | `examples/example-a/terraform/clusters/lab-a/platform/helm-cert-manager.tf` |
+| cloudnative-pg chart (example) | `0.30.0` | `examples/example-a/terraform/clusters/lab-a/platform/helm-cloudnative-pg.tf` |
+| kube-state-metrics chart (example) | `9.2.0` | `examples/example-a/terraform/clusters/lab-a/platform/helm-exporters.tf` |
+| prometheus-node-exporter chart (example) | `6.0.1` | `examples/example-a/terraform/clusters/lab-a/platform/helm-exporters.tf` |
+| grafana chart (example) | `15.7.1` | `examples/example-a/terraform/clusters/lab-a/platform/helm-grafana.tf` |
+| image `ghcr.io/cloudnative-pg/postgresql` (example) | `19.0-202612280809-minimal-trixie (by digest)` | `examples/example-a/terraform/clusters/lab-a/platform/helm-grafana.tf` |
+| loki chart (example) | `22.8.1` | `examples/example-a/terraform/clusters/lab-a/platform/helm-loki.tf` |
+| traefik chart (example) | `43.4.0` | `examples/example-a/terraform/clusters/lab-a/platform/helm-traefik.tf` |
+| victoria-metrics-agent chart (example) | `0.55.0` | `examples/example-a/terraform/clusters/lab-a/platform/helm-victoria-metrics.tf` |
+| victoria-metrics-cluster chart (example) | `0.58.0` | `examples/example-a/terraform/clusters/lab-a/platform/helm-victoria-metrics.tf` |
 | Terraform provider `hashicorp/external` | `2.4.2` | fixture `.terraform.lock.hcl` |
 | Terraform provider `hashicorp/helm` | `3.3.0` | fixture `.terraform.lock.hcl` |
 | Terraform provider `hashicorp/kubernetes` | `3.5.0` | fixture `.terraform.lock.hcl` |
 | uv (runner) | `0.13.8` | `.tool-versions` |
 | helm (runner) | `4.3.2` | `.tool-versions` |
 | terraform (runner) | `1.17.2` | `.tool-versions` |
+| opentofu (runner) | `1.13.14` | `.tool-versions` |
 | tflint (runner) | `0.66.0` | `.tool-versions` |
 | terraform-docs (runner) | `0.25.1` | `.tool-versions` |
 | kubectl (runner) | `1.37.2` | `.tool-versions` |
@@ -64,3 +77,4 @@ Every version the project pins, read from the file that pins it. Binaries the ho
 | action `azure/setup-helm` | `v5.1.0 (2f5e7bc67f1f)` | `.github/workflows/` |
 | action `azure/setup-kubectl` | `v5.2.0 (bda439f5f36b)` | `.github/workflows/` |
 | action `hashicorp/setup-terraform` | `v4.0.1 (dfe3c3f87815)` | `.github/workflows/` |
+| action `opentofu/setup-opentofu` | `v2.0.2 (a1320f892987)` | `.github/workflows/` |

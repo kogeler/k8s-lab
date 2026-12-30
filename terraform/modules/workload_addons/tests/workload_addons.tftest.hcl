@@ -1,5 +1,9 @@
 # Plan-mode tests with a mocked Helm provider: what the module hands the charts,
 # what re-runs each check, and which inputs it refuses.
+#
+# Terraform and OpenTofu run the same file. OpenTofu has no `override_during`: `make check` gives it a
+# copy without those lines. It also wants every attribute of an overridden object, and knows no `var`
+# in the variables of a run: these start from the outputs of the run `given`.
 
 mock_provider "helm" {}
 
@@ -18,6 +22,13 @@ variables {
   kubeconfig           = "apiVersion: v1\nkind: Config\n"
   mgmt_kubeconfig_path = "/nonexistent/mgmt.kubeconfig"
   metallb              = { pool = { rangeV6 = "2001:db8:42:100::300-2001:db8:42:100::3ff" } }
+}
+
+# The variables above, as outputs.
+run "given" {
+  module {
+    source = "./tests/given"
+  }
 }
 
 run "hands_the_charts_their_values" {
@@ -41,7 +52,7 @@ run "hands_the_charts_their_values" {
 run "routes_cilium_directly" {
   command = plan
   variables {
-    cluster = merge(var.cluster, { cni = "cilium", node_type = "virtual-machine" })
+    cluster = merge(run.given.cluster, { cni = "cilium", node_type = "virtual-machine" })
   }
   assert {
     condition = yamldecode(helm_release.cni_cilium[0].values[0]).cilium == {
@@ -56,7 +67,7 @@ run "tunnels_on_request" {
   command = plan
   variables {
     pod_routing = "tunnel"
-    cluster     = merge(var.cluster, { cni = "cilium", node_type = "virtual-machine" })
+    cluster     = merge(run.given.cluster, { cni = "cilium", node_type = "virtual-machine" })
   }
   assert {
     condition     = yamldecode(helm_release.cni_cilium[0].values[0]).cilium.routingMode == "tunnel" && !yamldecode(helm_release.cni_cilium[0].values[0]).cilium.autoDirectNodeRoutes
@@ -96,31 +107,31 @@ run "re_runs_each_check_on_its_own_triggers" {
   override_resource {
     target          = helm_release.cni_calico[0]
     override_during = plan
-    values          = { metadata = { revision = 2 } }
+    values          = { metadata = { revision = 2, app_version = "", chart = "", first_deployed = 0, last_deployed = 0, name = "", namespace = "", notes = "", values = "", version = "" } }
   }
   override_resource {
     target          = helm_release.cni_calico_config[0]
     override_during = plan
-    values          = { metadata = { revision = 3 } }
+    values          = { metadata = { revision = 3, app_version = "", chart = "", first_deployed = 0, last_deployed = 0, name = "", namespace = "", notes = "", values = "", version = "" } }
   }
   override_resource {
     target          = helm_release.cni_gate
     override_during = plan
-    values          = { metadata = { revision = 4 } }
+    values          = { metadata = { revision = 4, app_version = "", chart = "", first_deployed = 0, last_deployed = 0, name = "", namespace = "", notes = "", values = "", version = "" } }
   }
   override_resource {
     target          = helm_release.metallb
     override_during = plan
-    values          = { metadata = { revision = 5 } }
+    values          = { metadata = { revision = 5, app_version = "", chart = "", first_deployed = 0, last_deployed = 0, name = "", namespace = "", notes = "", values = "", version = "" } }
   }
   override_resource {
     target          = helm_release.metallb_config
     override_during = plan
-    values          = { metadata = { revision = 7 } }
+    values          = { metadata = { revision = 7, app_version = "", chart = "", first_deployed = 0, last_deployed = 0, name = "", namespace = "", notes = "", values = "", version = "" } }
   }
 
   variables {
-    cluster = merge(var.cluster, { generation = [11, "13"] })
+    cluster = merge(run.given.cluster, { generation = [11, "13"] })
   }
 
   assert {
@@ -145,7 +156,7 @@ run "cilium_in_place_of_calico" {
   command = plan
 
   variables {
-    cluster = merge(var.cluster, { cni = "cilium" })
+    cluster = merge(run.given.cluster, { cni = "cilium" })
   }
 
   assert {
@@ -158,7 +169,7 @@ run "ceph_on_three_host_disks" {
   command = plan
 
   variables {
-    cluster = merge(var.cluster, { node_type = "virtual-machine", host_disk_groups = 3 })
+    cluster = merge(run.given.cluster, { node_type = "virtual-machine", host_disk_groups = 3 })
     ceph    = { enabled = true, values = { tests = { timeoutSeconds = 1200 } } }
   }
 
@@ -171,7 +182,7 @@ run "ceph_on_three_host_disks" {
 run "refuses_ceph_with_two_host_disks" {
   command = plan
   variables {
-    cluster = merge(var.cluster, { node_type = "virtual-machine", host_disk_groups = 2 })
+    cluster = merge(run.given.cluster, { node_type = "virtual-machine", host_disk_groups = 2 })
     ceph    = { enabled = true }
   }
   expect_failures = [var.ceph]

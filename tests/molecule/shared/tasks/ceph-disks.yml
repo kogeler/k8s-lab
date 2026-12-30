@@ -1,14 +1,21 @@
 ---
-# What the owner of a host prepares for Ceph: more disks in the volume group of the node pool,
-# and on each a logical volume of its own (`lxd_disk_sources`), linear and pinned to it.
+# What the owner of a host prepares for Ceph: a logical volume for each storage node (`lxd_disk_sources`), linear and pinned to a disk
+# of its own. The disks are more disks in the volume group of the node pool, or with `harness_ceph_volume_gib` those of
+# the pool itself, which leaves the rest of them to the pool.
 - name: "Prepare | ceph-disks | a volume on every disk"
   ansible.builtin.shell: |
     set -eu
-    disk=/dev/disk/by-id/virtio-k8slab-ceph-{{ _index }}
     lvs {{ _vg }}/{{ _lv }} >/dev/null 2>&1 && exit 0
+    {% if harness_ceph_volume_gib is defined %}
+    disk={{ lxd_pool.devices[_index] }}
+    size="--size {{ harness_ceph_volume_gib }}G"
+    {% else %}
+    disk=/dev/disk/by-id/virtio-k8slab-ceph-{{ _index }}
+    size="--extents 100%PVS"
     wipefs --all "$disk"
     vgextend --yes {{ _vg }} "$disk"
-    lvcreate --yes --wipesignatures y --extents 100%PVS --name {{ _lv }} {{ _vg }} "$disk"
+    {% endif %}
+    lvcreate --yes --wipesignatures y $size --name {{ _lv }} {{ _vg }} "$disk"
     echo created
   register: _ceph_disks
   changed_when: "'created' in _ceph_disks.stdout"

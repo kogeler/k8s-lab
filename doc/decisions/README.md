@@ -11,7 +11,7 @@ Why the repository is built the way it is: one record per decision, with its con
 | [0005](0005-one-owner-per-cluster.md) | One owner per cluster: Ansible for the host and `mgmt-1`, Terraform for workload clusters | Accepted, 2026-11-16 |
 | [0006](0006-roles-only-self-guarding.md) | Six self-guarding roles and reference playbooks, no deployment playbooks | Accepted, 2026-11-16 |
 | [0007](0007-common-variable-contract.md) | Common variables `k8s_lab_*` are a checked contract; there is no globals role | Accepted, 2026-11-16 |
-| [0008](0008-helm-charts-only.md) | Helm charts carry every Kubernetes object the repository creates | Accepted, 2026-11-16 |
+| [0008](0008-helm-charts-only.md) | Helm charts carry Kubernetes objects by default | Accepted, 2026-11-16 |
 | [0009](0009-clusterclass-content-hash-names.md) | One ClusterClass per cluster, its templates named after a hash of their content | Accepted, 2026-11-16 |
 | [0010](0010-terraform-two-roots.md) | A workload cluster is two provider-less modules applied from two roots | Accepted, 2026-11-16 |
 | [0011](0011-dual-nic-network-contract.md) | Two NICs per node: `eth0` carries the node, `eth1` serves Services only | Accepted, 2026-11-16 |
@@ -24,3 +24,4 @@ Why the repository is built the way it is: one record per decision, with its con
 | [0018](0018-ceph-on-host-disks.md) | Ceph through Rook on host disks of single-machine worker groups | Accepted, 2026-12-24 |
 | [0019](0019-one-network-per-cluster.md) | Every cluster has an internal network of its own | Accepted, 2026-12-25 |
 | [0020](0020-node-disks-in-one-thin-pool.md) | The nodes' root disks are volumes of one LVM thin pool | Accepted, 2026-12-25 |
+| [0021](0021-terraform-and-opentofu.md) | The modules run with Terraform and OpenTofu; the example uses OpenTofu | Accepted, 2026-12-29 |

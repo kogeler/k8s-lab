@@ -56,7 +56,8 @@ resource "terraform_data" "calico_crds" {
       ${local.with_kubeconfig}
       for crd in installations.operator.tigera.io apiservers.operator.tigera.io; do
         kubectl wait --for=create --timeout=300s "crd/$crd"
-        kubectl wait --for=condition=Established --timeout=300s "crd/$crd"
+        # Not once: a CRD of this moment has no conditions yet, and `wait` takes that for an error.
+        timeout 300 bash -c 'until kubectl wait --for=condition=Established --timeout=60s "$0"; do sleep 1; done' "crd/$crd"
       done
     EOT
   }
@@ -258,8 +259,13 @@ resource "terraform_data" "rook_crds" {
     environment = local.environment
     command     = <<-EOT
       ${local.with_kubeconfig}
-      kubectl get crd --output name | grep -E '\.(ceph\.rook|csi\.ceph)\.io$' |
-        xargs kubectl wait --for=condition=Established --timeout=300s
+      # Not once, as for Calico's.
+      established() {
+        kubectl get crd --output name | grep -E '\.(ceph\.rook|csi\.ceph)\.io$' |
+          xargs kubectl wait --for=condition=Established --timeout=60s
+      }
+      export -f established
+      timeout 300 bash -c 'until established; do sleep 1; done'
     EOT
   }
 }

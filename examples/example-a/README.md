@@ -1,7 +1,7 @@
 # Example A: one server, virtual machines, Ceph
 
 A deployment repository for one bare-metal server, complete: Ansible for the host and
-`mgmt-1`, Terraform for a workload cluster. It runs as it is on the test host of k8s-lab
+`mgmt-1`, OpenTofu for a workload cluster, with its state encrypted. It runs as it is on the test host of k8s-lab
 (`make example-up` at the root of that repository); for a server of your own, copy the
 directory into a repository of its own and change what the last two sections name.
 
@@ -13,10 +13,11 @@ directory into a repository of its own and change what the last two sections nam
 
 The limits add up to 56 GiB. While the one control plane of `mgmt-1` is away `lab-a` works on and only changes
 of clusters wait; `lab-a` has three of its own. Containers take what they use, and the virtual machines give
-memory they free back to the host. Of a worker's 8 GiB Ceph reserves 3 to 4, about 4 are left for
-applications, 16 GiB in all; for some hundreds of Pods give each worker 12 to 16 GiB (`memory_gib`), or more
-workers: a node runs 110 Pods at most, those of the platform included. Pods talk over direct routes, from outside the clusters are
-reached by the IPv6 addresses of MetalLB alone; no port of the host is forwarded.
+memory they free back to the host. Of the workers' 32 GiB Ceph reserves 14 and [the platform](#the-platform) 5.5, about 11 are left for
+applications; no less than 5 GiB of each worker's 8 were free with both running. For some hundreds of Pods give each worker 12 to 16 GiB
+(`memory_gib`), or more workers: a node runs 110 Pods at most, those of the platform included. Pods talk over direct routes. From outside
+`lab-a` is reached by the IPv6 addresses of MetalLB, for what is public, and by one port of the host, for what is
+not ([The platform](#the-platform)).
 
 ```text
 Makefile                     every command below
@@ -25,8 +26,8 @@ ansible/                     the host and mgmt-1
   inventory/hosts.yml        how to reach the host
   inventory/group_vars/all.yml   everything about the host, the networks and mgmt-1
   playbooks/management.yml   makes and upgrades; playbooks/destroy.yml removes
-terraform/clusters/lab-a/    the workload cluster: cluster/ first, then addons/
-credentials/                 kubeconfigs, the handoff to Terraform, etcd snapshots (not in Git)
+terraform/clusters/lab-a/    the workload cluster: cluster/, then addons/, then platform/
+credentials/                 kubeconfigs, the CA to import, the handoff to OpenTofu, etcd snapshots (not in Git)
 ```
 
 ## The host, before the first run
@@ -38,39 +39,36 @@ address, which becomes one on every address. The full list is in `doc/deploy.md`
   (`snap set lxd lvm.external=true && systemctl reload snap.lxd.daemon`); `/dev/kvm`.
 - The bridge `br-ext`: the external network with its IPv6 router advertisements behind one of
   its ports, no address of the host on it, `MulticastSnooping=no`.
-- One LVM volume group, `vg-lab`, on six disks: two hard disks for the pool of the nodes' disks, and four SSDs with one volume
-  each for Ceph ([below](#disks)). The pool the playbook makes itself.
+- One LVM volume group, `vg-lab`, on four SSDs, with one volume for Ceph on each and the rest free for the pool of the nodes'
+  disks ([below](#disks)). The pool the playbook makes itself.
 - `IPv6AcceptRA=yes` on the interface of the default route when its IPv6 route comes from
   router advertisements: the role turns forwarding on, and the kernel then ignores them.
 - A firewall: LXD's port and the API servers (20000–29999, 16443 during the first run) for the
-  runner only; the bridges `lab-mgmt`, `lab-a` and `br-ext` may forward.
+  runner only; port 10443 for the LAN and the VPN only, by their addresses; the bridges `lab-mgmt`, `lab-a` and
+  `br-ext` may forward.
 
 ### Disks
 
-One volume group on six disks:
+One volume group on four SSDs of one size, each with two parts:
 
-| Disk | In `vg-lab` |
+| On each SSD | In `vg-lab` |
 |---|---|
-| HDD 1, 2 | the node pool `lxd-nodes`, a mirror (`raid1`) of up to 400 GiB: made and extended by the playbook, on these two only |
-| SSD 1, 2, 3, 4 | one logical volume each, `ceph-a` to `ceph-d`, handed to one worker of `lab-a` as a raw disk: made by you |
+| 201 GiB, left free | a quarter of the node pool `lxd-nodes`, a RAID 10 of up to 400 GiB: made and extended by the playbook |
+| 100 GiB or more | one logical volume, `ceph-a` to `ceph-d`, handed to one worker of `lab-a` as a raw disk: made by you |
 
 ```bash
-vgcreate vg-lab /dev/disk/by-id/ata-HDD-{1,2} /dev/disk/by-id/nvme-SSD-{1,2,3,4}
-lvcreate --extents 100%PVS --name ceph-a vg-lab /dev/disk/by-id/nvme-SSD-1     # b, c, d likewise, on 2, 3, 4
+vgcreate vg-lab /dev/disk/by-id/nvme-SSD-{1,2,3,4}
+lvcreate --size 500G --name ceph-a vg-lab /dev/disk/by-id/nvme-SSD-1     # b, c, d likewise, on 2, 3, 4
 ```
 
-What the disks are is said in two places, since a virtual machine cannot see it: `media` of `lxd_pool`
-(here `hdd`) and `host_disk_media` of each worker group (here `ssd`). Both are `ssd` by default. The pool
-carries etcd of every cluster, which waits for each write: with a choice, give it SSDs. `slow_disk_tuning: true`
-makes the control planes patient: on a model of two hard disks the installation failed without it
-(`etcdserver: request timed out`). Where the disks keep up set it to `false`; it changes on live clusters
-too: `make host`, then `make cluster addons`.
+A virtual machine cannot see what its disks are: `media` of `lxd_pool` and `host_disk_media` of each worker group say it, `ssd`
+here. The pool carries etcd of every cluster, which waits for each write: it belongs on SSDs.
 
 Ceph's volumes are linear and pinned to an SSD, never mirrored: Ceph keeps three copies on three SSDs by itself.
-All four are of one size, 100 GiB or more. HDDs 1 and 2 have 401 GiB or more, and nothing else takes that space.
+All four are of one size.
 
-**`max_size_gib` is a ceiling, not consumption.** The pool takes 100 GiB on each of its two disks and grows
-while the nodes fill their disks. But the 400 must stay free on both: the pool gets what the
+**`max_size_gib` is a ceiling, not consumption.** The pool starts with 100 GiB, 50 on each SSD, and grows
+while the nodes fill their disks. But the room for 400, 200 on each, must stay free: the pool gets what the
 nodes are promised, or a full disk would stop etcd of every cluster at once. A cluster counts with
 
 ```text
@@ -87,17 +85,17 @@ node goes first.
 | images | 20 |
 | **together** | **345 of 400** |
 
-`terraform plan` refuses a cluster, more nodes or larger disks that do not fit. A small test cluster of
+`tofu plan` refuses a cluster, more nodes or larger disks that do not fit. A small test cluster of
 three control-plane nodes and two workers with disks of 15 takes 4 × 15 + 3 × 15 + 5 = 110: for it raise
-`max_size_gib` to 460 first, if the two disks have the room, and run `make host`.
+`max_size_gib` to 460 first, if the SSDs have the room, and run `make host`.
 
 A worker of 40 GiB holds the system (4), the images of Kubernetes, Calico and Rook (4), about 40 images of
 applications (16) and logs, `emptyDir` volumes and a Ceph monitor (4), and stays below the 60 % at which
 a storage node starts to delete unused images. `k8s-lab-pool status` on the host shows what the clusters use.
 
-What happens when a disk fails is in `doc/runbooks/host-and-lxd.md` (the mirror) and `doc/runbooks/ceph.md` of
-k8s-lab. As the disks share a group, no node is created and the pool does not grow until the
-failed one has left it, whichever of the six it is.
+When an SSD fails the pool runs on with its other copy, and so does Ceph, with one storage node less. What to do is in
+`doc/runbooks/host-and-lxd.md` (the pool) and `doc/runbooks/ceph.md` (the storage node) of k8s-lab. No node is created and the pool does
+not grow until the failed disk has left the group.
 
 On the runner: the programs of `.tool-versions`, Ansible and the Python package `kubernetes`
 (k8s-lab's own environment has both: `uv run --project <k8s-lab> make …`), `git`, `openssl`.
@@ -108,8 +106,10 @@ On the runner: the programs of `.tool-versions`, Ansible and the Python package 
 make deps      # collections and charts
 make check     # syntax and types
 make host      # LXD objects, mgmt-1: 15–20 minutes
+export TF_VAR_state_passphrase=…   # encrypts the state: see "The state"
 make cluster   # lab-a's machines
 make addons    # Calico, MetalLB, Ceph and their checks
+make platform  # ingress, certificates, Argo CD, metrics, logs, Grafana
 kubectl --kubeconfig credentials/lab-a.kubeconfig get nodes
 ```
 
@@ -124,6 +124,161 @@ touches nothing else. `make destroy CLUSTER=lab-a CONFIRM=k8s-lab` removes it, t
 object in LXD, the node pool and the data on Ceph's volumes; it refuses, before it deletes anything, while
 there is another workload cluster. Neither has a default. The volume group and your volumes stay.
 
+## The platform
+
+`make platform` puts on the cluster what services need and what shows how they are. All of it is OpenTofu's, one file per service in
+`terraform/clusters/lab-a/platform/`; applications are Argo CD's.
+
+| Part | Replicas | Reached |
+|---|---|---|
+| Traefik `external` | 2 | a public IPv6 address of MetalLB, 443, and 80, which redirects |
+| Traefik `internal` | 2 | port 10443 of the host |
+| Grafana, with metrics and logs as data sources | 2 | `https://grafana.infra.lab.arpa:10443` |
+| Argo CD | 1 | `https://argocd.infra.lab.arpa:10443` |
+| cert-manager with a CA of the cluster's own | 1 | inside |
+| CloudNativePG, and one PostgreSQL for Grafana | 1 | inside, by Grafana only |
+| VictoriaMetrics: storage, insert and select, vmagent | 3, 1 and 1, 1 | inside, by Grafana only |
+| kube-state-metrics; node-exporter | 1; every node | inside |
+| Loki, in one process, its data in a bucket of Ceph | 1 | inside, by Grafana only |
+| Alloy: logs of all Pods; events of Kubernetes | every node; 1 | inside |
+
+Not there: alert rules, dashboards, single sign-on, backups of the database.
+
+Whoever does not want it deletes `terraform/clusters/lab-a/platform/` and `ingress_proxy` in `cluster/terraform.tfvars`; on a live
+cluster `tofu -chdir=terraform/clusters/lab-a/platform destroy` first ([what that removes](#what-a-removal-takes)).
+
+### Internal and public services
+
+Grafana and Argo CD open from the LAN, and from outside through your VPN into it, with the internet down as well:
+
+```text
+browser ─► host:10443 ─► LXD, on lab-a's load balancer ─► 10.91.0.200:10443, Traefik `internal` ─► the service
+```
+
+LXD listens on the port and opens a connection of its own inside the cluster's network: nothing is routed there,
+and the clusters stay isolated. It is `ingress_proxy` in `cluster/terraform.tfvars`; the port is any that is free on
+the host, the same in `platform/terraform.tfvars`, and part of every address. It listens on every IPv4 address of the host, so **the
+host's firewall decides who sees the login pages**.
+
+**A service of yours** needs an Ingress, and no `tls`:
+
+- `ingressClassName: internal` and the host `<name>.infra.lab.arpa`: for the LAN and the VPN, with the certificate that is there already;
+- `ingressClassName: external` and a public name: for the internet, on the address
+  `kubectl -n traefik-external get service traefik` shows. Its certificate is yours to bring: an issuer of cert-manager
+  for your public name and `internet: true` for its controller in `helm-values-namespaces.yaml`; until then Traefik answers with one nobody trusts.
+
+No class is the default: an Ingress without one is served by nobody. The two know nothing of each other's objects, and Argo CD and Grafana
+let in the internal one only, whatever an Ingress says. A Service of type LoadBalancer with IPv6 is public at once, without any Traefik: leave
+the type at ClusterIP.
+
+### The names
+
+They are in no DNS. A browser of its own for them, with a profile of its own, needs one rule; `192.0.2.10` is the host:
+
+```bash
+chromium --user-data-dir="$HOME/.config/chromium-infra" --host-resolver-rules="MAP *.infra.lab.arpa 192.0.2.10"
+```
+
+Other programs take a line of `/etc/hosts` for each name: `192.0.2.10 argocd.infra.lab.arpa grafana.infra.lab.arpa`. For the `argocd`
+CLI: `argocd login argocd.infra.lab.arpa:10443 --grpc-web --server-crt credentials/lab-a-ca.crt`.
+
+### The CA
+
+It is `credentials/lab-a-ca.crt`; import it once as an authority for websites. For Chromium on Linux
+(package `libnss3-tools`; the database is `~/.local/share/pki/nssdb` if there is no `~/.pki/nssdb`):
+
+```bash
+certutil -d sql:$HOME/.pki/nssdb -A -t "C,," -n lab-a -i credentials/lab-a-ca.crt
+```
+
+It can speak for `infra.lab.arpa` and names inside the cluster only. It lives ten years; its key is a Secret in the namespace
+`cert-manager` and leaves with the platform. A Pod that wants TLS for itself asks for a Certificate of the ClusterIssuer
+`internal-ca` for `<service>.<namespace>.svc`, and its clients trust `ca.crt` of that Secret, as Grafana does with its database.
+
+### The passwords
+
+Both logins are `admin`. The passwords in `platform/terraform.tfvars` are examples: on your server delete the two lines and give
+`TF_VAR_argocd_admin_password` and `TF_VAR_grafana_admin_password` the way the state gets its passphrase ([The state](#the-state)).
+
+- Argo CD: another password in the input and `make platform` change it.
+- Grafana reads its password once, when its database is made. Later change it in Grafana, or with the command below, and then in the
+  input. Without `--config` the command says it succeeded, and has changed an empty database of its own:
+
+  ```bash
+  kubectl -n grafana exec deploy/grafana -- grafana cli --homepath /usr/share/grafana --config /etc/grafana/grafana.ini \
+    admin reset-admin-password '<new>'
+  ```
+
+Whoever has the password of Argo CD has a shell in every Pod it deploys: its web terminal is on (`exec.enabled` in `helm-values-argocd.yaml`).
+
+### Who may talk to whom
+
+Every namespace of the platform is closed in both directions but for DNS. What is open is one list,
+`platform/helm-values-namespaces.yaml`; a workload you add to one of these namespaces has no network until it is there. The same holds for what
+leaves the cluster: only Argo CD's repository server reaches the internet. vmagent scrapes every Pod with the
+annotations `prometheus.io/scrape: "true"` and `prometheus.io/port`; if its namespace is closed, let vmagent in.
+
+### Volumes
+
+`storage` in `platform/terraform.tfvars` has every size and how long metrics and logs are kept, a month each. What it adds up to has to
+fit into Ceph, which holds a third of its disks: four volumes of 100 GiB make 126 GiB, and the example's sizes add up to 85.
+Ceph warns at 85 % and stops all writes a little later; `ceph_cluster_total_used_raw_bytes / ceph_cluster_total_bytes` in Grafana tells.
+
+On the test host this cluster stored about 10000 values a second, two copies of 5000, at about one byte each: 5 to 9 GiB on each of the three
+volumes in a month. What your applications add comes on top, so look at them after the first week.
+
+A volume grows, and never shrinks. The database and the buffer of vmagent take the new size with `make platform`. The volumes of
+vmstorage and Loki belong to a StatefulSet, whose template cannot change; grow them first, then let the next apply make it again. No Pod restarts:
+
+```bash
+for n in 0 1 2; do kubectl -n victoria-metrics patch pvc vmstorage-volume-vmstorage-$n -p '{"spec":{"resources":{"requests":{"storage":"20Gi"}}}}'; done
+kubectl -n victoria-metrics delete statefulset vmstorage --cascade=orphan
+make platform      # with metrics = "20Gi"
+```
+
+The bucket's quota is `logs`. At the quota Loki cannot write: it keeps what comes on its volume, then refuses it.
+
+### What an upgrade of the nodes does to it
+
+All workers are replaced one after another, and all of them take no new Pods from the start: what is on the first one waits until its
+successor is there. Asked once a second while all four were replaced, on the test host:
+
+| | Away |
+|---|---|
+| both Traefiks | never: 2400 requests each, every one answered |
+| Grafana | once for 2 minutes, while its database moved; two instances of the database would avoid it |
+| Argo CD | 28 seconds; what it has deployed runs on |
+| metrics in Grafana, logs in Grafana | up to 75 and 58 seconds more |
+| collection | no log line lost, no gap in the metrics above 45 seconds |
+
+It takes longer where the new node has to download its images over a slow line. After a restart of the whole host everything came back by itself in
+5 minutes.
+
+### What a removal takes
+
+`tofu -chdir=terraform/clusters/lab-a/platform destroy`, and `make destroy-cluster` before the cluster goes, delete the namespaces of the platform
+with everything in them: metrics, logs, Grafana's database, the passwords, the CA. **Delete Argo CD's Applications first**: while one
+of them waits for its finalizer, the namespace `argocd` does not go. A platform made again has a new CA to import. The
+definitions of kinds (CRDs) of cert-manager, Argo CD and CloudNativePG stay, those of Traefik go.
+
+## The state
+
+OpenTofu writes down what it has made in a state file next to each root; that of `addons` holds the
+cluster's admin kubeconfig, that of `platform` the passwords. All, and saved plans, are encrypted (`encryption.tofu`) with a passphrase of 16
+characters or more from the environment, `TF_VAR_state_passphrase`. `cluster`, `addons`, `platform`, `destroy-cluster` and
+`destroy` need it and stop without it. **Without the passphrase the state is lost**: keep a copy away from
+the runner (`openssl rand -base64 32` makes one).
+
+A secret manager can hand it over for one command, for example [SOPS](https://getsops.io/) from an encrypted
+file, which may be in Git:
+
+```bash
+sops exec-env secrets.env 'make cluster addons'
+```
+
+`credentials/` is not encrypted: keep it on an encrypted disk. Another passphrase, and other ways to keep it:
+`doc/runbooks/state-encryption.md` of k8s-lab.
+
 ## Your server
 
 Every address in the example is from a range for documentation. Replace:
@@ -134,7 +289,8 @@ Every address in the example is from a range for documentation. Replace:
    subnets if the host uses them already.
 3. `terraform/clusters/lab-a/addons/terraform.tfvars`: the range of MetalLB, next to `mgmt-1`'s in
    the same external prefix.
-4. Names, if you want others. A cluster's name is its directory, `name` in both
+4. `terraform/clusters/lab-a/platform/terraform.tfvars`: the passwords, the sizes of the volumes; the zone and the port, if you want others.
+5. Names, if you want others. A cluster's name is its directory, `name` in all
    `terraform.tfvars` and `CLUSTER` in the `Makefile`. Names and networks are fixed once a cluster lives.
 
 Another cluster is another directory next to `lab-a`, another network in `k8s_lab_cluster_networks`,
@@ -146,12 +302,11 @@ Copy the directory, then change where k8s-lab comes from: a comment at each plac
 
 | File | From | To |
 |---|---|---|
-| `Makefile` | `K8S_LAB_VERSION ?=` | `K8S_LAB_VERSION ?= v3.1.0`: `make deps` clones the release into `vendor/k8s-lab` |
+| `Makefile` | `K8S_LAB_VERSION ?=` | `K8S_LAB_VERSION ?= v3.2.0`: `make deps` clones the release into `vendor/k8s-lab` |
 | `ansible/ansible.cfg` | `roles_path = ../../../ansible/roles` | `roles_path = ../vendor/k8s-lab/ansible/roles` |
-| `terraform/clusters/lab-a/*/main.tf`, three `source` | `../../../../../../terraform/modules/…` | `git::https://github.com/kogeler/k8s-lab.git//terraform/modules/…?ref=v3.1.0` |
+| `terraform/clusters/lab-a/*/main.tf`, four `source` | `../../../../../../terraform/modules/…` | `git::https://github.com/kogeler/k8s-lab.git//terraform/modules/…?ref=v3.2.0` |
 
 Then `make deps check`. The release is the same in all of them; a new one is a change of
 all of them, and `.tool-versions`, `ansible/collections/requirements.yml` and the pins at the end of
-`group_vars/all.yml` follow that release. Decide where the Terraform state lives (the comment on
-`backend` in each root): it is a file next to the root now, Git ignores it, and it holds the
-cluster's admin kubeconfig.
+`group_vars/all.yml` follow that release. Decide where the state lives (the comment on `backend` in
+each root): it is a file next to the root now, and Git ignores it.

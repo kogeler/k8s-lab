@@ -26,3 +26,11 @@ cluster = {
   pod_cidrs     = ["10.245.0.0/16", "fd42:91:2::/56"]
   service_cidrs = ["10.96.0.0/16", "fd42:91:3::/112"]
 }
+
+# Port 10443 of the host, on every IPv4 address of it, leads to the same port of the internal Traefik (../platform), whose
+# address inside the cluster this is. Any port that is free on the host; not one of 20000-29999, where the
+# API servers are. Who reaches it is up to the host's firewall. Without ../platform delete this.
+ingress_proxy = {
+  target_address = "10.91.0.200"
+  ports          = { https = 10443 }
+}

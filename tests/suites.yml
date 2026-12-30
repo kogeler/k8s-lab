@@ -20,7 +20,8 @@ suites:
   # Fills the disks of a cluster on both halves of the mirror.
   storage: {size: small, ci: false, scenarios: [storage]}
   day2: {size: small, scenarios: [day2]}
-  workload-lxc: {size: small, scenarios: [management, workload-lxc]}
+  # With OpenTofu and an encrypted state; every other suite with Terraform.
+  workload-lxc: {size: small, terraform: tofu, scenarios: [management, workload-lxc]}
   isolation: {size: small, scenarios: [isolation]}
   substrate: {size: small, scenarios: [substrate, pool, bootstrap]}
   alt-vars: {size: small, scenarios: [substrate, bootstrap], vars: alt-vars.yml, opt_root: /opt/k8s-lab-alt}

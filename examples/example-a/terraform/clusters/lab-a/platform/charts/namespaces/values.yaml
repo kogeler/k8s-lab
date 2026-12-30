@@ -1,0 +1,18 @@
+# namespaces.<namespace>.<policy>: who reaches the Pods `pods` selects, and whom they reach.
+#   pods      labels of the Pods; {} for all of the namespace
+#   from, to  list of {ns, pods, ports}: `ns` left out is the same namespace, `pods` left out all of its Pods,
+#             both left out anybody, `ns: "*"` every namespace; a port is a number (TCP) or "9094/UDP", and always the container's
+#   metrics   ports vmagent scrapes
+#   api       true: the Pods call the Kubernetes API (6443)
+#   internet  true: they reach public addresses on 22 and 443, and no private ones
+namespaces: {}
+
+# The Pods that scrape.
+vmagent:
+  ns: victoria-metrics
+  pods: {app.kubernetes.io/name: victoria-metrics-agent}
+
+# Closed to `internet`: the private, shared and link-local ranges of both families.
+private:
+  v4: [10.0.0.0/8, 100.64.0.0/10, 169.254.0.0/16, 172.16.0.0/12, 192.168.0.0/16]
+  v6: ["fc00::/7", "fe80::/10"]

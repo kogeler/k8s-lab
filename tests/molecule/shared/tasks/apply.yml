@@ -5,14 +5,14 @@
 
 - name: "Workload | initialize the roots | {{ _name }}"
   ansible.builtin.command:
-    argv: [terraform, "-chdir={{ _roots }}/{{ item }}", init, -input=false, -no-color]
+    argv: ["{{ _terraform }}", "-chdir={{ _roots }}/{{ item }}", init, -input=false, -no-color]
   changed_when: false
   loop: [cluster, addons]
   delegate_to: localhost
 
 - name: "Workload | a workspace of its own | {{ _name }}"
   ansible.builtin.command:
-    argv: [terraform, "-chdir={{ _roots }}/{{ item }}", workspace, select, -or-create, -no-color, "{{ _name }}"]
+    argv: ["{{ _terraform }}", "-chdir={{ _roots }}/{{ item }}", workspace, select, -or-create, -no-color, "{{ _name }}"]
   changed_when: false
   loop: [cluster, addons]
   delegate_to: localhost
@@ -20,7 +20,7 @@
 # Two tasks, not a loop: the add-on root has nothing to do when the cluster root failed.
 - name: "Workload | apply the cluster root | {{ _name }}"
   ansible.builtin.command:
-    argv: "{{ ['terraform', '-chdir=' ~ _roots ~ '/cluster', 'apply', '-auto-approve'] + _c.args.cluster }}"
+    argv: "{{ [_terraform, '-chdir=' ~ _roots ~ '/cluster', 'apply', '-auto-approve'] + _c.args.cluster }}"
   environment: "{{ _c.env }}"
   register: _workload_cluster
   changed_when: "'Resources: 0 added, 0 changed, 0 destroyed' not in _workload_cluster.stdout"
@@ -28,7 +28,7 @@
 
 - name: "Workload | apply the add-on root | {{ _name }}"
   ansible.builtin.command:
-    argv: "{{ ['terraform', '-chdir=' ~ _roots ~ '/addons', 'apply', '-auto-approve'] + _c.args.addons }}"
+    argv: "{{ [_terraform, '-chdir=' ~ _roots ~ '/addons', 'apply', '-auto-approve'] + _c.args.addons }}"
   environment: "{{ _c.env }}"
   register: _workload_addons
   changed_when: "'Resources: 0 added, 0 changed, 0 destroyed' not in _workload_addons.stdout"
@@ -36,7 +36,7 @@
 
 - name: "Workload | read its kubeconfig | {{ _name }}"
   ansible.builtin.command:
-    argv: [terraform, "-chdir={{ _roots }}/addons", output, -raw, kubeconfig]
+    argv: ["{{ _terraform }}", "-chdir={{ _roots }}/addons", output, -raw, kubeconfig]
   environment: "{{ _c.env }}"
   register: _workload_kubeconfig
   changed_when: false

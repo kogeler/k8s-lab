@@ -12,24 +12,23 @@ lxd_flow_control_bridge: false
 # The bridge the external network with its router advertisements is behind. No address of
 # the host on it, MulticastSnooping=no.
 lxd_bridge_name: "br-ext"
-# The root disks of all nodes: a thin pool the role makes in the volume group, mirrored on two
-# hard disks. It takes 100 GiB on each and grows as the nodes fill up, to 400 at most,
-# which must stay free there. README.md has the sum behind the 400.
+# The root disks of all nodes: a thin pool the role makes in the volume group, a RAID 10 on four SSDs, which it
+# shares with Ceph's volumes. It holds 100 GiB and grows as the nodes fill up, to 400 at most: half of that, and 1 GiB for its
+# metadata, must stay free on each SSD. README.md has the sum behind the 400.
 lxd_pool:
   vg: vg-lab
   name: lxd-nodes
-  type: raid1
-  # `ssd` where the disks are: better, for etcd of every cluster is on this pool.
-  media: hdd
-  # Four members of etcd share two hard disks. `false` where they keep up; also later, on the live pool (README.md).
-  slow_disk_tuning: true
+  type: raid10
+  media: ssd
   devices:
-    - /dev/disk/by-id/ata-HDD-1
-    - /dev/disk/by-id/ata-HDD-2
+    - /dev/disk/by-id/nvme-SSD-1
+    - /dev/disk/by-id/nvme-SSD-2
+    - /dev/disk/by-id/nvme-SSD-3
+    - /dev/disk/by-id/nvme-SSD-4
   size_gib: 100
   max_size_gib: 400
   autoextend: {threshold: 70, percent: 20}
-# One logical volume on each of the four SSDs, for Ceph: one storage node of the cluster lab-a gets each
+# One logical volume on each of the SSDs, for Ceph: one storage node of the cluster lab-a gets each
 # (`host_disk` in terraform/clusters/lab-a/cluster/terraform.tfvars).
 lxd_disk_sources:
   ceph-a: "/dev/vg-lab/ceph-a"

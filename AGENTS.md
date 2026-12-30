@@ -51,12 +51,10 @@ The code is the truth for what is implemented; the decision records for why.
 - One owner per cluster: Ansible owns the host, LXD, the bootstrap cluster and
   `mgmt-1` for its whole life; Terraform owns workload clusters. No operation on a
   cluster needs both tools; its network and disks of the host are made before it.
-- Every Kubernetes object the project creates is in a chart under `charts/`. No
-  `kubectl apply -f`, no `kubernetes_manifest`, no `kubernetes.core.k8s` with
-  `state: present` for project objects. Two exceptions: the Cluster API
-  providers and cert-manager (installed and upgraded by `clusterctl`), and the
-  CAPN identity Secrets and their namespaces (role `capn_identity`), whose key
-  must not land in a Helm release record. Reads are fine.
+- Kubernetes objects come from Helm charts by default, the project's own from `charts/`. A manifest
+  (`kubernetes_manifest`, `kubernetes.core.k8s`) is fine where the approach justifies it, and a comment next to it says
+  why: CRDs that Helm would never upgrade, objects of `clusterctl`, the CAPN identity Secrets, whose key must not land
+  in a Helm release record. No `kubectl apply -f` by hand.
 - Templates of a ClusterClass are named after a hash of their spec; a change is
   a new template and a rollout, never an edit in place.
 - Every cluster has an internal LXD network of its own, isolated by an ACL no input
@@ -71,6 +69,8 @@ The code is the truth for what is implemented; the decision records for why.
   roles check it and change nothing of it but a listener that is too narrow.
 - Every role guards itself: on a live, pivoted host it decides from the state
   whether it has work and never re-creates, restarts or re-addresses.
+- The Terraform modules run with Terraform and OpenTofu: nothing only one of them knows. The example is for
+  OpenTofu with an encrypted state; how a deployment keeps its passphrase is not this repository's.
 - Common variables (`k8s_lab_*`) are read only as role-input defaults; a change
   updates [the contract](doc/variable-contract.md) and
   `tests/playbooks/group_vars/all.yml` in the same change (`make check`).

@@ -1,0 +1,115 @@
+# At the first installation both want to make the tables: one of them fails on the lock and starts again, until they are there.
+replicas: 2
+
+# One may be away at a time, and they are never on one node.
+podDisruptionBudget:
+  maxUnavailable: 1
+topologySpreadConstraints:
+  - maxSkew: 1
+    topologyKey: kubernetes.io/hostname
+    whenUnsatisfiable: DoNotSchedule
+    labelSelector:
+      matchLabels:
+        app.kubernetes.io/name: grafana
+deploymentStrategy:
+  type: RollingUpdate
+  rollingUpdate:
+    maxSurge: 1
+    maxUnavailable: 0
+
+resources:
+  requests:
+    cpu: 50m
+    memory: 256Mi
+  limits:
+    memory: 768Mi
+
+podAnnotations:
+  prometheus.io/scrape: "true"
+  prometheus.io/port: "3000"
+
+ingress:
+  enabled: true
+  ingressClassName: internal
+
+admin:
+  existingSecret: grafana-secrets
+
+extraSecretMounts:
+  - name: secrets
+    secretName: grafana-secrets
+    defaultMode: 288
+    mountPath: /etc/secrets/grafana
+    readOnly: true
+  - name: database
+    secretName: grafana-db-app
+    defaultMode: 288
+    mountPath: /etc/secrets/database
+    readOnly: true
+  # The certificate alone, not the key next to it in the Secret.
+  - name: database-ca
+    secretName: grafana-db-server
+    defaultMode: 288
+    mountPath: /etc/secrets/database-ca
+    readOnly: true
+    items:
+      - key: ca.crt
+        path: ca.crt
+
+# Known from the first start; nobody edits them in Grafana.
+datasources:
+  datasources.yaml:
+    apiVersion: 1
+    datasources:
+      - name: victoriametrics
+        uid: victoriametrics
+        type: prometheus
+        url: http://vmselect.victoria-metrics.svc:8481/select/0/prometheus/
+        access: proxy
+        isDefault: true
+        editable: false
+        jsonData:
+          # The scrape interval of vmagent.
+          timeInterval: 20s
+          httpMethod: POST
+      - name: loki
+        uid: loki
+        type: loki
+        url: http://loki.loki.svc:3100
+        access: proxy
+        editable: false
+
+# It never calls anybody outside the cluster and starts without the internet.
+grafana.ini:
+  analytics:
+    check_for_updates: false
+    check_for_plugin_updates: false
+    reporting_enabled: false
+    feedback_links_enabled: false
+  news:
+    news_feed_enabled: false
+  plugins:
+    preinstall_disabled: true
+    public_key_retrieval_disabled: true
+  security:
+    secret_key: $__file{/etc/secrets/grafana/secret-key}
+    disable_gravatar: true
+    cookie_secure: true
+  database:
+    type: postgres
+    host: grafana-db-rw.grafana.svc:5432
+    name: grafana
+    user: grafana
+    password: $__file{/etc/secrets/database/password}
+    ssl_mode: verify-full
+    ca_cert_path: /etc/secrets/database-ca/ca.crt
+  # The replicas agree on who sends an alert.
+  unified_alerting:
+    enabled: true
+    ha_listen_address: ${POD_IP}:9094
+    ha_advertise_address: ${POD_IP}:9094
+    ha_peers: grafana-headless:9094
+headlessService: true
+
+testFramework:
+  enabled: false

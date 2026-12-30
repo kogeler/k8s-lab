@@ -1,5 +1,9 @@
 # Plan-mode tests with a mocked Helm provider: what the module hands the charts,
 # what runs the upgrade gate, and which inputs it refuses.
+#
+# Terraform and OpenTofu run the same file. OpenTofu has no `override_during`: `make check` gives it a
+# copy without those lines. It also wants every attribute of an overridden object, and knows no `var`
+# in the variables of a run: these start from the outputs of the run `given`.
 
 mock_provider "helm" {}
 mock_provider "external" {
@@ -31,13 +35,20 @@ variables {
   }
 }
 
+# The variables above, as outputs.
+run "given" {
+  module {
+    source = "./tests/given"
+  }
+}
+
 run "hands_the_charts_their_values" {
   command = plan
 
   override_resource {
     target          = helm_release.capi_cluster_class
     override_during = plan
-    values          = { metadata = { revision = 4 } }
+    values          = { metadata = { revision = 4, app_version = "", chart = "", first_deployed = 0, last_deployed = 0, name = "", namespace = "", notes = "", values = "", version = "" } }
   }
   # Makes the computed attributes the configuration leaves unset known at plan
   # time (`atomic` among them).
@@ -142,7 +153,7 @@ run "virtual_machines_with_host_disks_and_cilium" {
 run "refuses_a_network_the_host_does_not_have" {
   command = plan
   variables {
-    cluster = merge(var.cluster, { network = "capi-int" })
+    cluster = merge(run.given.cluster, { network = "capi-int" })
   }
   expect_failures = [var.cluster]
 }
@@ -150,7 +161,7 @@ run "refuses_a_network_the_host_does_not_have" {
 run "refuses_an_even_control_plane" {
   command = plan
   variables {
-    cluster = merge(var.cluster, { control_plane = { count = 2 } })
+    cluster = merge(run.given.cluster, { control_plane = { count = 2 } })
   }
   expect_failures = [var.cluster]
 }
@@ -158,7 +169,7 @@ run "refuses_an_even_control_plane" {
 run "refuses_a_disk_that_holds_no_node" {
   command = plan
   variables {
-    cluster = merge(var.cluster, { worker_groups = { default = { count = 2, disk_gib = 5 } } })
+    cluster = merge(run.given.cluster, { worker_groups = { default = { count = 2, disk_gib = 5 } } })
   }
   expect_failures = [var.cluster]
 }
@@ -166,7 +177,7 @@ run "refuses_a_disk_that_holds_no_node" {
 run "refuses_a_single_worker" {
   command = plan
   variables {
-    cluster = merge(var.cluster, { worker_groups = { default = { count = 1 } } })
+    cluster = merge(run.given.cluster, { worker_groups = { default = { count = 1 } } })
   }
   expect_failures = [var.cluster]
 }
@@ -174,7 +185,7 @@ run "refuses_a_single_worker" {
 run "refuses_a_group_name_kubernetes_rejects" {
   command = plan
   variables {
-    cluster = merge(var.cluster, { worker_groups = { Big = { count = 2 } } })
+    cluster = merge(run.given.cluster, { worker_groups = { Big = { count = 2 } } })
   }
   expect_failures = [var.cluster]
 }
@@ -182,7 +193,7 @@ run "refuses_a_group_name_kubernetes_rejects" {
 run "refuses_single_stack_cidrs" {
   command = plan
   variables {
-    cluster = merge(var.cluster, { service_cidrs = ["10.96.0.0/16"] })
+    cluster = merge(run.given.cluster, { service_cidrs = ["10.96.0.0/16"] })
   }
   expect_failures = [var.cluster]
 }
@@ -190,7 +201,7 @@ run "refuses_single_stack_cidrs" {
 run "refuses_a_malformed_cidr" {
   command = plan
   variables {
-    cluster = merge(var.cluster, { pod_cidrs = ["300.0.0.0/8", "fd42:77:2::/56"] })
+    cluster = merge(run.given.cluster, { pod_cidrs = ["300.0.0.0/8", "fd42:77:2::/56"] })
   }
   expect_failures = [var.cluster]
 }
@@ -198,7 +209,7 @@ run "refuses_a_malformed_cidr" {
 run "refuses_a_version_without_a_patch" {
   command = plan
   variables {
-    cluster = merge(var.cluster, { kubernetes_version = "v1.37" })
+    cluster = merge(run.given.cluster, { kubernetes_version = "v1.37" })
   }
   expect_failures = [var.cluster]
 }
@@ -206,7 +217,7 @@ run "refuses_a_version_without_a_patch" {
 run "refuses_cilium_on_containers" {
   command = plan
   variables {
-    cluster = merge(var.cluster, { cni = "cilium" })
+    cluster = merge(run.given.cluster, { cni = "cilium" })
   }
   expect_failures = [var.cluster]
 }
@@ -214,7 +225,7 @@ run "refuses_cilium_on_containers" {
 run "refuses_an_unknown_medium" {
   command = plan
   variables {
-    cluster = merge(var.cluster, { node_type = "virtual-machine", worker_groups = { a = { host_disk = "ceph-a", host_disk_media = "nvme" }, b = {} } })
+    cluster = merge(run.given.cluster, { node_type = "virtual-machine", worker_groups = { a = { host_disk = "ceph-a", host_disk_media = "nvme" }, b = {} } })
   }
   expect_failures = [var.cluster]
 }
@@ -222,7 +233,7 @@ run "refuses_an_unknown_medium" {
 run "refuses_a_host_disk_on_containers" {
   command = plan
   variables {
-    cluster = merge(var.cluster, { worker_groups = { a = { host_disk = "ceph-a" }, b = {} } })
+    cluster = merge(run.given.cluster, { worker_groups = { a = { host_disk = "ceph-a" }, b = {} } })
   }
   expect_failures = [var.cluster]
 }
@@ -230,7 +241,7 @@ run "refuses_a_host_disk_on_containers" {
 run "refuses_two_machines_on_one_host_disk" {
   command = plan
   variables {
-    cluster = merge(var.cluster, { node_type = "virtual-machine", worker_groups = { a = { count = 2, host_disk = "ceph-a" } } })
+    cluster = merge(run.given.cluster, { node_type = "virtual-machine", worker_groups = { a = { count = 2, host_disk = "ceph-a" } } })
   }
   expect_failures = [var.cluster]
 }
@@ -238,7 +249,7 @@ run "refuses_two_machines_on_one_host_disk" {
 run "refuses_a_host_disk_given_as_a_path" {
   command = plan
   variables {
-    cluster = merge(var.cluster, { node_type = "virtual-machine", worker_groups = { a = { host_disk = "/dev/vg1/a" }, b = {} } })
+    cluster = merge(run.given.cluster, { node_type = "virtual-machine", worker_groups = { a = { host_disk = "/dev/vg1/a" }, b = {} } })
   }
   expect_failures = [var.cluster]
 }
@@ -246,7 +257,7 @@ run "refuses_a_host_disk_given_as_a_path" {
 run "refuses_a_host_disk_named_twice" {
   command = plan
   variables {
-    cluster = merge(var.cluster, { node_type = "virtual-machine", worker_groups = { a = { host_disk = "ceph-a" }, b = { host_disk = "ceph-a" } } })
+    cluster = merge(run.given.cluster, { node_type = "virtual-machine", worker_groups = { a = { host_disk = "ceph-a" }, b = { host_disk = "ceph-a" } } })
   }
   expect_failures = [var.cluster]
 }
@@ -256,7 +267,7 @@ run "host_ports_into_the_cluster" {
   override_resource {
     target          = helm_release.capi_cluster_class
     override_during = plan
-    values          = { metadata = { revision = 1 } }
+    values          = { metadata = { revision = 1, app_version = "", chart = "", first_deployed = 0, last_deployed = 0, name = "", namespace = "", notes = "", values = "", version = "" } }
   }
   variables {
     ingress_proxy = { listen_address = "192.0.2.10", target_address = "10.77.0.200", ports = { http = 80 }, proxy_protocol = true }
@@ -265,6 +276,22 @@ run "host_ports_into_the_cluster" {
     condition = (yamldecode(helm_release.capi_workload_cluster.values[0]).ingressProxy
     == { listenAddress = "192.0.2.10", targetAddress = "10.77.0.200", proxyProtocol = true, ports = { http = 80 } })
     error_message = "the Cluster chart gets the host ports"
+  }
+}
+
+run "host_ports_listen_on_every_ipv4_address_by_default" {
+  command = plan
+  override_resource {
+    target          = helm_release.capi_cluster_class
+    override_during = plan
+    values          = { metadata = { revision = 1, app_version = "", chart = "", first_deployed = 0, last_deployed = 0, name = "", namespace = "", notes = "", values = "", version = "" } }
+  }
+  variables {
+    ingress_proxy = { target_address = "10.77.0.200", ports = { https = 10443 } }
+  }
+  assert {
+    condition     = yamldecode(helm_release.capi_workload_cluster.values[0]).ingressProxy.listenAddress == "0.0.0.0"
+    error_message = "without listen_address a host port listens on 0.0.0.0"
   }
 }
 
@@ -279,8 +306,8 @@ run "refuses_a_host_port_out_of_range" {
 run "refuses_virtual_machines_without_kvm" {
   command = plan
   variables {
-    management = merge(var.management, { vm_supported = false })
-    cluster    = merge(var.cluster, { node_type = "virtual-machine" })
+    management = merge(run.given.management, { vm_supported = false })
+    cluster    = merge(run.given.cluster, { node_type = "virtual-machine" })
   }
   expect_failures = [var.cluster]
 }
@@ -304,7 +331,7 @@ run "refuses_an_ipv6_host_address" {
 run "refuses_a_pod_network_outside_of_ula" {
   command = plan
   variables {
-    cluster = merge(var.cluster, { pod_cidrs = ["10.244.0.0/16", "2001:db8:1::/56"] })
+    cluster = merge(run.given.cluster, { pod_cidrs = ["10.244.0.0/16", "2001:db8:1::/56"] })
   }
   expect_failures = [var.cluster]
 }
@@ -312,7 +339,7 @@ run "refuses_a_pod_network_outside_of_ula" {
 run "refuses_an_unknown_node_type" {
   command = plan
   variables {
-    cluster = merge(var.cluster, { node_type = "microvm" })
+    cluster = merge(run.given.cluster, { node_type = "microvm" })
   }
   expect_failures = [var.cluster]
 }

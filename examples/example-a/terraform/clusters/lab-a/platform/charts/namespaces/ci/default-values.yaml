@@ -1,0 +1,15 @@
+namespaces:
+  one: {}
+  two:
+    web:
+      pods: {app: web}
+      from:
+        - {ports: [8080]}
+        - {ns: one, ports: [8081]}
+        - {ns: one, pods: {app: client}, ports: [8081, "9094/UDP"]}
+      to:
+        - {pods: {app: db}, ports: [5432]}
+        - {ns: "*"}
+      metrics: [9100]
+      api: true
+      internet: true

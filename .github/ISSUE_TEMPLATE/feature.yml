@@ -7,8 +7,8 @@ body:
       value: |
         Please check `ROADMAP.md` first — many likely enhancements are already
         listed there. See `CONTRIBUTING.md` for what is intentionally out of
-        scope (site-specific data, privileged containers, raw manifest
-        application, rules in the host's firewall) and `doc/decisions/` for why.
+        scope (site-specific data, privileged containers, rules in the
+        host's firewall) and `doc/decisions/` for why.
   - type: textarea
     id: motivation
     attributes:

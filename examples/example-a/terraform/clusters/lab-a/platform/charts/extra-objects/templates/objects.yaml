@@ -1,0 +1,4 @@
+{{- range $_, $object := .Values.objects }}
+---
+{{ toYaml $object }}
+{{- end }}

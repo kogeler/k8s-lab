@@ -21,4 +21,4 @@ changed (doc/development.md, "Done"). -->
 - [ ] Docs of what changed are updated; generated pages regenerated.
 - [ ] A change to `k8s_lab_*` variables updates `doc/variable-contract.md` and `tests/playbooks/group_vars/all.yml`.
 - [ ] An entry under `## [Unreleased]` at the top of `CHANGELOG.md` (heading created if missing).
-- [ ] No raw manifest application introduced.
+- [ ] Kubernetes objects come from Helm charts; a manifest has its reason next to it.

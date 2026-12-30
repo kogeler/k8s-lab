@@ -44,12 +44,24 @@ def config() -> dict:
 def matrix() -> list[dict]:
     """One job per suite a runner has room for."""
     return [{"name": name, "scenarios": " ".join(suite["scenarios"]), "vars": suite.get("vars", ""),
+             "terraform": suite.get("terraform", "terraform"),
              "opt_root": suite.get("opt_root", "/opt/capi-lab")}
             for name, suite in config()["suites"].items() if suite.get("ci", True)]
 
 
+def still_to_take_mb(stats: str) -> int:
+    """What running VMs may yet take: their size less what they hold (`virsh domstats --balloon`)."""
+    size, held = (sum(int(kib) for kib in re.findall(rf"balloon\.{key}=(\d+)", stats)) for key in ("current", "rss"))
+    return max(0, size - held) // 1024
+
+
 def free_memory_mb() -> int:
-    return int(re.search(r"MemAvailable:\s+(\d+)", pathlib.Path("/proc/meminfo").read_text()).group(1)) // 1024
+    available = int(re.search(r"MemAvailable:\s+(\d+)", pathlib.Path("/proc/meminfo").read_text()).group(1)) // 1024
+    try:
+        stats = subprocess.run(["virsh", "-c", "qemu:///system", "domstats", "--state", "--balloon", "--list-running"], capture_output=True, text=True, timeout=30).stdout
+    except (OSError, subprocess.TimeoutExpired):
+        stats = ""
+    return available - still_to_take_mb(stats)
 
 
 class Run:
@@ -62,6 +74,7 @@ class Run:
         # Options and variables of the `make` that called this script are not the stand's.
         for inherited in ("MAKEFLAGS", "MFLAGS", "MAKEOVERRIDES", "MAKELEVEL", "VARS"):
             self.env.pop(inherited, None)
+        self.env["TERRAFORM"] = suite.get("terraform", "terraform")
         self.process: subprocess.Popen | None = None
         self.result, self.minutes = "not started", 0
 
@@ -176,13 +189,23 @@ def destroy() -> int:
     return 1 if failed else 0
 
 
+def room(memory: int) -> int:
+    """Refuses a VM the machine has no memory for: it would take it bit by bit, until the kernel kills the largest process."""
+    free = free_memory_mb() - RESERVE_MB
+    if memory <= free:
+        return 0
+    print(f"ERROR: a VM of {memory // 1024} GiB, and {max(0, free) // 1024} GiB are free besides what running VMs may still take "
+          f"and {RESERVE_MB // 1024} GiB for the machine itself", file=sys.stderr)
+    return 1
+
+
 def show() -> int:
     known = config()
     for name, suite in known["suites"].items():
         size = known["sizes"][suite["size"]]
         where = "local and CI" if suite.get("ci", True) else "local"
         print(f"{name:19} {size['K8SLAB_MEM_MB'] // 1024:3} GiB {size['K8SLAB_VCPUS']:3} vCPUs  {where:13} {' '.join(suite['scenarios'])}"
-              f"{' VARS=' + suite['vars'] if 'vars' in suite else ''}")
+              f"{' VARS=' + suite['vars'] if 'vars' in suite else ''}{' TERRAFORM=' + suite['terraform'] if 'terraform' in suite else ''}")
     return 0
 
 
@@ -195,10 +218,13 @@ def main() -> int:
     runner.add_argument("--jobs", type=int, default=1)
     runner.add_argument("--from", dest="first")
     runner.add_argument("suites", nargs="*")
+    commands.add_parser("room").add_argument("memory", type=int, help="MiB of a new VM")
     options = parser.parse_args()
     if options.command == "matrix":
         print(json.dumps({"include": matrix()}))
         return 0
+    if options.command == "room":
+        return room(options.memory)
     if options.command == "run":
         return run(options.suites, options.jobs, options.first)
     return {"list": show, "destroy": destroy}[options.command]()

@@ -1,0 +1,168 @@
+{{- define "platform-probe.security" -}}
+allowPrivilegeEscalation: false
+readOnlyRootFilesystem: true
+runAsNonRoot: true
+runAsUser: 65532
+capabilities: {drop: [ALL]}
+seccompProfile: {type: RuntimeDefault}
+{{- end -}}
+# Two replicas on two nodes: while nodes are replaced one of them always answers.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: page
+  namespace: {{ .Release.Namespace }}
+spec:
+  replicas: 2
+  selector:
+    matchLabels: {app: page}
+  template:
+    metadata:
+      labels: {app: page}
+    spec:
+      automountServiceAccountToken: false
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: DoNotSchedule
+          labelSelector:
+            matchLabels: {app: page}
+      containers:
+        - name: page
+          image: {{ .Values.image }}
+          args: [netexec, --http-port=8080, --udp-port=-1, --delay-shutdown=10]
+          ports: [{name: http, containerPort: 8080}]
+          readinessProbe:
+            httpGet: {path: /hostname, port: http}
+            periodSeconds: 3
+          securityContext:
+            {{- include "platform-probe.security" . | nindent 12 }}
+          resources:
+            requests: {cpu: 10m, memory: 16Mi}
+            limits: {memory: 64Mi}
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: page
+  namespace: {{ .Release.Namespace }}
+spec:
+  maxUnavailable: 1
+  selector:
+    matchLabels: {app: page}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: page
+  namespace: {{ .Release.Namespace }}
+spec:
+  selector: {app: page}
+  ports: [{name: http, port: 80, targetPort: http}]
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: page
+  namespace: {{ .Release.Namespace }}
+spec:
+  ingressClassName: external
+  rules:
+    - host: {{ .Values.host }}
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend: {service: {name: page, port: {name: http}}}
+---
+# Without a class: served by nobody.
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: classless
+  namespace: {{ .Release.Namespace }}
+spec:
+  rules:
+    - host: classless.{{ .Values.domain }}
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend: {service: {name: page, port: {name: http}}}
+{{- range $service := list "grafana" "argocd" }}
+---
+# The mistake of a tired evening: an internal service with the public class. Its policy still says no.
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: platform-probe-mistake
+  namespace: {{ $service }}
+spec:
+  ingressClassName: external
+  rules:
+    - host: mistake-{{ $service }}.example.test
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend: {service: {name: {{ ternary "grafana" "argocd-server" (eq $service "grafana") }}, port: {number: 80}}}
+{{- end }}
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: writer
+  namespace: {{ .Release.Namespace }}
+spec:
+  automountServiceAccountToken: false
+  containers:
+    - name: writer
+      image: {{ .Values.image }}
+      command: [sh, -c, "echo {{ .Values.line }}; exec /agnhost pause"]
+      securityContext:
+        {{- include "platform-probe.security" . | nindent 8 }}
+      resources:
+        requests: {cpu: 5m, memory: 16Mi}
+        limits: {memory: 64Mi}
+---
+# One line for each door, "<host:port> <REFUSED|TIMEOUT|...>", or "open"; the page is the one that must be open.
+apiVersion: v1
+kind: Pod
+metadata:
+  name: intruder
+  namespace: {{ .Release.Namespace }}
+spec:
+  restartPolicy: Never
+  automountServiceAccountToken: false
+  containers:
+    - name: intruder
+      image: {{ .Values.image }}
+      command: [sh, -c]
+      args:
+        - |
+          for door in page:80 {{ .Values.closed | replace "," " " }}; do
+            for i in 1 2 3 4 5 6 7 8 9 10; do
+              said=$(/agnhost connect --timeout=3s "$door" 2>&1) && said=open
+              [ "$door" = page:80 ] && [ "$said" != open ] || break
+              sleep 3
+            done
+            echo "$door $said"
+          done
+      securityContext:
+        {{- include "platform-probe.security" . | nindent 8 }}
+      resources:
+        requests: {cpu: 5m, memory: 16Mi}
+        limits: {memory: 64Mi}
+{{- range $name, $host := dict "inside" (printf "page.%s.svc" .Release.Namespace) "foreign" "www.example.com" }}
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: {{ $name }}
+  namespace: {{ $.Release.Namespace }}
+spec:
+  secretName: {{ $name }}
+  dnsNames: [{{ $host }}]
+  privateKey: {algorithm: ECDSA, size: 256}
+  issuerRef: {kind: ClusterIssuer, name: internal-ca}
+{{- end }}

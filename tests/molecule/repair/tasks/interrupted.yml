@@ -16,7 +16,7 @@
 
 - name: "Verify | repair | the next plan has the gate in it again"
   ansible.builtin.command:
-    argv: "{{ ['terraform', '-chdir=' ~ _roots ~ '/cluster', 'plan'] + _c.args.cluster + [_unusable] }}"
+    argv: "{{ [_terraform, '-chdir=' ~ _roots ~ '/cluster', 'plan'] + _c.args.cluster + [_unusable] }}"
   environment: "{{ _c.env }}"
   register: _verify_interrupted_plan
   changed_when: false

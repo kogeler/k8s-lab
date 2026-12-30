@@ -1,0 +1,130 @@
+fullnameOverride: alloy-logs
+crds:
+  create: false
+
+controller:
+  type: daemonset
+  # Every node, the control plane included.
+  tolerations:
+    - operator: Exists
+  podAnnotations:
+    prometheus.io/scrape: "true"
+    prometheus.io/port: "12345"
+  volumes:
+    extra:
+      - name: data
+        hostPath:
+          path: /var/lib/alloy
+          type: DirectoryOrCreate
+
+alloy:
+  enableReporting: false
+  # How far it has read: on the node, for as long as the node lives.
+  storagePath: /var/lib/alloy
+  mounts:
+    varlog: true
+    extra:
+      - name: data
+        mountPath: /var/lib/alloy
+  # Root, since only root reads the logs; without any further right.
+  securityContext:
+    allowPrivilegeEscalation: false
+    readOnlyRootFilesystem: true
+    capabilities:
+      drop: [ALL]
+    seccompProfile:
+      type: RuntimeDefault
+  resources:
+    requests:
+      cpu: 30m
+      memory: 128Mi
+    limits:
+      memory: 384Mi
+  configMap:
+    content: |
+      logging {
+        level  = "warn"
+        format = "logfmt"
+      }
+
+      // The Pods of this node.
+      discovery.kubernetes "pods" {
+        role = "pod"
+        selectors {
+          role  = "pod"
+          field = "spec.nodeName=" + sys.env("HOSTNAME")
+        }
+      }
+
+      discovery.relabel "logs" {
+        targets = discovery.kubernetes.pods.targets
+
+        rule {
+          source_labels = ["__meta_kubernetes_namespace"]
+          target_label  = "namespace"
+        }
+        rule {
+          source_labels = ["__meta_kubernetes_pod_name"]
+          target_label  = "pod"
+        }
+        rule {
+          source_labels = ["__meta_kubernetes_pod_container_name"]
+          target_label  = "container"
+        }
+        rule {
+          source_labels = ["__meta_kubernetes_pod_node_name"]
+          target_label  = "node"
+        }
+        rule {
+          source_labels = ["__meta_kubernetes_pod_uid", "__meta_kubernetes_pod_container_name"]
+          separator     = "/"
+          target_label  = "__path__"
+          replacement   = "/var/log/pods/*$1/*.log"
+        }
+      }
+
+      local.file_match "logs" {
+        path_targets = discovery.relabel.logs.output
+      }
+
+      loki.source.file "logs" {
+        targets    = local.file_match.logs.targets
+        forward_to = [loki.process.logs.receiver]
+      }
+
+      loki.process "logs" {
+        stage.cri {}
+        // The file's name changes with every restart of a container: not a label.
+        stage.label_drop {
+          values = ["filename"]
+        }
+        forward_to = [loki.write.loki.receiver]
+      }
+
+      loki.write "loki" {
+        endpoint {
+          url = "http://loki.loki.svc:3100/loki/api/v1/push"
+          // Without end. While Loki is away nothing more is read: the files on the node keep it, as far as the kubelet
+          // keeps them (five of 10 MiB for each container).
+          max_backoff_retries = 0
+        }
+      }
+
+# It lists Pods and nothing else; the chart's default reads every Secret of the cluster.
+rbac:
+  rules:
+    - apiGroups: [""]
+      resources: [pods]
+      verbs: [get, list, watch]
+  # The chart needs an entry here as well.
+  clusterRules:
+    - nonResourceURLs: [/metrics]
+      verbs: [get]
+
+configReloader:
+  resources:
+    requests:
+      cpu: 5m
+      memory: 16Mi
+    limits:
+      memory: 64Mi

@@ -3,7 +3,12 @@ name = "lab-a"
 # Addresses for this cluster's Services: a part of the external prefix (a placeholder of
 # RFC 3849) that neither the router nor mgmt-1's range hands out.
 metallb = {
-  pool = { rangeV6 = "2001:db8:42:100::b00-2001:db8:42:100::bff" }
+  pool = {
+    rangeV6 = "2001:db8:42:100::b00-2001:db8:42:100::bff"
+    # In the cluster's own network, above LXD's DHCP (.2 to .199): for a Service that asks for one by name.
+    # Not reachable from outside but through a port of the host (../cluster, ingress_proxy).
+    internalRangeV4 = "10.91.0.200-10.91.0.209"
+  }
 }
 
 # An OSD on every storage node, monitors on three of them. The daemons' memory leaves room for

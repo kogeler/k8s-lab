@@ -1,0 +1,87 @@
+# Loki as one process. Its data is in a bucket of Ceph; what it has accepted and not written there yet is on a volume.
+deploymentMode: Monolithic
+
+loki:
+  # One tenant: neither Alloy nor Grafana names one.
+  auth_enabled: false
+  commonConfig:
+    replication_factor: 1
+    # It is alone: nobody to find over the network before it starts.
+    ring:
+      kvstore:
+        store: inmemory
+  analytics:
+    reporting_enabled: false
+  storage:
+    type: s3
+    bucketNames:
+      chunks: loki
+    # The keys come from the environment (extraEnvFrom).
+    s3:
+      endpoint: http://rook-ceph-rgw-ceph-objectstore.rook-ceph.svc
+      region: us-east-1
+      s3ForcePathStyle: true
+      insecure: true
+  schemaConfig:
+    configs:
+      - from: "2026-01-01"
+        object_store: s3
+        store: tsdb
+        schema: v13
+        index:
+          prefix: index_
+          period: 24h
+  # Deletes what is older than `limits_config.retention_period`.
+  compactor:
+    retention_enabled: true
+    delete_request_store: s3
+  ingester:
+    chunk_encoding: snappy
+    wal:
+      # What a restart may take of its memory limit to read the write-ahead log.
+      replay_memory_ceiling: 400MB
+  limits_config:
+    query_timeout: 1m
+    split_queries_by_interval: 1h
+  querier:
+    max_concurrent: 4
+  podAnnotations:
+    prometheus.io/scrape: "true"
+    prometheus.io/port: "3100"
+
+singleBinary:
+  replicas: 1
+  # It watches ConfigMaps for alert rules: there are none.
+  sidecar: false
+  extraEnvFrom:
+    - secretRef:
+        name: loki-bucket
+  persistence:
+    storageClass: ceph-block
+  resources:
+    requests:
+      cpu: 100m
+      memory: 384Mi
+    limits:
+      memory: 1Gi
+
+backend:
+  replicas: 0
+read:
+  replicas: 0
+write:
+  replicas: 0
+
+# What the chart adds by itself, for installations much larger than this.
+gateway:
+  enabled: false
+chunksCache:
+  enabled: false
+resultsCache:
+  enabled: false
+lokiCanary:
+  enabled: false
+test:
+  enabled: false
+ruler:
+  enabled: false

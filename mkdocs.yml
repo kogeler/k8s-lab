@@ -114,6 +114,7 @@ nav:
       - Host reboot: runbooks/host-reboot.md
       - CAPN identity: runbooks/capn-identity.md
       - Kubeconfigs: runbooks/kubeconfig.md
+      - Encrypted state: runbooks/state-encryption.md
       - Workload clusters: runbooks/workload-clusters.md
       - Backup and recovery: runbooks/backup-restore.md
       - Certificates: runbooks/certificates.md
@@ -141,6 +142,7 @@ nav:
       - decisions/0018-ceph-on-host-disks.md
       - decisions/0019-one-network-per-cluster.md
       - decisions/0020-node-disks-in-one-thin-pool.md
+      - decisions/0021-terraform-and-opentofu.md
   - Reference:
       - Roles: reference/roles.md
       - Terraform modules: reference/terraform.md
