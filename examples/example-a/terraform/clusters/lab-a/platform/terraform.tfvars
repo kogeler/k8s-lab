@@ -9,13 +9,12 @@ address = "10.91.0.200"
 # The port of the host, as in ../cluster (ingress_proxy.ports).
 port = 10443
 
-# Examples, and public ones. On a server of your own delete both lines and give the passwords in the environment,
-# as TF_VAR_argocd_admin_password and TF_VAR_grafana_admin_password, from where the state's passphrase comes from.
-argocd_admin_password  = "example-argocd-not-a-secret"
-grafana_admin_password = "example-grafana-not-a-secret"
+# No password is here: OpenBao makes them. Its own key comes from the environment, TF_VAR_openbao_unseal_key, and is written into
+# the cluster once; another key needs another number here and more steps than that (doc/runbooks/openbao.md of k8s-lab).
+openbao_unseal_key_revision = 1
 
 # On four volumes of 100 GiB Ceph holds about 130 GiB with its three copies, and stops all writes when it is full.
-# This adds up to 85: 3 × 10 for metrics, 5, 30 for logs, 10, 10.
+# This adds up to 87: 3 × 10 for metrics, 5, 30 for logs, 10, 10, 2.
 storage = {
   metrics           = "10Gi"
   metrics_retention = "30d"
@@ -24,4 +23,5 @@ storage = {
   logs_retention    = "30d"
   logs_buffer       = "10Gi"
   grafana_db        = "10Gi"
+  openbao           = "2Gi"
 }

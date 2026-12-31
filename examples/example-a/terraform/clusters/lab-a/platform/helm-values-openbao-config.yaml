@@ -1,0 +1,16 @@
+# The version of the server (helm-openbao.tf).
+image: quay.io/openbao/openbao:2.7.4
+
+# <namespace>: {<name>: <length>}. Each is generated once, inside OpenBao; a new line makes a new one and touches no other. A line taken
+# away removes nothing from OpenBao. Which Secret it goes to is in the file of the application (`app-secrets`).
+secrets:
+  argocd:
+    # bcrypt reads no more than 72.
+    admin-password: 48
+    server-secretkey: 64
+    redis-password: 48
+  grafana:
+    admin-password: 48
+    # Encrypts what Grafana keeps secret in its database: with another one that is lost.
+    secret-key: 64
+    db-password: 48

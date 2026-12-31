@@ -1,3 +1,29 @@
+resource "helm_release" "grafana_secrets" {
+  name      = "grafana-secrets"
+  namespace = "grafana"
+  chart     = "${path.module}/charts/app-secrets"
+
+  values = [yamlencode({ secrets = {
+    grafana-secrets = {
+      from = ["admin-password", "secret-key"]
+      data = {
+        admin-user     = "admin"
+        admin-password = "{{ .admin_password }}"
+        secret-key     = "{{ .secret_key }}"
+      }
+    }
+    # For the database, which takes a new password at once, and for Grafana.
+    grafana-db-app = {
+      from   = ["db-password"]
+      type   = "kubernetes.io/basic-auth"
+      labels = { "cnpg.io/reload" = "" }
+      data   = { username = "grafana", password = "{{ .db_password }}" }
+    }
+  } })]
+
+  depends_on = [helm_release.external_secrets, helm_release.openbao_config]
+}
+
 # Grafana's PostgreSQL, a release of its own: the removal of Grafana leaves the data.
 resource "helm_release" "grafana_db" {
   name      = "grafana-db"
@@ -28,10 +54,9 @@ resource "helm_release" "grafana_db" {
         imageName = "ghcr.io/cloudnative-pg/postgresql:19.0-202612280809-minimal-trixie@sha256:6d49d27c46357c97e4e6b3226c5a7128abf20f342ee8efb5571ac501c64ba800"
         # One: Ceph has three copies of its volume, and a lost node costs a start on another one. A budget for the only
         # instance would block every drain.
-        instances = 1
-        enablePDB = false
-        # Name, user and password: the operator writes them into the Secret grafana-db-app.
-        bootstrap    = { initdb = { database = "grafana", owner = "grafana" } }
+        instances    = 1
+        enablePDB    = false
+        bootstrap    = { initdb = { database = "grafana", owner = "grafana", secret = { name = "grafana-db-app" } } }
         certificates = { serverCASecret = "grafana-db-server", serverTLSSecret = "grafana-db-server" }
         storage      = { storageClass = "ceph-block", size = var.storage.grafana_db }
         resources = {
@@ -43,13 +68,7 @@ resource "helm_release" "grafana_db" {
     }
   } })]
 
-  depends_on = [helm_release.cloudnative_pg, helm_release.internal_ca]
-}
-
-# Encrypts what Grafana keeps secret in its database. Made once: with another one those secrets are lost.
-resource "random_password" "grafana_secret_key" {
-  length  = 32
-  special = false
+  depends_on = [helm_release.cloudnative_pg, helm_release.internal_ca, helm_release.grafana_secrets]
 }
 
 resource "helm_release" "grafana" {
@@ -66,16 +85,6 @@ resource "helm_release" "grafana" {
       ingress       = { hosts = [local.grafana_host] }
       "grafana.ini" = { server = { domain = local.grafana_host, root_url = local.grafana_url } }
     }),
-    yamlencode({ extraObjects = [{
-      apiVersion = "v1"
-      kind       = "Secret"
-      metadata   = { name = "grafana-secrets", namespace = "grafana" }
-      stringData = {
-        admin-user     = "admin"
-        admin-password = var.grafana_admin_password
-        secret-key     = random_password.grafana_secret_key.result
-      }
-    }] }),
   ]
 
   depends_on = [

@@ -1,0 +1,4 @@
+image: quay.io/openbao/openbao:2.7.4
+secrets:
+  one: {password: 48, key: 64}
+  two: {password: 48}

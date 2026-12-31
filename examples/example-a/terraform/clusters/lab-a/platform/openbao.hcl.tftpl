@@ -1,0 +1,133 @@
+ui = false
+
+# Clients inside the cluster only. The certificate is of `internal-ca`.
+listener "tcp" {
+  address       = "[::]:8200"
+  tls_cert_file = "/openbao/tls/tls.crt"
+  tls_key_file  = "/openbao/tls/tls.key"
+}
+
+# Metrics and nothing else, for vmagent.
+listener "tcp" {
+  address     = "[::]:9101"
+  tls_disable = true
+  telemetry {
+    metrics_only                   = true
+    unauthenticated_metrics_access = true
+  }
+}
+
+telemetry {
+  prometheus_retention_time = "1h"
+  disable_hostname          = true
+}
+
+storage "raft" {
+  path = "/openbao/data"
+}
+
+seal "static" {
+  current_key_id = "${revision}"
+  current_key    = "file:///openbao/unseal/${revision}.key"
+%{ if change ~}
+  previous_key_id = "${revision - 1}"
+  previous_key    = "file:///openbao/unseal/${revision - 1}.key"
+%{ endif ~}
+}
+
+# Who asked for what, to the log and so to Loki; values are hashed. Never set the log level to `trace`: it writes them out.
+audit "file" "stdout" {
+  options = {
+    file_path = "stdout"
+  }
+}
+
+# Once, on empty storage: who may log in. All else is set up by the Job of charts/openbao-config. The root token of this step is
+# revoked at its end. A change here reaches a storage that exists only by hand.
+initialize "login" {
+  request "kubernetes" {
+    operation = "update"
+    path      = "sys/auth/kubernetes"
+    data = {
+      type = "kubernetes"
+    }
+  }
+  request "kubernetes-config" {
+    operation = "update"
+    path      = "auth/kubernetes/config"
+    data = {
+      kubernetes_host = "https://kubernetes.default.svc"
+    }
+  }
+
+  request "admin-policy" {
+    operation = "update"
+    path      = "sys/policies/acl/openbao-admin"
+    data = {
+      policy = <<-POLICY
+        path "*" {
+          capabilities = ["create", "read", "update", "patch", "delete", "list", "scan", "sudo"]
+        }
+      POLICY
+    }
+  }
+  request "admin-role" {
+    operation = "update"
+    path      = "auth/kubernetes/role/openbao-admin"
+    data = {
+      bound_service_account_names      = ["openbao-admin"]
+      bound_service_account_namespaces = ["openbao"]
+      audience                         = "openbao"
+      token_policies                   = ["openbao-admin"]
+      token_ttl                        = "10m"
+      token_max_ttl                    = "1h"
+    }
+  }
+
+  # It makes secrets and cannot read or replace one. Whoever writes policies and roles can give himself more: this keeps the Job
+  # from mistakes, not an attacker who has become the Job.
+  request "config-policy" {
+    operation = "update"
+    path      = "sys/policies/acl/openbao-config"
+    data = {
+      policy = <<-POLICY
+        path "sys/mounts/kv" {
+          capabilities = ["create", "update"]
+        }
+        path "sys/policies/password/*" {
+          capabilities = ["create", "read", "update"]
+        }
+        path "sys/policies/acl/app-*" {
+          capabilities = ["create", "update"]
+        }
+        path "auth/kubernetes/role/app-*" {
+          capabilities = ["create", "update"]
+        }
+        path "sys/workflows/manage/generate" {
+          capabilities = ["create", "update"]
+        }
+        path "sys/workflows/execute/generate" {
+          capabilities = ["create", "update"]
+        }
+        path "kv/data/*" {
+          capabilities = ["create"]
+        }
+        path "kv/metadata/*" {
+          capabilities = ["read"]
+        }
+      POLICY
+    }
+  }
+  request "config-role" {
+    operation = "update"
+    path      = "auth/kubernetes/role/openbao-config"
+    data = {
+      bound_service_account_names      = ["openbao-config"]
+      bound_service_account_namespaces = ["openbao"]
+      audience                         = "openbao"
+      token_policies                   = ["openbao-config"]
+      token_ttl                        = "15m"
+      token_max_ttl                    = "15m"
+    }
+  }
+}

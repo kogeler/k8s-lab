@@ -11,6 +11,27 @@ copy of the section here (no rewriting, no expansion).
 
 ---
 
+## [Unreleased]
+
+### Added
+
+- **OpenBao makes every password of the platform of `examples/example-a`** and External Secrets hands them to the applications. The owner gives
+  one key, `TF_VAR_openbao_unseal_key`; no password is in an input, the state, a Helm release or a log.
+- Targets `secret-show`, `secret-rotate`, `secret-set`, `openbao-snapshot` and `openbao-restore` in the example, whose `platform` ends with a
+  snapshot in `credentials/backup/`. [Runbook](doc/runbooks/openbao.md) for a lost volume, a cluster made again, a first set-up that broke off and
+  another unseal key.
+- An example of an application of Argo CD that takes its secrets from OpenBao, in the README of `examples/example-a`.
+
+### Changed
+
+- **The platform of `examples/example-a` needs OpenTofu 1.11** and takes no `argocd_admin_password` and no `grafana_admin_password`.
+
+### Fixed
+
+- **The metrics of an API server no longer vanish from the platform of `examples/example-a`** when they grow above 16 MiB, vmagent's default limit.
+
+---
+
 ## [3.2.0] — 2026-12-29
 
 ### Added

@@ -1,0 +1,10 @@
+# secrets.<Secret>: a Secret of the release's namespace, made of what kv/<namespace>/ holds in OpenBao.
+#   from     names under kv/<namespace>/
+#   data     keys of the Secret; a template that knows each name of `from`, with _ for -, as .<name> and the time it was made as
+#            .<name>_created
+#   labels, type
+#   shared   true: somebody else writes keys of his own into it. They stay, and so does the Secret when the release goes.
+secrets: {}
+
+# Waits until all of them are there, so that no application starts without.
+kubectlImage: "registry.k8s.io/kubectl:v1.37.2@sha256:fe049faa65ae483ac200009a949a68fa4c9985daea12c9cb1195c9c7965301fc"

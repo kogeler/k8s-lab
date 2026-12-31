@@ -28,6 +28,9 @@ export K8SLAB_LXD_POOL_GB ?= 310
 
 # What the owner of a real host keeps in a secret manager. Not a secret here: a test cluster's state.
 export TF_VAR_state_passphrase ?= k8s-lab-tests-not-a-secret
+# Another one each time. Only the first ever reaches OpenBao: a cluster keeps the key it has, and is not asked whether it is this one.
+export TF_VAR_openbao_unseal_key ?= $(shell openssl rand -base64 32)
+export OPENBAO_CHECK_KEY := no
 
 .PHONY: up verify watch down
 up:

@@ -1,7 +1,7 @@
 """The platform of examples/example-a on the local test host, seen from outside of the cluster.
 
-verify.py check      what is open, what is closed, metrics, logs, Argo CD, budgets, the CA; changes nothing but its own probe
-verify.py failures   one Pod at a time taken away: the database, Loki, a vmstorage; what was stored is still there
+verify.py check      what is open, what is closed, OpenBao, metrics, logs, Argo CD, budgets, the CA; changes nothing but its own probe
+verify.py failures   one Pod at a time taken away: OpenBao, the database, Loki, a vmstorage; what was stored is still there
 verify.py watch S    asks every service each second for S seconds, or until it is interrupted, and prints the gaps
 
 Run by `make -C tests/examples verify`. It needs the credentials the example wrote and the test VM.
@@ -10,6 +10,8 @@ Run by `make -C tests/examples verify`. It needs the credentials the example wro
 import base64
 import concurrent.futures
 import datetime
+import functools
+import hashlib
 import json
 import os
 import pathlib
@@ -31,7 +33,7 @@ EXAMPLE = ROOT / "examples" / os.environ.get("EXAMPLE", "example-a")
 CLUSTER = "lab-a"
 KUBECONFIG, CA = EXAMPLE / f"credentials/{CLUSTER}.kubeconfig", EXAMPLE / f"credentials/{CLUSTER}-ca.crt"
 PROBE = "platform-probe"
-PLATFORM = ["traefik-external", "traefik-internal", "cert-manager", "argocd", "victoria-metrics", "exporters", "loki", "alloy", "cnpg-system", "grafana"]
+PLATFORM = ["traefik-external", "traefik-internal", "cert-manager", "openbao", "external-secrets", "argocd", "victoria-metrics", "exporters", "loki", "alloy", "cnpg-system", "grafana"]
 BUDGETS = ["grafana/grafana", "traefik-external/traefik", "traefik-internal/traefik", "victoria-metrics/vmstorage"]
 failed = []
 
@@ -49,7 +51,8 @@ GRAFANA, ARGOCD = f"grafana.{DOMAIN}", f"argocd.{DOMAIN}"
 
 
 def say(ok, what, detail=""):
-    print(f"{'ok  ' if ok else 'FAIL'} {what}{': ' + str(detail) if detail != '' else ''}", flush=True)
+    # The end of the line with it: the checks print side by side.
+    print(f"{'ok  ' if ok else 'FAIL'} {what}{': ' + str(detail) if detail != '' else ''}\n", end="", flush=True)
     if not ok:
         failed.append(what)
 
@@ -67,6 +70,12 @@ def kubectl(*arguments, **more):
 
 def get(*arguments):
     return json.loads(kubectl("get", *arguments, "-o", "json"))
+
+
+@functools.cache
+def secret(app, name):
+    """What `make secret-show` prints."""
+    return run(EXAMPLE / "openbao.sh", CLUSTER, "show", app, name).rstrip("\n")
 
 
 def on_host(command, check=True):
@@ -105,11 +114,12 @@ def ask(name, path="/", data=None, headers=None, tls=TLS, method=None, follow=Tr
         return 0, str(getattr(error, "reason", error)), ""
 
 
-BASIC = {"Authorization": "Basic " + base64.b64encode(f"admin:{IN['grafana_admin_password']}".encode()).decode()}
+def basic():
+    return {"Authorization": "Basic " + base64.b64encode(f"admin:{secret('grafana', 'admin-password')}".encode()).decode()}
 
 
 def grafana(path, data=None, **more):
-    status, body, _ = ask(GRAFANA, path, data, BASIC, **more)
+    status, body, _ = ask(GRAFANA, path, data, basic(), **more)
     if status != 200:
         raise RuntimeError(f"Grafana {path[:80]}: {status} {body[:300]}")
     return json.loads(body)
@@ -154,7 +164,7 @@ def until(what, seconds=180, pause=5):
 def probe():
     line = f"probe-{int(time.time())}-{os.getpid()}"
     closed = ["loki.loki.svc:3100", "vmselect.victoria-metrics.svc:8481", "vminsert.victoria-metrics.svc:8480", "vmstorage.victoria-metrics.svc:8482",
-              "grafana-db-rw.grafana.svc:5432", "grafana.grafana.svc:80", "argocd-server.argocd.svc:80", "argocd-redis.argocd.svc:6379"]
+              "grafana-db-rw.grafana.svc:5432", "grafana.grafana.svc:80", "argocd-server.argocd.svc:80", "argocd-redis.argocd.svc:6379", "openbao.openbao.svc:8200"]
     run("helm", "--kubeconfig", KUBECONFIG, "uninstall", PROBE, "-n", PROBE, "--ignore-not-found", "--wait")
     # A comma separates values for --set.
     values = json.dumps({"domain": DOMAIN, "line": line, "closed": ",".join(closed)})
@@ -173,11 +183,11 @@ def check_access():
     say(status == 200 and url == f"https://{GRAFANA}:{PORT}/login", "Grafana opens, its redirect stays on the port", url or body)
     status, body, _ = ask(GRAFANA, tls=ssl.create_default_context())
     say(status == 0 and "certificate verify failed" in body, "Grafana without the CA is refused by the client", body)
-    say(ask(GRAFANA, "/login", {"user": "admin", "password": IN["grafana_admin_password"]})[0] == 200, "Grafana: login")
+    say(ask(GRAFANA, "/login", {"user": "admin", "password": secret("grafana", "admin-password")})[0] == 200, "Grafana: login")
     status = ask(GRAFANA, "/login", {"user": "admin", "password": "wrong"})[0]
     say(status == 401, "Grafana: a wrong password is refused", status)
     say(ask(ARGOCD)[0] == 200, "Argo CD opens")
-    say(ask(ARGOCD, "/api/v1/session", {"username": "admin", "password": IN["argocd_admin_password"]})[0] == 200, "Argo CD: login")
+    say(ask(ARGOCD, "/api/v1/session", {"username": "admin", "password": secret("argocd", "admin-password")})[0] == 200, "Argo CD: login")
     status = ask(ARGOCD, "/api/v1/session", {"username": "admin", "password": "wrong"})[0]
     say(status == 401, "Argo CD: a wrong password is refused", status)
     status = ask(f"nothing.{DOMAIN}")[0]
@@ -297,7 +307,34 @@ def check_objects():
                if not c.get("resources", {}).get("limits", {}).get("memory") or not c["resources"].get("requests", {}).get("memory")]
     say(not without, "every container has a request and a limit of memory", without)
     claims = [c for c in get("pvc", "-A")["items"] if c["metadata"]["namespace"] in PLATFORM]
-    say(len(claims) == 6 and all(c["spec"]["storageClassName"] == "ceph-block" and c["status"]["phase"] == "Bound" for c in claims), "six volumes on ceph-block", len(claims))
+    say(len(claims) == 7 and all(c["spec"]["storageClassName"] == "ceph-block" and c["status"]["phase"] == "Bound" for c in claims), "seven volumes on ceph-block", len(claims))
+
+
+def bao_as(namespace, account, role, *arguments):
+    """`bao` with the rights of a ServiceAccount: the exit code and what it said."""
+    token = kubectl("-n", namespace, "create", "token", account, "--audience", "openbao")
+    script = 'read -r jwt; BAO_TOKEN=$(printf %s "$jwt" | bao write -field=token "auth/kubernetes/login" role="$0" jwt=-) || exit 9; export BAO_TOKEN; exec bao "$@"'
+    done = subprocess.run(["kubectl", "--kubeconfig", str(KUBECONFIG), "-n", "openbao", "exec", "-i", "openbao-0", "-c", "openbao", "--", "sh", "-c", script, role, *arguments],
+                          input=token, capture_output=True, text=True, timeout=60)
+    return done.returncode, done.stdout + done.stderr
+
+
+def check_openbao():
+    said = json.loads(kubectl("-n", "openbao", "exec", "openbao-0", "-c", "openbao", "--", "bao", "status", "-format=json", check=False))
+    say(said["initialized"] and not said["sealed"], "OpenBao is unsealed", said["version"])
+    objects = get("externalsecrets", "-A")["items"]
+    late = [o["metadata"]["name"] for o in objects if not any(c["type"] == "Ready" and c["status"] == "True" for c in o.get("status", {}).get("conditions", []))]
+    say(len(objects) >= 4 and not late, f"{len(objects)} ExternalSecrets are ready", late or "")
+    code, said = bao_as("argocd", "app-secrets", "app-argocd", "kv", "get", "-mount=kv", "-field=created", "argocd/admin-password")
+    say(code == 0, "OpenBao: a namespace reads its own secret", said if code else "")
+    for what, call in (("a namespace does not read another one's", ("argocd", "app-secrets", "app-argocd", "kv", "get", "-mount=kv", "-field=created", "grafana/admin-password")),
+                       ("a namespace does not write its own", ("argocd", "app-secrets", "app-argocd", "kv", "put", "-mount=kv", "argocd/admin-password", "value=x")),
+                       ("another account has no login", ("argocd", "default", "app-argocd", "token", "lookup")),
+                       ("another namespace has no login", (PROBE, "default", "app-argocd", "token", "lookup")),
+                       ("another account is no administrator", ("argocd", "app-secrets", "openbao-admin", "token", "lookup"))):
+        code, said = bao_as(*call)
+        refused = code != 0 and ("permission denied" in said or "not authorized" in said)
+        say(refused, f"OpenBao: {what}", "" if refused else said.strip()[-200:])
 
 
 def check_ca():
@@ -332,20 +369,26 @@ def shell(token, namespace, pod, container, command, expect):
         got = wire.recv(4096)
         if b" 101 " not in got.split(b"\r\n")[0]:
             return got.split(b"\r\n")[0].decode()
-        for text in (json.dumps({"operation": "resize", "cols": 80, "rows": 24}), json.dumps({"operation": "stdin", "data": command + "\n"})):
-            time.sleep(2)
-            data, mask = text.encode(), os.urandom(4)
+
+        def send(message):
+            data, mask = json.dumps(message).encode(), os.urandom(4)
             head = bytes([0x81, 0x80 | len(data)]) if len(data) < 126 else bytes([0x81, 0xFE]) + struct.pack(">H", len(data))
             wire.sendall(head + mask + bytes(b ^ mask[i % 4] for i, b in enumerate(data)))
-        end = time.time() + 20
-        wire.settimeout(5)
-        while time.time() < end:
+
+        time.sleep(2)
+        send({"operation": "resize", "cols": 80, "rows": 24})
+        wire.settimeout(3)
+        # Argo CD tries one shell after another; what is typed while it is at one the Pod does not have is lost. So type again.
+        for _ in range(8):
+            send({"operation": "stdin", "data": command + "\n"})
             try:
-                got += wire.recv(65536)
+                while more := wire.recv(65536):
+                    got += more
+                    if expect.encode() in got:
+                        return True
             except TimeoutError:
-                break
-            if expect.encode() in got:
-                return True
+                continue
+            break
         return got[-300:].decode(errors="replace")
 
 
@@ -357,7 +400,7 @@ def check_argocd():
             status = get("-n", "argocd", "application", name).get("status", {})
             return status.get("health", {}).get("status") == "Healthy" and status.get("sync", {}).get("status") == "Synced"
         say(bool(until(healthy, 240)), "Argo CD deploys an application from a public chart")
-        token = json.loads(ask(ARGOCD, "/api/v1/session", {"username": "admin", "password": IN["argocd_admin_password"]})[1])["token"]
+        token = json.loads(ask(ARGOCD, "/api/v1/session", {"username": "admin", "password": secret("argocd", "admin-password")})[1])["token"]
         pod = get("-n", namespace, "pods")["items"][0]
         said = shell(token, namespace, pod["metadata"]["name"], pod["spec"]["containers"][0]["name"], "echo $((6*7))-terminal", "42-terminal")
         say(said is True, "Argo CD's web terminal opens a shell", "" if said is True else said)
@@ -370,7 +413,7 @@ def check_argocd():
 
 def check():
     line, closed = probe()
-    jobs = [(check_access,), (check_public,), (check_closed, closed), (check_metrics,), (check_logs, line), (check_objects,), (check_ca,), (check_argocd,)]
+    jobs = [(check_access,), (check_openbao,), (check_public,), (check_closed, closed), (check_metrics,), (check_logs, line), (check_objects,), (check_ca,), (check_argocd,)]
     with concurrent.futures.ThreadPoolExecutor(len(jobs)) as pool:
         for job, done in [(j, pool.submit(*j)) for j in jobs]:
             try:
@@ -387,14 +430,33 @@ def ready(namespace, *selector):
     kubectl("-n", namespace, "wait", "pod", *selector, "--for=condition=Ready", "--timeout=300s")
 
 
+def fingerprints():
+    return {(namespace, name): hashlib.sha256(run(EXAMPLE / "openbao.sh", CLUSTER, "show", namespace, name).encode()).hexdigest()
+            for namespace, name in (("argocd", "admin-password"), ("grafana", "secret-key"))}
+
+
+def openbao_away():
+    before, since, answers = fingerprints(), time.time(), []
+    kubectl("-n", "openbao", "delete", "pod", "openbao-0", "--wait=false")
+
+    def back():
+        answers.append(ask(GRAFANA, "/api/user", headers=basic())[0] == 200 and ask(ARGOCD, "/api/version")[0] == 200)
+        pod = get("-n", "openbao", "pod", "openbao-0", "--ignore-not-found") if time.time() - since > 10 else {}
+        return any(c["type"] == "Ready" and c["status"] == "True" for c in pod.get("status", {}).get("conditions", [])) and not pod["metadata"].get("deletionTimestamp")
+    say(bool(until(back, 300, 1)), "OpenBao taken away: it unseals itself", f"after {time.time() - since:.0f} s")
+    say(all(answers), "Grafana and Argo CD answer all the while", f"{len(answers)} times")
+    say(until(fingerprints, 60) == before, "what OpenBao held is there")
+
+
 def failures():
+    openbao_away()
     uid = "platform-probe"
     grafana("/api/dashboards/db", {"dashboard": {"uid": uid, "title": "Platform probe", "panels": []}, "overwrite": True})
     since = time.time()
     kubectl("-n", "grafana", "delete", "pod", "-l", "cnpg.io/cluster=grafana-db")
     kept = until(lambda: grafana(f"/api/dashboards/uid/{uid}")["dashboard"]["title"], 300, 3)
     say(kept == "Platform probe", "the database's Pod taken away: the dashboard is there", f"after {time.time() - since:.0f} s")
-    ask(GRAFANA, f"/api/dashboards/uid/{uid}", headers=BASIC, method="DELETE")
+    ask(GRAFANA, f"/api/dashboards/uid/{uid}", headers=basic(), method="DELETE")
 
     before = {(s, line) for _, s, line in logs('{namespace="argocd"}', 60)}
     since = time.time()
@@ -410,10 +472,14 @@ def failures():
                                        input=json.dumps({"apiVersion": "policy/v1", "kind": "Eviction", "metadata": {"name": pod, "namespace": "victoria-metrics"}}), capture_output=True, text=True)
     query = 'count(count_over_time(up{job="kubelet"}[2m] offset 3m))'
     want = number(query)
+    uid = lambda: get("-n", "victoria-metrics", "pod", "vmstorage-0")["metadata"]["uid"]
+    first = uid()
     say(evict("vmstorage-0").returncode == 0, "a vmstorage is evicted")
     second = evict("vmstorage-1")
     say("disruption budget" in second.stderr, "a second one is not", second.stderr.strip()[-120:])
     say(number(query) == want, "with one away the answer is the same", want)
+    # The one that goes is ready until its end.
+    until(lambda: uid() != first, 120, 1)
     ready("victoria-metrics", "vmstorage-0")
 
 
@@ -429,10 +495,10 @@ def watch(seconds):
     ask_metrics = "/api/datasources/proxy/uid/victoriametrics/api/v1/query?query=up"
     asked = {
         "Traefik internal": lambda: ask(f"nothing.{DOMAIN}", timeout=3)[0] == 404,
-        "Grafana": lambda: ask(GRAFANA, "/api/user", headers=BASIC, timeout=3)[0] == 200,
+        "Grafana": lambda: ask(GRAFANA, "/api/user", headers=basic(), timeout=3)[0] == 200,
         "Argo CD": lambda: ask(ARGOCD, "/healthz", timeout=3)[0] == 200,
-        "metrics through Grafana": lambda: ask(GRAFANA, ask_metrics, headers=BASIC, timeout=3)[0] == 200,
-        "logs through Grafana": lambda: ask(GRAFANA, ask_loki, headers=BASIC, timeout=3)[0] == 200,
+        "metrics through Grafana": lambda: ask(GRAFANA, ask_metrics, headers=basic(), timeout=3)[0] == 200,
+        "logs through Grafana": lambda: ask(GRAFANA, ask_loki, headers=basic(), timeout=3)[0] == 200,
     }
     stop, answers = threading.Event(), {name: [] for name in [*asked, "Traefik external"]}
     signal.signal(signal.SIGINT, lambda *_: stop.set())

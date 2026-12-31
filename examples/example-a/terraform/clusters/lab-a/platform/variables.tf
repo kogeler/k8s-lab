@@ -18,26 +18,36 @@ variable "port" {
   type        = number
 }
 
-variable "argocd_admin_password" {
-  description = "Password of `admin` in Argo CD. A change here changes it."
+variable "openbao_unseal_key" {
+  description = "The one secret of the platform, from the environment: 32 random bytes in base64 (`openssl rand -base64 32`)."
   type        = string
   sensitive   = true
+  ephemeral   = true
 
   validation {
-    condition     = length(var.argocd_admin_password) >= 12 && length(var.argocd_admin_password) <= 72
-    error_message = "12 to 72 characters: bcrypt reads no more."
+    condition     = can(regex("^[A-Za-z0-9+/]{43}=$", var.openbao_unseal_key))
+    error_message = "32 bytes in base64: openssl rand -base64 32."
   }
 }
 
-variable "grafana_admin_password" {
-  description = "Password of `admin` in Grafana, read once, when its database is made. Later it is changed in Grafana (README.md)."
+variable "openbao_unseal_key_revision" {
+  description = "Counts the unseal keys. The key is written into the cluster only when this grows (doc/runbooks/openbao.md of k8s-lab)."
+  type        = number
+  default     = 1
+}
+
+variable "openbao_unseal_key_change" {
+  description = "True while OpenBao goes from the key of the revision before to this one: it knows both."
+  type        = bool
+  default     = false
+}
+
+variable "openbao_unseal_key_previous" {
+  description = "The key before, from the environment, while `openbao_unseal_key_change` is true."
   type        = string
   sensitive   = true
-
-  validation {
-    condition     = length(var.grafana_admin_password) >= 12
-    error_message = "12 characters or more."
-  }
+  ephemeral   = true
+  default     = null
 }
 
 variable "storage" {
@@ -54,6 +64,7 @@ variable "storage" {
     # What Loki has accepted and not yet written to the bucket.
     logs_buffer = optional(string, "10Gi")
     grafana_db  = optional(string, "10Gi")
+    openbao     = optional(string, "2Gi")
   })
   default  = {}
   nullable = false

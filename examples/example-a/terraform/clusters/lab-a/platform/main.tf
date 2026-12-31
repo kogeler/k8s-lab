@@ -1,9 +1,10 @@
-# The platform of the cluster lab-a, after ../addons: two ingresses, certificates, Argo CD, metrics, logs, Grafana with its
-# database. One file per service, helm-<service>.tf, with its values next to it; who may talk to whom is in
+# The platform of the cluster lab-a, after ../addons: two ingresses, certificates, OpenBao with the passwords of all of it, Argo CD,
+# metrics, logs, Grafana with its database. One file per service, helm-<service>.tf, with its values next to it; who may talk to whom is in
 # helm-values-namespaces.yaml. It stands alone: without it delete this directory and `ingress_proxy` in ../cluster/terraform.tfvars.
 
 terraform {
-  required_version = ">= 1.9"
+  # Write-only attributes and ephemeral variables: the unseal key of OpenBao.
+  required_version = ">= 1.11"
 
   required_providers {
     external = {
@@ -18,13 +19,10 @@ terraform {
       source  = "hashicorp/kubernetes"
       version = ">= 3.0"
     }
-    random = {
-      source  = "hashicorp/random"
-      version = ">= 3.7"
-    }
   }
 
-  # As in ../cluster, under another key. This state holds the passwords of Argo CD and Grafana.
+  # As in ../cluster, under another key. This state holds the way into the cluster, and none of the
+  # platform's passwords.
 }
 
 locals {

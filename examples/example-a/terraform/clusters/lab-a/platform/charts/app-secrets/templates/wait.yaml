@@ -1,0 +1,59 @@
+{{- /* Helm waits for Jobs of a hook, and not for an ExternalSecret. */}}
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: app-secrets-wait
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: app-secrets-wait
+rules:
+  - apiGroups: [external-secrets.io]
+    resources: [externalsecrets]
+    verbs: [get, list, watch]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: app-secrets-wait
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: app-secrets-wait}
+subjects:
+  - {kind: ServiceAccount, name: app-secrets-wait, namespace: {{ .Release.Namespace }}}
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: app-secrets-wait
+  annotations:
+    helm.sh/hook: post-install,post-upgrade
+    helm.sh/hook-delete-policy: before-hook-creation,hook-succeeded
+spec:
+  backoffLimit: 3
+  template:
+    metadata:
+      labels: {app.kubernetes.io/name: app-secrets-wait}
+    spec:
+      restartPolicy: Never
+      serviceAccountName: app-secrets-wait
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65534
+        runAsGroup: 65534
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+        - name: wait
+          image: {{ .Values.kubectlImage }}
+          args:
+            - wait
+            - externalsecret
+            - --selector=app.kubernetes.io/instance={{ .Release.Name }}
+            - --for=condition=Ready
+            - --timeout=180s
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+          resources:
+            requests: {cpu: 10m, memory: 32Mi}
+            limits: {memory: 128Mi}
