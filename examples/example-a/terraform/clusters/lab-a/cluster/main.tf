@@ -52,7 +52,7 @@ provider "helm" {
 module "workload_cluster" {
   # The repository this example is in. In a repository of its own, from Git at the tag of
   # vendor/k8s-lab:
-  #   source = "git::https://github.com/kogeler/k8s-lab.git//terraform/modules/workload_cluster?ref=v3.2.0"
+  #   source = "git::https://github.com/kogeler/k8s-lab.git//terraform/modules/workload_cluster?ref=v3.3.0"
   source = "../../../../../../terraform/modules/workload_cluster"
 
   management = merge(local.handoff, { mgmt_kubeconfig_path = "${var.credentials_dir}/mgmt.kubeconfig" })

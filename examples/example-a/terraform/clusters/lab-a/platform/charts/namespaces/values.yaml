@@ -10,7 +10,7 @@ namespaces: {}
 # The Pods that scrape.
 vmagent:
   ns: victoria-metrics
-  pods: {app.kubernetes.io/name: victoria-metrics-agent}
+  pods: {app.kubernetes.io/name: vmagent}
 
 # Closed to `internet`: the private, shared and link-local ranges of both families.
 private:

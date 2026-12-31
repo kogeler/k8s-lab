@@ -140,6 +140,10 @@ def versions() -> str:
             rows.append((f"{chart} chart (example)", version, str(source.relative_to(ROOT))))
         for chart, version in re.findall(r'(?m)^\s*(\w+)_chart_version\s*=\s*"([^"]+)"', text):
             rows.append((f"{chart} chart (example)", version, str(source.relative_to(ROOT))))
+        # What an operator runs, when the version is not its chart's.
+        for name, version in re.findall(r'(?m)^\s*(\w+)_version\s*=\s*"(v[\d.]+)"', text):
+            if not name.endswith("_chart"):
+                rows.append((f"{name.replace('_', '-')} (example)", version, str(source.relative_to(ROOT))))
         for image, tag in re.findall(r'(?m)^\s*imageName\s*=\s*"([^":]+):([^"@]+)@', text):
             rows.append((f"image `{image}` (example)", f"{tag} (by digest)", str(source.relative_to(ROOT))))
     fixture = ROOT / "tests/fixtures/terraform/workload"

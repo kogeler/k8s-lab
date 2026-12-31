@@ -64,7 +64,7 @@ datasources:
       - name: victoriametrics
         uid: victoriametrics
         type: prometheus
-        url: http://vmselect.victoria-metrics.svc:8481/select/0/prometheus/
+        url: http://vmselect-metrics.victoria-metrics.svc:8481/select/0/prometheus/
         access: proxy
         isDefault: true
         editable: false

@@ -2,6 +2,7 @@ apiVersion: v2
 name: platform-probe
 description: |
   Test fixture for the platform of examples/example-a (tests/examples/verify.py): a public web page, Ingresses that
-  must not be served, a Pod that tries the doors that must be closed, a line in the log, certificates of the internal CA.
+  must not be served, a Pod that tries the doors that must be closed, a line in the log, certificates of the internal CA,
+  metrics by a scrape object of its own.
 type: application
 version: 1.0.0

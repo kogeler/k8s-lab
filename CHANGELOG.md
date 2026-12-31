@@ -11,7 +11,7 @@ copy of the section here (no rewriting, no expansion).
 
 ---
 
-## [Unreleased]
+## [3.3.0] — 2026-12-31
 
 ### Added
 
@@ -25,6 +25,8 @@ copy of the section here (no rewriting, no expansion).
 ### Changed
 
 - **The platform of `examples/example-a` needs OpenTofu 1.11** and takes no `argocd_admin_password` and no `grafana_admin_password`.
+- **VictoriaMetrics of that platform runs through its operator**: the volumes of the metrics grow with their size in `terraform.tfvars`, and an
+  application may bring a `VMPodScrape` or another scrape object of its own instead of annotations.
 
 ### Fixed
 
@@ -182,6 +184,8 @@ Cluster API, with unprivileged LXC system containers as nodes.
 
 ---
 
+[3.3.0]: https://github.com/kogeler/k8s-lab/releases/tag/v3.3.0
+[3.2.0]: https://github.com/kogeler/k8s-lab/releases/tag/v3.2.0
 [3.1.0]: https://github.com/kogeler/k8s-lab/releases/tag/v3.1.0
 [3.0.0]: https://github.com/kogeler/k8s-lab/releases/tag/v3.0.0
 [2.0.0]: https://github.com/kogeler/k8s-lab/releases/tag/v2.0.0

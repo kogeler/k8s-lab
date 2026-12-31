@@ -41,8 +41,8 @@ Every version the project pins, read from the file that pins it. Binaries the ho
 | loki chart (example) | `22.8.1` | `examples/example-a/terraform/clusters/lab-a/platform/helm-loki.tf` |
 | openbao chart (example) | `0.30.9` | `examples/example-a/terraform/clusters/lab-a/platform/helm-openbao.tf` |
 | traefik chart (example) | `43.4.0` | `examples/example-a/terraform/clusters/lab-a/platform/helm-traefik.tf` |
-| victoria-metrics-agent chart (example) | `0.55.0` | `examples/example-a/terraform/clusters/lab-a/platform/helm-victoria-metrics.tf` |
-| victoria-metrics-cluster chart (example) | `0.58.0` | `examples/example-a/terraform/clusters/lab-a/platform/helm-victoria-metrics.tf` |
+| victoria-metrics-operator chart (example) | `0.69.0` | `examples/example-a/terraform/clusters/lab-a/platform/helm-victoria-metrics.tf` |
+| victoria-metrics (example) | `v1.159.0` | `examples/example-a/terraform/clusters/lab-a/platform/helm-victoria-metrics.tf` |
 | Terraform provider `hashicorp/external` | `2.4.2` | fixture `.terraform.lock.hcl` |
 | Terraform provider `hashicorp/helm` | `3.3.0` | fixture `.terraform.lock.hcl` |
 | Terraform provider `hashicorp/kubernetes` | `3.5.0` | fixture `.terraform.lock.hcl` |

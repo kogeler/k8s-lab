@@ -34,7 +34,7 @@ CLUSTER = "lab-a"
 KUBECONFIG, CA = EXAMPLE / f"credentials/{CLUSTER}.kubeconfig", EXAMPLE / f"credentials/{CLUSTER}-ca.crt"
 PROBE = "platform-probe"
 PLATFORM = ["traefik-external", "traefik-internal", "cert-manager", "openbao", "external-secrets", "argocd", "victoria-metrics", "exporters", "loki", "alloy", "cnpg-system", "grafana"]
-BUDGETS = ["grafana/grafana", "traefik-external/traefik", "traefik-internal/traefik", "victoria-metrics/vmstorage"]
+BUDGETS = ["grafana/grafana", "traefik-external/traefik", "traefik-internal/traefik", "victoria-metrics/vmstorage-metrics"]
 failed = []
 
 
@@ -163,8 +163,9 @@ def until(what, seconds=180, pause=5):
 
 def probe():
     line = f"probe-{int(time.time())}-{os.getpid()}"
-    closed = ["loki.loki.svc:3100", "vmselect.victoria-metrics.svc:8481", "vminsert.victoria-metrics.svc:8480", "vmstorage.victoria-metrics.svc:8482",
-              "grafana-db-rw.grafana.svc:5432", "grafana.grafana.svc:80", "argocd-server.argocd.svc:80", "argocd-redis.argocd.svc:6379", "openbao.openbao.svc:8200"]
+    closed = ["loki.loki.svc:3100", "vmselect-metrics.victoria-metrics.svc:8481", "vminsert-metrics.victoria-metrics.svc:8480",
+              "vmstorage-metrics.victoria-metrics.svc:8482", "grafana-db-rw.grafana.svc:5432", "grafana.grafana.svc:80",
+              "argocd-server.argocd.svc:80", "argocd-redis.argocd.svc:6379", "openbao.openbao.svc:8200"]
     run("helm", "--kubeconfig", KUBECONFIG, "uninstall", PROBE, "-n", PROBE, "--ignore-not-found", "--wait")
     # A comma separates values for --set.
     values = json.dumps({"domain": DOMAIN, "line": line, "closed": ",".join(closed)})
@@ -256,7 +257,8 @@ def check_metrics():
     nodes = len(get("nodes")["items"])
     for what, query, want in (("node-exporter", "count(count by (node)(node_uname_info))", nodes), ("kubelet", 'count(up{job="kubelet"} == 1)', nodes),
                               ("cAdvisor", "count(count by (node)(container_memory_working_set_bytes))", nodes), ("API servers", 'count(up{job="apiserver"} == 1)', 3),
-                              ("CoreDNS", 'count(up{job="coredns"} == 1)', 2), ("vmstorage", 'count(vm_rows{type="storage/inmemory"}) >= 3', 3)):
+                              ("CoreDNS", 'count(up{job="coredns"} == 1)', 2), ("vmstorage", 'count(vm_rows{type="storage/inmemory"}) >= 3', 3),
+                              ("Pods by a scrape object of an application", f'count(platform_probe_page{{namespace="{PROBE}"}})', 2)):
         got = until(lambda q=query, w=want: (lambda n: n if n == w else None)(number(q)), 120)
         say(got == want, f"metrics: {what} of {want}", number(query) if got != want else "")
     say(number("ceph_osd_up") >= 0 and len(metrics("ceph_health_status")) == 1, "metrics: Ceph's health", metrics("ceph_health_status"))
@@ -296,7 +298,7 @@ def check_objects():
     say(not blocked, "budgets: each lets one Pod go", blocked)
     pods = [p for p in get("pods", "-A")["items"] if p["metadata"]["namespace"] in PLATFORM]
     for label, namespace, want in (("traefik", "traefik-external", 2), ("traefik", "traefik-internal", 2), ("grafana", "grafana", 2), ("vmstorage", "victoria-metrics", 3)):
-        at = [p["spec"].get("nodeName") for p in pods if p["metadata"]["namespace"] == namespace and label in p["metadata"]["name"] and "db" not in p["metadata"]["name"]]
+        at = [p["spec"].get("nodeName") for p in pods if p["metadata"]["namespace"] == namespace and p["metadata"].get("labels", {}).get("app.kubernetes.io/name") == label]
         say(len(at) == want == len(set(at)), f"{namespace}: {want} of {label} on {want} nodes", at if len(at) != want or len(set(at)) != want else "")
     unhealthy = [p["metadata"]["name"] for p in pods if p["status"]["phase"] not in ("Running", "Succeeded")]
     say(not unhealthy, "every Pod of the platform runs", unhealthy)
@@ -472,15 +474,15 @@ def failures():
                                        input=json.dumps({"apiVersion": "policy/v1", "kind": "Eviction", "metadata": {"name": pod, "namespace": "victoria-metrics"}}), capture_output=True, text=True)
     query = 'count(count_over_time(up{job="kubelet"}[2m] offset 3m))'
     want = number(query)
-    uid = lambda: get("-n", "victoria-metrics", "pod", "vmstorage-0")["metadata"]["uid"]
+    uid = lambda: get("-n", "victoria-metrics", "pod", "vmstorage-metrics-0")["metadata"]["uid"]
     first = uid()
-    say(evict("vmstorage-0").returncode == 0, "a vmstorage is evicted")
-    second = evict("vmstorage-1")
+    say(evict("vmstorage-metrics-0").returncode == 0, "a vmstorage is evicted")
+    second = evict("vmstorage-metrics-1")
     say("disruption budget" in second.stderr, "a second one is not", second.stderr.strip()[-120:])
     say(number(query) == want, "with one away the answer is the same", want)
     # The one that goes is ready until its end.
     until(lambda: uid() != first, 120, 1)
-    ready("victoria-metrics", "vmstorage-0")
+    ready("victoria-metrics", "vmstorage-metrics-0")
 
 
 # ---- watch -------------------------------------------------------------------------------------

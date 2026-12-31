@@ -7,7 +7,7 @@ MAKEFLAGS += --no-print-directory
 
 # Where the roles, charts and modules come from. Empty: the repository this example is in. In a
 # repository of its own a release tag, which `make deps` clones into vendor/:
-#   K8S_LAB_VERSION := v3.2.0
+#   K8S_LAB_VERSION := v3.3.0
 # with the same tag in the `source` lines of terraform/ and `roles_path` of ansible/ansible.cfg
 # set to vendor/ (README.md).
 K8S_LAB_VERSION ?=
@@ -71,6 +71,8 @@ platform: ## Ingress, certificates, OpenBao with every password, Argo CD, metric
 	kubectl="kubectl --kubeconfig credentials/$(CLUSTER).kubeconfig"
 	$$kubectl -n cert-manager wait certificate/internal-ca --for=condition=Ready --timeout=300s
 	$$kubectl -n traefik-internal wait certificate/wildcard --for=condition=Ready --timeout=300s
+	# What the operator makes of the two objects; Helm waits for neither.
+	$$kubectl -n victoria-metrics wait vmcluster/metrics vmagent/metrics --for=jsonpath='{.status.updateStatus}'=operational --timeout=900s
 	$$kubectl -n cert-manager get secret internal-ca -o 'jsonpath={.data.tls\.crt}' | base64 -d > credentials/$(CLUSTER)-ca.crt
 	out() { tofu -chdir=$(ROOTS)/platform output -raw $$1; }
 	port=$$(out port)

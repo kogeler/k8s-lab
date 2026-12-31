@@ -1,0 +1,24 @@
+# Its CRDs are templates of the chart: Helm upgrades them, and leaves them when the release is removed.
+fullnameOverride: victoria-metrics-operator
+
+admissionWebhooks:
+  # An object that comes while the operator restarts, as when both change in one `make platform`, is taken: the operator checks it once more itself.
+  policy: Ignore
+  # The key is made in the cluster. The chart's own would be in the Helm release.
+  certManager:
+    enabled: true
+
+env:
+  # The Pods ask for it by their annotations, as all others do; with an object of the operator's as well everything would count twice.
+  - name: VM_DISABLESELFSERVICESCRAPECREATION
+    value: "true"
+
+annotations:
+  prometheus.io/scrape: "true"
+  prometheus.io/port: "8080"
+resources:
+  requests:
+    cpu: 20m
+    memory: 96Mi
+  limits:
+    memory: 384Mi
