@@ -1,0 +1,14 @@
+secrets:
+  own:
+    from: [password]
+    type: kubernetes.io/basic-auth
+    labels: {example.org/reload: ""}
+    data:
+      username: app
+      password: "{{ .password }}"
+  shared:
+    from: [admin-password]
+    shared: true
+    data:
+      hash: "{{ .admin_password | bcrypt }}"
+      time: "{{ .admin_password_created }}"

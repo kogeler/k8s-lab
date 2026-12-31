@@ -115,6 +115,7 @@ nav:
       - CAPN identity: runbooks/capn-identity.md
       - Kubeconfigs: runbooks/kubeconfig.md
       - Encrypted state: runbooks/state-encryption.md
+      - OpenBao of the example: runbooks/openbao.md
       - Workload clusters: runbooks/workload-clusters.md
       - Backup and recovery: runbooks/backup-restore.md
       - Certificates: runbooks/certificates.md
@@ -143,6 +144,7 @@ nav:
       - decisions/0019-one-network-per-cluster.md
       - decisions/0020-node-disks-in-one-thin-pool.md
       - decisions/0021-terraform-and-opentofu.md
+      - decisions/0022-platform-secrets-in-openbao.md
   - Reference:
       - Roles: reference/roles.md
       - Terraform modules: reference/terraform.md

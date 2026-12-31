@@ -1,0 +1,78 @@
+global:
+  tlsDisable: false
+injector:
+  enabled: false
+
+server:
+  # One, on a volume of Ceph: a lost node costs a start on another one. Not `ha`, whose budget for the only replica would block
+  # every drain. The configuration is openbao.hcl.tftpl; a change of it starts the Pod again.
+  standalone:
+    enabled: true
+  updateStrategyType: RollingUpdate
+  configAnnotation: true
+  dataStorage:
+    storageClass: ceph-block
+
+  volumes:
+    - name: tls
+      secret:
+        secretName: openbao-tls
+        defaultMode: 288
+    - name: unseal
+      secret:
+        secretName: openbao-unseal
+        defaultMode: 288
+  volumeMounts:
+    - {name: tls, mountPath: /openbao/tls, readOnly: true}
+    - {name: unseal, mountPath: /openbao/unseal, readOnly: true}
+
+  # For `bao` inside the Pod (../../../../openbao.sh).
+  extraEnvironmentVars:
+    BAO_CACERT: /openbao/tls/ca.crt
+    BAO_TLS_SERVER_NAME: openbao.openbao.svc
+
+  extraPorts:
+    - {name: metrics, containerPort: 9101}
+  annotations:
+    prometheus.io/scrape: "true"
+    prometheus.io/port: "9101"
+    # vmagent does not ask for the format in a way OpenBao knows, and would get JSON.
+    prometheus.io/path: /v1/sys/metrics?format=prometheus
+
+  resources:
+    requests:
+      cpu: 20m
+      memory: 128Mi
+    limits:
+      memory: 384Mi
+
+  # OpenBao reads a renewed certificate only when it is told to.
+  shareProcessNamespace: true
+  extraContainers:
+    - name: reload
+      image: quay.io/openbao/openbao:2.7.4
+      command:
+        - sh
+        - -c
+        - |
+          last=$(sha256sum < /openbao/tls/tls.crt)
+          while sleep 60; do
+            now=$(sha256sum < /openbao/tls/tls.crt)
+            if [ "$now" != "$last" ] && kill -HUP "$(pgrep -xo bao)"; then
+              echo "the certificate has changed: reload"
+              last=$now
+            fi
+          done
+      securityContext:
+        allowPrivilegeEscalation: false
+        readOnlyRootFilesystem: true
+        capabilities:
+          drop: [ALL]
+      resources:
+        requests:
+          cpu: 5m
+          memory: 8Mi
+        limits:
+          memory: 32Mi
+      volumeMounts:
+        - {name: tls, mountPath: /openbao/tls, readOnly: true}

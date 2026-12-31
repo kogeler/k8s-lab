@@ -15,7 +15,8 @@ K8S_LAB_URL     ?= https://github.com/kogeler/k8s-lab.git
 K8S_LAB         := $(if $(K8S_LAB_VERSION),$(CURDIR)/vendor/k8s-lab,$(abspath $(CURDIR)/../..))
 
 # The roots of the workload cluster are applied with OpenTofu, which encrypts their state: `cluster`,
-# `addons`, `platform` and the destroy targets need TF_VAR_state_passphrase in the environment (README.md, The state).
+# `addons`, `platform` and the destroy targets need TF_VAR_state_passphrase in the environment (README.md, The state);
+# `platform` also TF_VAR_openbao_unseal_key (README.md, The secrets).
 CLUSTER ?= lab-a
 ROOTS   := $(CURDIR)/terraform/clusters/$(CLUSTER)
 # More arguments for ansible-playbook, e.g. ANSIBLE_ARGS="--ask-become-pass".
@@ -26,6 +27,7 @@ ANSIBLE_ARGS ?=
 PRESENT = $(notdir $(patsubst %/main.tf,%,$(wildcard $(ROOTS)/*/main.tf)))
 
 .PHONY: help deps check host cluster addons platform all destroy-cluster destroy
+.PHONY: secret-show secret-rotate secret-set openbao-snapshot openbao-restore openbao-rewrap
 
 help:
 	@awk 'BEGIN {FS = ":.*##"} /^[a-z-]+:.*##/ {printf "  %-16s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
@@ -62,7 +64,8 @@ addons: ## Its CNI, MetalLB and Ceph, the checks, credentials/<cluster>.kubeconf
 	umask 077
 	tofu -chdir=$(ROOTS)/addons output -raw kubeconfig > credentials/$(CLUSTER).kubeconfig
 
-platform: ## Ingress, certificates, Argo CD, metrics, logs, Grafana; credentials/<cluster>-ca.crt; ends with both pages fetched through the host's port
+platform: ## Ingress, certificates, OpenBao with every password, Argo CD, metrics, logs, Grafana; credentials/<cluster>-ca.crt; ends with both pages fetched through the host's port
+	[ "$${OPENBAO_CHECK_KEY:-yes}" = no ] || ./openbao.sh $(CLUSTER) check-key
 	tofu -chdir=$(ROOTS)/platform init -input=false
 	tofu -chdir=$(ROOTS)/platform apply $(TF_ARGS)
 	kubectl="kubectl --kubeconfig credentials/$(CLUSTER).kubeconfig"
@@ -77,6 +80,25 @@ platform: ## Ingress, certificates, Argo CD, metrics, logs, Grafana; credentials
 	  echo "== https://$$host:$$port answers on $$(out host_address)"
 	done
 	echo "== the CA to import is credentials/$(CLUSTER)-ca.crt"
+	./openbao.sh $(CLUSTER) snapshot
+
+secret-show: ## Print a secret of the platform; APP=argocd NAME=admin-password
+	@./openbao.sh $(CLUSTER) show "$(APP)" "$(NAME)"
+
+secret-rotate: ## Another value for a generated secret; APP=<namespace> NAME=<name>
+	@./openbao.sh $(CLUSTER) rotate "$(APP)" "$(NAME)"
+
+secret-set: ## A value of your own from the standard input; APP=<namespace> NAME=<name>
+	@./openbao.sh $(CLUSTER) set "$(APP)" "$(NAME)"
+
+openbao-snapshot: ## All of OpenBao into credentials/backup/<cluster>/, encrypted under the unseal key
+	@./openbao.sh $(CLUSTER) snapshot
+
+openbao-restore: ## Put a snapshot in place of what OpenBao holds; FILE=credentials/backup/<cluster>/openbao-….snap
+	@./openbao.sh $(CLUSTER) restore "$(FILE)"
+
+openbao-rewrap: ## While the unseal key is changed: put what OpenBao holds under the new one
+	@./openbao.sh $(CLUSTER) rewrap
 
 all: ## host, cluster, addons and, where there is one, platform
 	@for t in host cluster addons $(filter platform,$(PRESENT)); do $(MAKE) $$t; done
@@ -89,6 +111,8 @@ destroy-cluster: ## One workload cluster and its data, nothing else; CLUSTER=<na
 	if [ "$(CONFIRM)" != "$(CLUSTER)" ]; then
 	  echo "ERROR: this removes $(CLUSTER) and its data: make destroy-cluster CLUSTER=$(CLUSTER) CONFIRM=$(CLUSTER)" >&2; exit 1
 	fi
+	# The input has to be there, and nothing reads it.
+	export TF_VAR_openbao_unseal_key="$${TF_VAR_openbao_unseal_key:-$$(openssl rand -base64 32)}"
 	for r in $(filter platform,$(PRESENT)) addons cluster; do
 	  tofu -chdir=$(ROOTS)/$$r init -input=false >/dev/null
 	  if [ -n "$$(tofu -chdir=$(ROOTS)/$$r state list 2>/dev/null)" ]; then tofu -chdir=$(ROOTS)/$$r destroy $(TF_ARGS); fi

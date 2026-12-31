@@ -80,6 +80,8 @@ config:
 
     - job_name: apiserver
       scheme: https
+      # Above 16 MiB, the default, vmagent takes nothing at all. An API server says that much after an hour, and more with every kind.
+      max_scrape_size: 64MiB
       kubernetes_sd_configs:
         - role: endpointslices
           namespaces:

@@ -9,6 +9,8 @@ configs:
     admin.enabled: true
     exec.enabled: true
     application.resourceTrackingMethod: annotation+label
+  secret:
+    createSecret: false
   params:
     # Traefik speaks TLS in front of it.
     server.insecure: true
@@ -75,10 +77,6 @@ redis:
     limits:
       memory: 128Mi
 
+# The Secrets argocd-secret and argocd-redis come from OpenBao (helm-argocd.tf).
 redisSecretInit:
-  resources:
-    requests:
-      cpu: 10m
-      memory: 32Mi
-    limits:
-      memory: 128Mi
+  enabled: false

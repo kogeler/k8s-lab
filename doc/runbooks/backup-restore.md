@@ -18,6 +18,7 @@ nodes keep running.
 | `clusterctl move --to-directory` | host | the Cluster API objects as YAML, without status — readable, and restorable into another management cluster |
 | `<k8s_lab_opt_root>/etc` | host | the CAPN client key (its only copy outside `mgmt-1`'s Secrets), `mgmt.kubeconfig`, `clusterctl.yaml` |
 | etcd snapshot of each workload cluster | its control-plane node | the workloads' own state |
+| Snapshots of OpenBao, with the platform of `examples/example-a` | the runner, `credentials/backup/<cluster>/` | every password of the platform, encrypted under the unseal key, kept elsewhere ([openbao.md](openbao.md)) |
 | Terraform state of every root | its backend | what Terraform owns; without it a root re-creates what exists. Encrypted: useless without its [passphrase](state-encryption.md), kept elsewhere |
 | Playbook, inventory, `group_vars`, Terraform roots | the deployment's repository | everything else is rebuilt from them |
 

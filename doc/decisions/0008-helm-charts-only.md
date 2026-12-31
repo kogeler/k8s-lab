@@ -25,6 +25,8 @@ ship as Helm charts already, and both owners (Ansible and Terraform) can drive H
   server-side dry runs that store nothing (the MetalLB webhook probe).
 - A manifest is used where a chart does not serve the purpose, with the reason next to it. Today: the CRDs of Traefik in
   `examples/example-a` (`kubernetes_manifest`), since Helm installs what is in a chart's `crds/` once and never upgrades it;
+  the unseal key of OpenBao there (`kubernetes_secret_v1` with a write-only attribute), which must not land in a release record or a state
+  ([0022](0022-platform-secrets-in-openbao.md));
   the providers (Cluster API, CAPN, cert-manager), which `clusterctl`
   installs, upgrades and moves; the CAPN identity Secrets and their Namespaces, which
   `capn_identity` writes. A Secret carries the client key, which must not land in a Helm

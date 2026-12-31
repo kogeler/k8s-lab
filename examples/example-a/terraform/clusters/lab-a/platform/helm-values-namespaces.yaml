@@ -43,6 +43,26 @@ namespaces:
       pods: {app.kubernetes.io/name: startupapicheck}
       api: true
 
+  # Only who brings the secrets to the applications, and the Job that sets it up. It asks the API whose token it is shown.
+  openbao:
+    openbao:
+      pods: {app.kubernetes.io/name: openbao}
+      from:
+        - {ns: external-secrets, pods: {app.kubernetes.io/name: external-secrets}, ports: [8200]}
+        - {pods: {app.kubernetes.io/name: openbao-config}, ports: [8200]}
+      metrics: [9101]
+      api: true
+    config:
+      pods: {app.kubernetes.io/name: openbao-config}
+      to: [{pods: {app.kubernetes.io/name: openbao}, ports: [8200]}]
+
+  external-secrets:
+    controller:
+      pods: {app.kubernetes.io/name: external-secrets}
+      to: [{ns: openbao, pods: {app.kubernetes.io/name: openbao}, ports: [8200]}]
+      metrics: [8080]
+      api: true
+
   argocd:
     server:
       pods: {app.kubernetes.io/name: argocd-server}
@@ -80,9 +100,9 @@ namespaces:
         - {pods: {app.kubernetes.io/name: argocd-server}, ports: [6379]}
         - {pods: {app.kubernetes.io/name: argocd-repo-server}, ports: [6379]}
         - {pods: {app.kubernetes.io/name: argocd-application-controller}, ports: [6379]}
-    # A hook that makes the password of Redis.
-    redis-secret-init:
-      pods: {app.kubernetes.io/name: argocd-redis-secret-init}
+    # A hook of charts/app-secrets.
+    secrets-wait: &secrets-wait
+      pods: {app.kubernetes.io/name: app-secrets-wait}
       api: true
 
   # No login of its own: who is not named here gets no answer.
@@ -168,3 +188,4 @@ namespaces:
         - {ns: cnpg-system, pods: {app.kubernetes.io/name: cloudnative-pg}, ports: [8000]}
       metrics: [9187]
       api: true
+    secrets-wait: *secrets-wait

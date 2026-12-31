@@ -1,0 +1,6 @@
+# secrets.<namespace>.<name>: the length of a random value of letters and digits, 12 to 100. It is generated inside OpenBao, once,
+# as kv/<namespace>/<name>, and nobody but the namespace's own ServiceAccount `app-secrets` reads it.
+secrets: {}
+
+# The one the server runs.
+image: ""

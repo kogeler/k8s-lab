@@ -43,6 +43,7 @@ of the [encrypted state](state-encryption.md) in the environment. Other names in
 | CAPN identity rotation, a new namespace | [capn-identity.md](capn-identity.md) | role `capn_identity` |
 | Lost or expired kubeconfig | [kubeconfig.md](kubeconfig.md) | playbook / Terraform |
 | Add or remove a workload cluster | [workload-clusters.md](workload-clusters.md) | a new pair of roots |
+| OpenBao of the example: restore, another unseal key | [openbao.md](openbao.md) | `make` of the example |
 | Encrypt the state, change its passphrase | [state-encryption.md](state-encryption.md) | OpenTofu root |
 | Teardown | [teardown.md](teardown.md) | Terraform; manual for the rest |
 | Backup and disaster recovery | [backup-restore.md](backup-restore.md) | manual |

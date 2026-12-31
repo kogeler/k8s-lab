@@ -1,17 +1,30 @@
 # Argo CD deploys applications. The platform itself is OpenTofu's.
 
-# bcrypt() gives another hash every time: the one made for a password is kept, with the time of the change, until the password
-# changes. timestamp() is known only when it is applied, so no plan shows a hash that is not the one applied.
-resource "terraform_data" "argocd_admin" {
-  triggers_replace = sha256(var.argocd_admin_password)
-  input = {
-    hash  = bcrypt(timestamp() == "" ? "" : var.argocd_admin_password)
-    mtime = timestamp()
-  }
+resource "helm_release" "argocd_secrets" {
+  name      = "argocd-secrets"
+  namespace = "argocd"
+  chart     = "${path.module}/charts/app-secrets"
 
-  lifecycle {
-    ignore_changes = [input]
-  }
+  values = [yamlencode({ secrets = {
+    argocd-secret = {
+      from = ["admin-password", "server-secretkey"]
+      # Argo CD keeps the tokens of its accounts in it.
+      shared = true
+      labels = { "app.kubernetes.io/part-of" = "argocd", "app.kubernetes.io/name" = "argocd-secret" }
+      data = {
+        "admin.password" = "{{ .admin_password | bcrypt }}"
+        # The hash is another one each time this is rendered. Sessions end when the password has changed, not when it was.
+        "admin.passwordMtime" = "{{ .admin_password_created }}"
+        "server.secretkey"    = "{{ .server_secretkey }}"
+      }
+    }
+    argocd-redis = {
+      from = ["redis-password"]
+      data = { auth = "{{ .redis_password }}" }
+    }
+  } })]
+
+  depends_on = [helm_release.external_secrets, helm_release.openbao_config]
 }
 
 resource "helm_release" "argocd" {
@@ -28,13 +41,9 @@ resource "helm_release" "argocd" {
       global  = { domain = local.argocd_host }
       configs = { cm = { url = local.argocd_url } }
     }),
-    yamlencode({ configs = { secret = {
-      argocdServerAdminPassword      = terraform_data.argocd_admin.output.hash
-      argocdServerAdminPasswordMtime = terraform_data.argocd_admin.output.mtime
-    } } }),
   ]
 
-  depends_on = [helm_release.namespaces, helm_release.traefik_internal]
+  depends_on = [helm_release.argocd_secrets, helm_release.traefik_internal]
 }
 
 resource "helm_release" "argocd_projects" {

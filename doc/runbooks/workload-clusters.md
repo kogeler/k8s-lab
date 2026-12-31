@@ -166,7 +166,8 @@ cluster's own and names that need no DNS: for services that should open from the
 
    If the cluster's API no longer answers, skip the add-on root, whose objects
    live inside the cluster and go with it: `terraform -chdir=terraform/clusters/lab-two/cluster destroy`
-   ([teardown.md](teardown.md)).
+   ([teardown.md](teardown.md)). With Ceph its volumes are left as they are: before another cluster takes them,
+   or this one is made again, [empty them](ceph.md#before-a-new-cluster-on-the-same-disks).
 2. Delete the pair of roots and their state; retire its namespace if it had
    one ([capn-identity.md](capn-identity.md)). Its network stays. To remove it
    too, delete its entry in `k8s_lab_cluster_networks`, then on the host

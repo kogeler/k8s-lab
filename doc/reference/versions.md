@@ -35,9 +35,11 @@ Every version the project pins, read from the file that pins it. Binaries the ho
 | cloudnative-pg chart (example) | `0.30.0` | `examples/example-a/terraform/clusters/lab-a/platform/helm-cloudnative-pg.tf` |
 | kube-state-metrics chart (example) | `9.2.0` | `examples/example-a/terraform/clusters/lab-a/platform/helm-exporters.tf` |
 | prometheus-node-exporter chart (example) | `6.0.1` | `examples/example-a/terraform/clusters/lab-a/platform/helm-exporters.tf` |
+| external-secrets chart (example) | `3.0.0` | `examples/example-a/terraform/clusters/lab-a/platform/helm-external-secrets.tf` |
 | grafana chart (example) | `15.7.1` | `examples/example-a/terraform/clusters/lab-a/platform/helm-grafana.tf` |
 | image `ghcr.io/cloudnative-pg/postgresql` (example) | `19.0-202612280809-minimal-trixie (by digest)` | `examples/example-a/terraform/clusters/lab-a/platform/helm-grafana.tf` |
 | loki chart (example) | `22.8.1` | `examples/example-a/terraform/clusters/lab-a/platform/helm-loki.tf` |
+| openbao chart (example) | `0.30.9` | `examples/example-a/terraform/clusters/lab-a/platform/helm-openbao.tf` |
 | traefik chart (example) | `43.4.0` | `examples/example-a/terraform/clusters/lab-a/platform/helm-traefik.tf` |
 | victoria-metrics-agent chart (example) | `0.55.0` | `examples/example-a/terraform/clusters/lab-a/platform/helm-victoria-metrics.tf` |
 | victoria-metrics-cluster chart (example) | `0.58.0` | `examples/example-a/terraform/clusters/lab-a/platform/helm-victoria-metrics.tf` |

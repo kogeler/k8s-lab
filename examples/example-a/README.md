@@ -13,7 +13,7 @@ directory into a repository of its own and change what the last two sections nam
 
 The limits add up to 56 GiB. While the one control plane of `mgmt-1` is away `lab-a` works on and only changes
 of clusters wait; `lab-a` has three of its own. Containers take what they use, and the virtual machines give
-memory they free back to the host. Of the workers' 32 GiB Ceph reserves 14 and [the platform](#the-platform) 5.5, about 11 are left for
+memory they free back to the host. Of the workers' 32 GiB Ceph reserves 14 and [the platform](#the-platform) 5.7, about 11 are left for
 applications; no less than 5 GiB of each worker's 8 were free with both running. For some hundreds of Pods give each worker 12 to 16 GiB
 (`memory_gib`), or more workers: a node runs 110 Pods at most, those of the platform included. Pods talk over direct routes. From outside
 `lab-a` is reached by the IPv6 addresses of MetalLB, for what is public, and by one port of the host, for what is
@@ -27,7 +27,8 @@ ansible/                     the host and mgmt-1
   inventory/group_vars/all.yml   everything about the host, the networks and mgmt-1
   playbooks/management.yml   makes and upgrades; playbooks/destroy.yml removes
 terraform/clusters/lab-a/    the workload cluster: cluster/, then addons/, then platform/
-credentials/                 kubeconfigs, the CA to import, the handoff to OpenTofu, etcd snapshots (not in Git)
+openbao.sh                   what the targets for secrets run
+credentials/                 kubeconfigs, the CA to import, the handoff to OpenTofu, snapshots of etcd and OpenBao (not in Git)
 ```
 
 ## The host, before the first run
@@ -109,7 +110,8 @@ make host      # LXD objects, mgmt-1: 15–20 minutes
 export TF_VAR_state_passphrase=…   # encrypts the state: see "The state"
 make cluster   # lab-a's machines
 make addons    # Calico, MetalLB, Ceph and their checks
-make platform  # ingress, certificates, Argo CD, metrics, logs, Grafana
+export TF_VAR_openbao_unseal_key=…   # the one secret of the platform: see "The secrets"
+make platform  # ingress, certificates, OpenBao, Argo CD, metrics, logs, Grafana
 kubectl --kubeconfig credentials/lab-a.kubeconfig get nodes
 ```
 
@@ -120,7 +122,8 @@ addons`. The upgrade gate checks the cluster before and after and cannot be skip
 `doc/runbooks/` of k8s-lab.
 
 `make destroy-cluster CLUSTER=lab-a CONFIRM=lab-a` removes one workload cluster with its data and
-touches nothing else. `make destroy CLUSTER=lab-a CONFIRM=k8s-lab` removes it, then `mgmt-1`, every
+touches nothing else. Ceph's volumes keep their old label: empty them before the same cluster is made again, or Ceph takes none of
+them and `make addons` waits in vain (`doc/runbooks/ceph.md`, "Before a new cluster on the same disks"). `make destroy CLUSTER=lab-a CONFIRM=k8s-lab` removes it, then `mgmt-1`, every
 object in LXD, the node pool and the data on Ceph's volumes; it refuses, before it deletes anything, while
 there is another workload cluster. Neither has a default. The volume group and your volumes stay.
 
@@ -136,6 +139,7 @@ there is another workload cluster. Neither has a default. The volume group and y
 | Grafana, with metrics and logs as data sources | 2 | `https://grafana.infra.lab.arpa:10443` |
 | Argo CD | 1 | `https://argocd.infra.lab.arpa:10443` |
 | cert-manager with a CA of the cluster's own | 1 | inside |
+| OpenBao, which makes and keeps every password; External Secrets | 1; 1 | inside, by External Secrets only |
 | CloudNativePG, and one PostgreSQL for Grafana | 1 | inside, by Grafana only |
 | VictoriaMetrics: storage, insert and select, vmagent | 3, 1 and 1, 1 | inside, by Grafana only |
 | kube-state-metrics; node-exporter | 1; every node | inside |
@@ -195,21 +199,98 @@ It can speak for `infra.lab.arpa` and names inside the cluster only. It lives te
 `cert-manager` and leaves with the platform. A Pod that wants TLS for itself asks for a Certificate of the ClusterIssuer
 `internal-ca` for `<service>.<namespace>.svc`, and its clients trust `ca.crt` of that Secret, as Grafana does with its database.
 
-### The passwords
+### The secrets
 
-Both logins are `admin`. The passwords in `platform/terraform.tfvars` are examples: on your server delete the two lines and give
-`TF_VAR_argocd_admin_password` and `TF_VAR_grafana_admin_password` the way the state gets its passphrase ([The state](#the-state)).
+One secret of the platform is yours: the key [OpenBao](https://openbao.org/) unseals itself with. Every password and key below is made inside
+OpenBao, once, at the first `make platform`, and reaches the applications as Kubernetes Secrets through External Secrets. None of them is in
+Git, in an input, in the state, in a Helm release or in a log.
 
-- Argo CD: another password in the input and `make platform` change it.
-- Grafana reads its password once, when its database is made. Later change it in Grafana, or with the command below, and then in the
-  input. Without `--config` the command says it succeeded, and has changed an empty database of its own:
+```bash
+export TF_VAR_openbao_unseal_key=…    # once: openssl rand -base64 32
+make platform
+make secret-show APP=argocd NAME=admin-password     # and APP=grafana: both logins are `admin`
+```
 
-  ```bash
-  kubectl -n grafana exec deploy/grafana -- grafana cli --homepath /usr/share/grafana --config /etc/grafana/grafana.ini \
-    admin reset-admin-password '<new>'
-  ```
+**Keep a copy of the key away from the runner**, as with the state's passphrase, and from the same place hand it over. Without it OpenBao starts
+in no other cluster, and no snapshot of it opens. `make platform` stops when the key in the environment is not the one in the cluster.
 
-Whoever has the password of Argo CD has a shell in every Pod it deploys: its web terminal is on (`exec.enabled` in `helm-values-argocd.yaml`).
+| `APP` | `NAME` | After `make secret-rotate APP=… NAME=…` |
+|---|---|---|
+| `argocd` | `admin-password` | nothing to do; every session ends |
+| `argocd` | `server-secretkey` | nothing to do; every session ends, and every token of an account |
+| `argocd` | `redis-password` | `kubectl -n argocd rollout restart deployment argocd-redis argocd-server argocd-repo-server` and `statefulset argocd-application-controller` |
+| `grafana` | `admin-password` | the command below: Grafana reads it once, when its database is made |
+| `grafana` | `db-password` | `kubectl -n grafana rollout restart deployment grafana`; the database takes it by itself |
+| `grafana` | `secret-key` | refused: with another one Grafana cannot read what it has encrypted in its database |
+
+```bash
+make -s secret-show APP=grafana NAME=admin-password | kubectl -n grafana exec -i deploy/grafana -c grafana -- \
+  grafana cli --homepath /usr/share/grafana --config /etc/grafana/grafana.ini admin reset-admin-password --password-from-stdin
+```
+
+Without `--config` it says it succeeded, and has changed an empty database of its own. A password changed in Argo CD itself does not last: the
+one of OpenBao comes back.
+
+**A service of yours** gets its secrets the same way: a line for each in `helm-values-openbao-config.yaml`, a release of `charts/app-secrets` in its
+file, as in `helm-grafana.tf`, and `secrets-wait` for its namespace in `helm-values-namespaces.yaml`. A value somebody else has issued, the
+token of a Git server for example, goes in with `make secret-set APP=<namespace> NAME=<name> < file`, before the release that reads it.
+
+**An application of Argo CD** gets them so too. What to generate stays here: a line for its namespace in `helm-values-openbao-config.yaml`, then
+`make platform`. The rest is in the Application, and Git knows only names:
+
+```yaml
+# helm-values-openbao-config.yaml: secrets
+  shop:
+    api-token: 48
+```
+
+```yaml
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: shop
+  namespace: argocd
+  finalizers: [resources-finalizer.argocd.argoproj.io]
+spec:
+  project: infra
+  destination: {server: https://kubernetes.default.svc, namespace: shop}
+  sources:
+    # The Secret `shop` of the namespace, from kv/shop/ in OpenBao.
+    - repoURL: https://github.com/kogeler/k8s-lab.git      # or your repository, with the path there
+      targetRevision: <release tag>
+      path: examples/example-a/terraform/clusters/lab-a/platform/charts/app-secrets
+      helm:
+        valuesObject:
+          secrets:
+            shop:
+              from: [api-token]
+              data: {token: "{{ .api_token }}"}
+    # The application, which takes it by its name.
+    - repoURL: https://stefanprodan.github.io/podinfo
+      chart: podinfo
+      targetRevision: 7.1.0
+      helm:
+        valuesObject:
+          extraEnvs:
+            - name: API_TOKEN
+              valueFrom: {secretKeyRef: {name: shop, key: token}}
+  syncPolicy:
+    automated: {}
+    syncOptions: [CreateNamespace=true]
+```
+
+The Pod waits until its Secret is there. After `make secret-rotate APP=shop NAME=api-token` restart what reads it as a variable:
+`kubectl -n shop rollout restart deployment shop-podinfo`. Without the Application the Secret goes; the value stays in OpenBao.
+
+`make platform`, `secret-rotate` and `secret-set` end with a snapshot of OpenBao in `credentials/backup/<cluster>/`; `make openbao-snapshot`
+makes one at any time, and has to after a change made in another way. **When OpenBao has lost its volume, restore a snapshot before anything else**:
+one that starts empty would make new secrets, and `secret-key` with them. That, another unseal key and access without Kubernetes are in
+`doc/runbooks/openbao.md` of k8s-lab.
+
+While OpenBao is away everything runs on with the Secrets it has. What this protects from is a stolen disk, a snapshot, the
+repository and the state. It does not protect from who administers the cluster: the unseal key is a Secret in it, and so in its etcd snapshots;
+the node OpenBao runs on and External Secrets, which writes Secrets, can read it as well. Whoever has the password of Argo CD has a shell in every Pod it
+deploys: its web terminal is on (`exec.enabled` in `helm-values-argocd.yaml`).
 
 ### Who may talk to whom
 
@@ -221,7 +302,7 @@ annotations `prometheus.io/scrape: "true"` and `prometheus.io/port`; if its name
 ### Volumes
 
 `storage` in `platform/terraform.tfvars` has every size and how long metrics and logs are kept, a month each. What it adds up to has to
-fit into Ceph, which holds a third of its disks: four volumes of 100 GiB make 126 GiB, and the example's sizes add up to 85.
+fit into Ceph, which holds a third of its disks: four volumes of 100 GiB make 126 GiB, and the example's sizes add up to 87.
 Ceph warns at 85 % and stops all writes a little later; `ceph_cluster_total_used_raw_bytes / ceph_cluster_total_bytes` in Grafana tells.
 
 On the test host this cluster stored about 10000 values a second, two copies of 5000, at about one byte each: 5 to 9 GiB on each of the three
@@ -251,20 +332,20 @@ successor is there. Asked once a second while all four were replaced, on the tes
 | metrics in Grafana, logs in Grafana | up to 75 and 58 seconds more |
 | collection | no log line lost, no gap in the metrics above 45 seconds |
 
-It takes longer where the new node has to download its images over a slow line. After a restart of the whole host everything came back by itself in
+OpenBao, drained from its node, was back on another one after 28 seconds; nothing waits for it meanwhile. It takes longer where the new node has to download its images over a slow line. After a restart of the whole host everything came back by itself in
 5 minutes.
 
 ### What a removal takes
 
 `tofu -chdir=terraform/clusters/lab-a/platform destroy`, and `make destroy-cluster` before the cluster goes, delete the namespaces of the platform
-with everything in them: metrics, logs, Grafana's database, the passwords, the CA. **Delete Argo CD's Applications first**: while one
+with everything in them: metrics, logs, Grafana's database, OpenBao with every password, the CA. **Delete Argo CD's Applications first**: while one
 of them waits for its finalizer, the namespace `argocd` does not go. A platform made again has a new CA to import. The
-definitions of kinds (CRDs) of cert-manager, Argo CD and CloudNativePG stay, those of Traefik go.
+definitions of kinds (CRDs) of cert-manager, External Secrets, Argo CD and CloudNativePG stay, those of Traefik go.
 
 ## The state
 
 OpenTofu writes down what it has made in a state file next to each root; that of `addons` holds the
-cluster's admin kubeconfig, that of `platform` the passwords. All, and saved plans, are encrypted (`encryption.tofu`) with a passphrase of 16
+cluster's admin kubeconfig, that of `platform` the way into the cluster. All, and saved plans, are encrypted (`encryption.tofu`) with a passphrase of 16
 characters or more from the environment, `TF_VAR_state_passphrase`. `cluster`, `addons`, `platform`, `destroy-cluster` and
 `destroy` need it and stop without it. **Without the passphrase the state is lost**: keep a copy away from
 the runner (`openssl rand -base64 32` makes one).
@@ -289,7 +370,8 @@ Every address in the example is from a range for documentation. Replace:
    subnets if the host uses them already.
 3. `terraform/clusters/lab-a/addons/terraform.tfvars`: the range of MetalLB, next to `mgmt-1`'s in
    the same external prefix.
-4. `terraform/clusters/lab-a/platform/terraform.tfvars`: the passwords, the sizes of the volumes; the zone and the port, if you want others.
+4. `terraform/clusters/lab-a/platform/terraform.tfvars`: the sizes of the volumes; the zone and the port, if you want others. No secret goes
+   in there: the platform needs `TF_VAR_openbao_unseal_key` in the environment and nothing else ([The secrets](#the-secrets)).
 5. Names, if you want others. A cluster's name is its directory, `name` in all
    `terraform.tfvars` and `CLUSTER` in the `Makefile`. Names and networks are fixed once a cluster lives.
 

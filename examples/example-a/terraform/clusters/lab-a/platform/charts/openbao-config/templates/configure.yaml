@@ -1,0 +1,75 @@
+{{- $data := dict "configure.sh" (.Files.Get "files/configure.sh") "generate.hcl" (.Files.Get "files/generate.hcl") }}
+{{- $secrets := list }}
+{{- range $namespace, $names := .Values.secrets }}
+{{- range $name, $length := $names }}
+{{- $policy := printf "alphanumeric-%d" (int $length) }}
+{{- $secrets = append $secrets (printf "%s/%s %s\n" $namespace $name $policy) }}
+{{- $_ := set $data (printf "password.%s" $policy) (printf "length = %d\nrule \"charset\" {\n  charset = \"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789\"\n}\n" (int $length)) }}
+{{- end }}
+{{- end }}
+{{- $_ := set $data "secrets" (join "" $secrets) }}
+{{- $_ := set $data "namespaces" (printf "%s\n" (join "\n" (keys .Values.secrets | sortAlpha))) }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: openbao-config-job
+data: {{- toYaml $data | nindent 2 }}
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: openbao-config
+automountServiceAccountToken: false
+---
+# Named after what it does: another description is another Job, the same one is no change. It has no `ttlSecondsAfterFinished`,
+# which would take it away behind Helm's back.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: openbao-config-{{ list $data .Values.image | toJson | sha256sum | trunc 10 }}
+spec:
+  backoffLimit: 3
+  template:
+    metadata:
+      labels: {app.kubernetes.io/name: openbao-config}
+    spec:
+      restartPolicy: Never
+      serviceAccountName: openbao-config
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 100
+        runAsGroup: 1000
+        fsGroup: 1000
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+        - name: configure
+          image: {{ .Values.image }}
+          command: [sh, /config/configure.sh]
+          env:
+            - {name: BAO_ADDR, value: "https://openbao.openbao.svc:8200"}
+            - {name: BAO_CACERT, value: /var/run/secrets/openbao/ca.crt}
+            - {name: HOME, value: /tmp}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+          resources:
+            requests: {cpu: 10m, memory: 32Mi}
+            limits: {memory: 128Mi}
+          volumeMounts:
+            - {name: config, mountPath: /config, readOnly: true}
+            - {name: openbao, mountPath: /var/run/secrets/openbao, readOnly: true}
+            - {name: tmp, mountPath: /tmp}
+      volumes:
+        - name: config
+          configMap: {name: openbao-config-job}
+        - name: openbao
+          projected:
+            sources:
+              - serviceAccountToken: {path: token, audience: openbao, expirationSeconds: 600}
+              - secret:
+                  name: openbao-tls
+                  items: [{key: ca.crt, path: ca.crt}]
+        - name: tmp
+          emptyDir: {}

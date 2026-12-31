@@ -117,7 +117,7 @@ chart repositories: `docs.tigera.io`, `metallb.github.io`, `helm.cilium.io`,
 ## The consumer repository
 
 [`examples/example-a`](../examples/example-a/README.md) is one, complete: `mgmt-1` in containers, a
-workload cluster of virtual machines with Calico and Ceph, and on it ingress, certificates, Argo CD, metrics, logs and
+workload cluster of virtual machines with Calico and Ceph, and on it ingress, certificates, OpenBao, Argo CD, metrics, logs and
 Grafana; one volume group on four SSDs, which the node pool and Ceph share. Copy the directory and
 follow its README: which values are the host's, and which lines take the roles, charts and modules
 from a release of this repository instead of the checkout the example is in.
