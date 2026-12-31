@@ -107,29 +107,36 @@ namespaces:
 
   # No login of its own: who is not named here gets no answer.
   victoria-metrics:
-    # Scrapes every Pod that asks for it by its annotations, on any port; on the nodes the kubelet and node-exporter.
+    # It makes the others, by the API alone.
+    operator:
+      pods: {app.kubernetes.io/name: victoria-metrics-operator}
+      # The API server calls its webhook.
+      from: [{ports: [9443]}]
+      metrics: [8080]
+      api: true
+    # Scrapes every Pod that asks for it by its annotations or a scrape object, on any port; on the nodes the kubelet and node-exporter.
     vmagent:
-      pods: {app.kubernetes.io/name: victoria-metrics-agent}
+      pods: {app.kubernetes.io/name: vmagent}
       to:
         - {ns: "*"}
         - {ports: [9100, 10250]}
       metrics: [8429]
       api: true
     vminsert:
-      pods: {app: vminsert}
+      pods: {app.kubernetes.io/name: vminsert}
       # vmagent writes to it and scrapes it on the same port.
       metrics: [8480]
-      to: [{pods: {app: vmstorage}, ports: [8400]}]
+      to: [{pods: {app.kubernetes.io/name: vmstorage}, ports: [8400]}]
     vmselect:
-      pods: {app: vmselect}
+      pods: {app.kubernetes.io/name: vmselect}
       from: [{ns: grafana, pods: {app.kubernetes.io/name: grafana}, ports: [8481]}]
-      to: [{pods: {app: vmstorage}, ports: [8401]}]
+      to: [{pods: {app.kubernetes.io/name: vmstorage}, ports: [8401]}]
       metrics: [8481]
     vmstorage:
-      pods: {app: vmstorage}
+      pods: {app.kubernetes.io/name: vmstorage}
       from:
-        - {pods: {app: vminsert}, ports: [8400]}
-        - {pods: {app: vmselect}, ports: [8401]}
+        - {pods: {app.kubernetes.io/name: vminsert}, ports: [8400]}
+        - {pods: {app.kubernetes.io/name: vmselect}, ports: [8401]}
       metrics: [8482]
 
   exporters:
@@ -177,7 +184,7 @@ namespaces:
       to:
         - {pods: {app.kubernetes.io/name: grafana}, ports: [9094, 9094/UDP]}
         - {pods: {cnpg.io/cluster: grafana-db}, ports: [5432]}
-        - {ns: victoria-metrics, pods: {app: vmselect}, ports: [8481]}
+        - {ns: victoria-metrics, pods: {app.kubernetes.io/name: vmselect}, ports: [8481]}
         - {ns: loki, pods: {app.kubernetes.io/name: loki}, ports: [3100]}
       metrics: [3000]
     # The database, and the job that makes it.

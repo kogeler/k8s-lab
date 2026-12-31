@@ -60,6 +60,20 @@ spec:
   selector: {app: page}
   ports: [{name: http, port: 80, targetPort: http}]
 ---
+# What an application brings to be scraped without annotations. The page says what it is asked to say: one metric.
+apiVersion: operator.victoriametrics.com/v1beta1
+kind: VMPodScrape
+metadata:
+  name: page
+  namespace: {{ .Release.Namespace }}
+spec:
+  selector:
+    matchLabels: {app: page}
+  podMetricsEndpoints:
+    - port: http
+      path: /echo
+      params: {msg: [platform_probe_page 1]}
+---
 apiVersion: networking.k8s.io/v1
 kind: Ingress
 metadata:

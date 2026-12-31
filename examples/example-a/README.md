@@ -13,7 +13,7 @@ directory into a repository of its own and change what the last two sections nam
 
 The limits add up to 56 GiB. While the one control plane of `mgmt-1` is away `lab-a` works on and only changes
 of clusters wait; `lab-a` has three of its own. Containers take what they use, and the virtual machines give
-memory they free back to the host. Of the workers' 32 GiB Ceph reserves 14 and [the platform](#the-platform) 5.7, about 11 are left for
+memory they free back to the host. Of the workers' 32 GiB Ceph reserves 14 and [the platform](#the-platform) 5.9, about 11 are left for
 applications; no less than 5 GiB of each worker's 8 were free with both running. For some hundreds of Pods give each worker 12 to 16 GiB
 (`memory_gib`), or more workers: a node runs 110 Pods at most, those of the platform included. Pods talk over direct routes. From outside
 `lab-a` is reached by the IPv6 addresses of MetalLB, for what is public, and by one port of the host, for what is
@@ -141,7 +141,7 @@ there is another workload cluster. Neither has a default. The volume group and y
 | cert-manager with a CA of the cluster's own | 1 | inside |
 | OpenBao, which makes and keeps every password; External Secrets | 1; 1 | inside, by External Secrets only |
 | CloudNativePG, and one PostgreSQL for Grafana | 1 | inside, by Grafana only |
-| VictoriaMetrics: storage, insert and select, vmagent | 3, 1 and 1, 1 | inside, by Grafana only |
+| VictoriaMetrics by its operator: storage, insert and select, vmagent; the operator | 3, 1 and 1, 1; 1 | inside, by Grafana only |
 | kube-state-metrics; node-exporter | 1; every node | inside |
 | Loki, in one process, its data in a bucket of Ceph | 1 | inside, by Grafana only |
 | Alloy: logs of all Pods; events of Kubernetes | every node; 1 | inside |
@@ -296,8 +296,11 @@ deploys: its web terminal is on (`exec.enabled` in `helm-values-argocd.yaml`).
 
 Every namespace of the platform is closed in both directions but for DNS. What is open is one list,
 `platform/helm-values-namespaces.yaml`; a workload you add to one of these namespaces has no network until it is there. The same holds for what
-leaves the cluster: only Argo CD's repository server reaches the internet. vmagent scrapes every Pod with the
-annotations `prometheus.io/scrape: "true"` and `prometheus.io/port`; if its namespace is closed, let vmagent in.
+leaves the cluster: only Argo CD's repository server reaches the internet.
+
+**Metrics of a service of yours**: vmagent scrapes every Pod with the annotations `prometheus.io/scrape: "true"` and `prometheus.io/port`, and
+whatever a `VMPodScrape`, `VMServiceScrape` or another scrape object of VictoriaMetrics' operator names, in any namespace. One of the two, or every
+value comes twice. A scrape object may not name a file, such as a token, on vmagent's disk. If the namespace is closed, let vmagent in.
 
 ### Volumes
 
@@ -308,13 +311,13 @@ Ceph warns at 85 % and stops all writes a little later; `ceph_cluster_total_used
 On the test host this cluster stored about 10000 values a second, two copies of 5000, at about one byte each: 5 to 9 GiB on each of the three
 volumes in a month. What your applications add comes on top, so look at them after the first week.
 
-A volume grows, and never shrinks. The database and the buffer of vmagent take the new size with `make platform`. The volumes of
-vmstorage and Loki belong to a StatefulSet, whose template cannot change; grow them first, then let the next apply make it again. No Pod restarts:
+A volume grows, and never shrinks. The database, vmstorage and the buffer of vmagent take the new size with `make platform`. The volume of
+Loki belongs to a StatefulSet, whose template cannot change; grow it first, then let the next apply make it again. Loki restarts once:
 
 ```bash
-for n in 0 1 2; do kubectl -n victoria-metrics patch pvc vmstorage-volume-vmstorage-$n -p '{"spec":{"resources":{"requests":{"storage":"20Gi"}}}}'; done
-kubectl -n victoria-metrics delete statefulset vmstorage --cascade=orphan
-make platform      # with metrics = "20Gi"
+kubectl -n loki patch pvc storage-loki-0 -p '{"spec":{"resources":{"requests":{"storage":"20Gi"}}}}'
+kubectl -n loki delete statefulset loki --cascade=orphan
+make platform      # with logs_buffer = "20Gi"
 ```
 
 The bucket's quota is `logs`. At the quota Loki cannot write: it keeps what comes on its volume, then refuses it.
@@ -340,7 +343,7 @@ OpenBao, drained from its node, was back on another one after 28 seconds; nothin
 `tofu -chdir=terraform/clusters/lab-a/platform destroy`, and `make destroy-cluster` before the cluster goes, delete the namespaces of the platform
 with everything in them: metrics, logs, Grafana's database, OpenBao with every password, the CA. **Delete Argo CD's Applications first**: while one
 of them waits for its finalizer, the namespace `argocd` does not go. A platform made again has a new CA to import. The
-definitions of kinds (CRDs) of cert-manager, External Secrets, Argo CD and CloudNativePG stay, those of Traefik go.
+definitions of kinds (CRDs) of cert-manager, External Secrets, Argo CD, CloudNativePG and VictoriaMetrics stay, those of Traefik go.
 
 ## The state
 
@@ -384,9 +387,9 @@ Copy the directory, then change where k8s-lab comes from: a comment at each plac
 
 | File | From | To |
 |---|---|---|
-| `Makefile` | `K8S_LAB_VERSION ?=` | `K8S_LAB_VERSION ?= v3.2.0`: `make deps` clones the release into `vendor/k8s-lab` |
+| `Makefile` | `K8S_LAB_VERSION ?=` | `K8S_LAB_VERSION ?= v3.3.0`: `make deps` clones the release into `vendor/k8s-lab` |
 | `ansible/ansible.cfg` | `roles_path = ../../../ansible/roles` | `roles_path = ../vendor/k8s-lab/ansible/roles` |
-| `terraform/clusters/lab-a/*/main.tf`, four `source` | `../../../../../../terraform/modules/…` | `git::https://github.com/kogeler/k8s-lab.git//terraform/modules/…?ref=v3.2.0` |
+| `terraform/clusters/lab-a/*/main.tf`, four `source` | `../../../../../../terraform/modules/…` | `git::https://github.com/kogeler/k8s-lab.git//terraform/modules/…?ref=v3.3.0` |
 
 Then `make deps check`. The release is the same in all of them; a new one is a change of
 all of them, and `.tool-versions`, `ansible/collections/requirements.yml` and the pins at the end of

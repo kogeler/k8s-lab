@@ -44,7 +44,7 @@ provider "kubernetes" {
 
 module "access" {
   # In a repository of its own:
-  #   source = "git::https://github.com/kogeler/k8s-lab.git//terraform/modules/workload_addons/modules/access?ref=v3.2.0"
+  #   source = "git::https://github.com/kogeler/k8s-lab.git//terraform/modules/workload_addons/modules/access?ref=v3.3.0"
   source = "../../../../../../terraform/modules/workload_addons/modules/access"
 
   cluster_name = var.name
