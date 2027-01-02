@@ -37,7 +37,7 @@ objects:
         limits:
           memory: 64Mi
 
-      # Also `dedup.minScrapeInterval` in helm-values-victoria-metrics.yaml.
+      # Also `dedup.minScrapeInterval` in helm-values-victoria-metrics.yaml and `evaluationInterval` in helm-values-vmalert.yaml.
       scrapeInterval: 20s
       # There is one vmagent: no label on every value that says which.
       externalLabelName: ""
@@ -126,6 +126,26 @@ objects:
             - action: drop
               source_labels: [__name__]
               regex: container_(memory_failures_total|blkio_device_usage_total|health_state|spec_.+|tasks_state|network_.+_(errors|packets_dropped)_total)
+
+        # The controller and the speaker of every node. Their certificates are their own too, and they ask for a token that may read metrics.
+        - job_name: metallb
+          scheme: https
+          kubernetes_sd_configs:
+            - role: pod
+              namespaces:
+                names: [metallb-system]
+          bearer_token_file: /var/run/secrets/kubernetes.io/serviceaccount/token
+          tls_config: *kubelet-tls
+          relabel_configs:
+            - action: keep
+              source_labels: [__meta_kubernetes_pod_container_port_name]
+              regex: metricshttps
+            - source_labels: [__meta_kubernetes_namespace]
+              target_label: namespace
+            - source_labels: [__meta_kubernetes_pod_name]
+              target_label: pod
+            - source_labels: [__meta_kubernetes_pod_node_name]
+              target_label: node
 
         - job_name: node-exporter
           kubernetes_sd_configs:

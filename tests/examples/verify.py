@@ -1,7 +1,8 @@
 """The platform of examples/example-a on the local test host, seen from outside of the cluster.
 
-verify.py check      what is open, what is closed, OpenBao, metrics, logs, Argo CD, budgets, the CA; changes nothing but its own probe
-verify.py failures   one Pod at a time taken away: OpenBao, the database, Loki, a vmstorage; what was stored is still there
+verify.py check      what is open, what is closed, OpenBao, metrics, logs, alerts, Argo CD, budgets, the CA; changes nothing but its own probe
+verify.py failures   one Pod at a time taken away: OpenBao, the database, Loki, a vmstorage, and what makes an alert; what was stored is still
+                     there, and nobody is told twice
 verify.py watch S    asks every service each second for S seconds, or until it is interrupted, and prints the gaps
 
 Run by `make -C tests/examples verify`. It needs the credentials the example wrote and the test VM.
@@ -35,6 +36,14 @@ KUBECONFIG, CA = EXAMPLE / f"credentials/{CLUSTER}.kubeconfig", EXAMPLE / f"cred
 PROBE = "platform-probe"
 PLATFORM = ["traefik-external", "traefik-internal", "cert-manager", "openbao", "external-secrets", "argocd", "victoria-metrics", "exporters", "loki", "alloy", "cnpg-system", "grafana"]
 BUDGETS = ["grafana/grafana", "traefik-external/traefik", "traefik-internal/traefik", "victoria-metrics/vmstorage-metrics"]
+ALERTING = ["vmalert", "vmalertmanager"]
+# Rules that find no series as long as nothing is wrong: what they ask for is only there then, or with applications in Argo CD. A share of errors is
+# not computed without an error: for those the metric it is a share of.
+QUIET = {"ArgoAppNotSynced": "", "ArgoAppUnhealthy": "", "ContainerOutOfMemory": "", "JobFailed": "", "PodCrashLooping": "",
+         "ApiServerErrors": "apiserver_request_total", "CoreDnsErrors": "coredns_dns_responses_total", "LokiErrors": "loki_request_duration_seconds_count",
+         "TraefikServiceErrors": "traefik_service_requests_total",
+         # External Secrets names a state once an object has been in it.
+         "SecretNotSynced": "externalsecret_status_condition", "SecretStoreNotReady": "clustersecretstore_status_condition"}
 failed = []
 
 
@@ -45,6 +54,7 @@ def inputs():
 
 
 IN = inputs()
+REPLICAS = int(IN["alerting_replicas"])
 DOMAIN, PORT = IN["domain"], int(IN["port"])
 HOST = json.loads((EXAMPLE / "credentials/handoff.json").read_text())["lxd_host_address"]
 GRAFANA, ARGOCD = f"grafana.{DOMAIN}", f"argocd.{DOMAIN}"
@@ -118,9 +128,9 @@ def basic():
     return {"Authorization": "Basic " + base64.b64encode(f"admin:{secret('grafana', 'admin-password')}".encode()).decode()}
 
 
-def grafana(path, data=None, **more):
+def grafana(path, data=None, good=(200,), **more):
     status, body, _ = ask(GRAFANA, path, data, basic(), **more)
-    if status != 200:
+    if status not in good:
         raise RuntimeError(f"Grafana {path[:80]}: {status} {body[:300]}")
     return json.loads(body)
 
@@ -165,10 +175,11 @@ def probe():
     line = f"probe-{int(time.time())}-{os.getpid()}"
     closed = ["loki.loki.svc:3100", "vmselect-metrics.victoria-metrics.svc:8481", "vminsert-metrics.victoria-metrics.svc:8480",
               "vmstorage-metrics.victoria-metrics.svc:8482", "grafana-db-rw.grafana.svc:5432", "grafana.grafana.svc:80",
-              "argocd-server.argocd.svc:80", "argocd-redis.argocd.svc:6379", "openbao.openbao.svc:8200"]
+              "argocd-server.argocd.svc:80", "argocd-redis.argocd.svc:6379", "openbao.openbao.svc:8200",
+              "vmalert-metrics.victoria-metrics.svc:8080", "vmalertmanager-metrics.victoria-metrics.svc:9093", "alloy-events.alloy.svc:9999"]
     run("helm", "--kubeconfig", KUBECONFIG, "uninstall", PROBE, "-n", PROBE, "--ignore-not-found", "--wait")
     # A comma separates values for --set.
-    values = json.dumps({"domain": DOMAIN, "line": line, "closed": ",".join(closed)})
+    values = json.dumps({"domain": DOMAIN, "line": line, "closed": ",".join(closed), "run": line.split("-")[1]})
     run("helm", "--kubeconfig", KUBECONFIG, "install", PROBE, ROOT / "tests/fixtures/charts/platform-probe", "-n", PROBE, "--create-namespace", "-f", "-", stdin=values)
     kubectl("-n", PROBE, "rollout", "status", "deploy/page", "--timeout=300s")
     return line, closed
@@ -237,9 +248,11 @@ def check_public():
     machines = json.loads(on_host(f"sudo /snap/bin/lxc list --project {project()} --format json '^{CLUSTER}-'"))
     addresses = [a["address"] for m in machines for name, nic in ((m.get("state") or {}).get("network") or {}).items() for a in nic["addresses"]
                  if a["family"] == "inet6" and a["scope"] == "global" and a["address"].startswith("2001:db8:42:100:") and a["address"] != vip]
-    said = {a: outside(f"http://[{a}]:9100/metrics", "--connect-timeout", "4") for a in addresses}
-    say(len(said) >= 7 and all(s.startswith("000") for s in said.values()), f"port 9100 is closed on {len(said)} external addresses of the nodes",
-        [s for s in said.values() if not s.startswith("000")] or "")
+    for port in (9100, 9120):  # node-exporter, the speaker of MetalLB
+        with concurrent.futures.ThreadPoolExecutor(len(addresses) or 1) as pool:
+            said = list(pool.map(lambda a, p=port: outside(f"http://[{a}]:{p}/metrics", "--connect-timeout", "4"), addresses))
+        say(len(said) >= 7 and all(s.startswith("000") for s in said), f"port {port} is closed on {len(said)} external addresses of the nodes",
+            [s for s in said if not s.startswith("000")] or "")
 
 
 def project():
@@ -257,7 +270,8 @@ def check_metrics():
     nodes = len(get("nodes")["items"])
     for what, query, want in (("node-exporter", "count(count by (node)(node_uname_info))", nodes), ("kubelet", 'count(up{job="kubelet"} == 1)', nodes),
                               ("cAdvisor", "count(count by (node)(container_memory_working_set_bytes))", nodes), ("API servers", 'count(up{job="apiserver"} == 1)', 3),
-                              ("CoreDNS", 'count(up{job="coredns"} == 1)', 2), ("vmstorage", 'count(vm_rows{type="storage/inmemory"}) >= 3', 3),
+                              ("CoreDNS", 'count(up{job="coredns"} == 1)', 2), ("MetalLB", 'count(up{job="metallb"} == 1)', nodes + 1),
+                              ("vmstorage", 'count(vm_rows{type="storage/inmemory"}) >= 3', 3),
                               ("Pods by a scrape object of an application", f'count(platform_probe_page{{namespace="{PROBE}"}})', 2)):
         got = until(lambda q=query, w=want: (lambda n: n if n == w else None)(number(q)), 120)
         say(got == want, f"metrics: {what} of {want}", number(query) if got != want else "")
@@ -291,7 +305,8 @@ def check_objects():
     budgets = get("pdb", "-A")["items"]
     name = lambda b: f"{b['metadata']['namespace']}/{b['metadata']['name']}"
     ours = sorted(name(b) for b in budgets if b["metadata"]["namespace"] in PLATFORM)
-    say(ours == BUDGETS, "budgets: the four of the platform", ours)
+    want = sorted(BUDGETS + [f"victoria-metrics/{a}-metrics" for a in ALERTING if REPLICAS > 1])
+    say(ours == want, f"budgets: the {len(want)} of the platform", ours)
     others = sorted({b["metadata"]["namespace"] for b in budgets} - set(PLATFORM))
     say(set(others) <= {"rook-ceph", PROBE, "calico-system"}, "budgets: no unexpected ones", others)
     blocked = [name(b) for b in budgets if b["status"]["disruptionsAllowed"] < 1 and b["metadata"]["namespace"] != PROBE]
@@ -309,7 +324,8 @@ def check_objects():
                if not c.get("resources", {}).get("limits", {}).get("memory") or not c["resources"].get("requests", {}).get("memory")]
     say(not without, "every container has a request and a limit of memory", without)
     claims = [c for c in get("pvc", "-A")["items"] if c["metadata"]["namespace"] in PLATFORM]
-    say(len(claims) == 7 and all(c["spec"]["storageClassName"] == "ceph-block" and c["status"]["phase"] == "Bound" for c in claims), "seven volumes on ceph-block", len(claims))
+    say(len(claims) == 7 + REPLICAS and all(c["spec"]["storageClassName"] == "ceph-block" and c["status"]["phase"] == "Bound" for c in claims),
+        f"{7 + REPLICAS} volumes on ceph-block", len(claims))
 
 
 def bao_as(namespace, account, role, *arguments):
@@ -349,6 +365,81 @@ def check_ca():
             continue
         done = subprocess.run(["openssl", "verify", "-CAfile", str(CA)], input=crt, capture_output=True, text=True)
         say((done.returncode == 0) == good, f"CA: {name} {'verifies' if good else 'is refused by clients'}", (done.stdout + done.stderr).strip().replace("\n", " ")[-160:])
+
+
+# ---- Alerts ---------------------------------------------------------------------------------
+
+
+def rules():
+    """What vmalert says of its rules, as Grafana lists them."""
+    return [r for g in grafana("/api/datasources/proxy/uid/victoriametrics/api/v1/rules")["data"]["groups"] for r in g["rules"]]
+
+
+def active():
+    """The names of the alerts Alertmanager has."""
+    return {a["labels"]["alertname"] for a in grafana("/api/datasources/proxy/uid/alertmanager/api/v2/alerts")}
+
+
+def sent(name, minutes=30):
+    """Every notification about an alert, oldest first: (receiver, state)."""
+    lines = sorted((stamp, line) for _, stamp, line in logs(f'{{job="alertmanager"}} |= `"{name}"`', minutes))
+    return [(n["receiver"], n["status"]) for n in (json.loads(line) for _, line in lines)]
+
+
+def others(minutes=1):
+    """The alerts that are not the probe's and were firing."""
+    return sorted({m["alertname"] for m, _ in metrics(f'count_over_time(ALERTS{{alertstate="firing", alertname!~"PlatformProbe.*"}}[{minutes}m])')})
+
+
+def check_alerts(line):
+    names = {name + line.split("-")[1] for name in ("PlatformProbe", "PlatformProbeKept")}
+    say(until(lambda: names <= active(), 180) is True, "alerts: the rules of an application fire", "")
+    got = {n: until(lambda n=n: sent(n), 120) for n in names}
+    say(all(g == [("warning", "firing")] for g in got.values()), "alerts: a notification of each, to the receiver of its level", got)
+    say(not others(), "alerts: nothing else fires", others())
+    links = {x["labels"]["alertname"]: x["generatorURL"] for x in grafana("/api/datasources/proxy/uid/alertmanager/api/v2/alerts")}
+    page, _, query = links[min(names)].partition("?")
+    panes = json.loads(urllib.parse.parse_qs(query)["panes"][0])
+    say(page == f"https://{GRAFANA}:{PORT}/explore" and "platform_probe_page" in panes["a"]["queries"][0]["expr"], "alerts: a notification links to its query in Grafana", page)
+
+    listed = rules()
+    wrong = {r["name"]: r["lastError"] for r in listed if r["health"] != "ok"}
+    say(not wrong, "alerts: every rule is evaluated", wrong or len(listed))
+    files = (EXAMPLE / f"terraform/clusters/{CLUSTER}/platform/alerts/platform").glob("*.yaml")
+    ours = {name for f in files for name in re.findall(r"(?m)^ +- alert: (\w+)", f.read_text())}
+    say(ours <= {r["name"] for r in listed}, f"alerts: Grafana lists the {len(ours)} of the platform", ours - {r["name"] for r in listed} or "")
+    blind = {r["name"] for r in listed if not r["lastSeriesFetched"]} - QUIET.keys() | {rule for rule, metric in QUIET.items() if metric and not number(f"count({metric})")}
+    say(not blind, "alerts: every rule finds the metrics it asks for", blind or "")
+    bad = [o["metadata"]["name"] for o in get("vmrules", "-A")["items"] if o.get("status", {}).get("updateStatus") != "operational"]
+    say(not bad, "alerts: the operator takes every VMRule", bad or "")
+
+    # The operator takes a field it does not know without a word: look at what came of them.
+    # Rules of one more namespace are one more volume: vmalert has just been replaced by another Pod.
+    pods = {}
+
+    def settled(name):
+        pods[name] = get("-n", "victoria-metrics", "pods", "-l", f"app.kubernetes.io/name={name}")["items"]
+        return len(pods[name]) == REPLICAS == len({p["spec"].get("nodeName") for p in pods[name]})
+    for name in ALERTING:
+        say(until(lambda n=name: settled(n), 120) is True, f"victoria-metrics: {REPLICAS} of {name}, each on a node of its own", "")
+    flags = [a for c in pods["vmalert"][0]["spec"]["containers"] for a in c.get("args", []) if c["name"] == "vmalert"]
+    targets = [t for f in flags if f.startswith("-notifier.url=") for t in f.split("=", 1)[1].split(",")]
+    say("-evaluationInterval=20s" in flags and f"-external.label=cluster={CLUSTER}" in flags and len(targets) == REPLICAS,
+        f"vmalert: every 20 s, the cluster's name, {REPLICAS} Alertmanager by address", targets)
+    say({"-rule.validateExpressions=false", "-rule.validateTemplates=false"} <= set(flags), "vmalert: a rule with a mistake spoils no other")
+    version = re.search(r'alertmanager_version = "(.*)"', (EXAMPLE / f"terraform/clusters/{CLUSTER}/platform/helm-alertmanager.tf").read_text()).group(1)
+    said = grafana("/api/datasources/proxy/uid/alertmanager/api/v2/status")
+    say("v" + said["versionInfo"]["version"] == version, f"Alertmanager is {version}", said["versionInfo"]["version"])
+    flags = [a for c in pods["vmalertmanager"][0]["spec"]["containers"] for a in c.get("args", [])]
+    say("--dispatch.start-delay=90s" in flags, "Alertmanager waits after its start until it has heard of every alert")
+
+
+def check_alert_ends(line):
+    """Without the page the metric is gone at once: one alert ends, the other waits out what may be a gap."""
+    plain, kept = (name + line.split("-")[1] for name in ("PlatformProbe", "PlatformProbeKept"))
+    kubectl("-n", PROBE, "scale", "deploy/page", "--replicas=0")
+    say(until(lambda: plain not in active(), 120) is True, "alerts: one ends when its cause is gone")
+    say(kept in active(), "alerts: with keep_firing_for it outlasts a gap in the metrics")
 
 
 # ---- Argo CD: an application from a public chart, a shell in its Pod ------------------------
@@ -415,13 +506,15 @@ def check_argocd():
 
 def check():
     line, closed = probe()
-    jobs = [(check_access,), (check_openbao,), (check_public,), (check_closed, closed), (check_metrics,), (check_logs, line), (check_objects,), (check_ca,), (check_argocd,)]
+    jobs = [(check_access,), (check_openbao,), (check_public,), (check_closed, closed), (check_metrics,), (check_logs, line), (check_objects,), (check_ca,), (check_argocd,),
+            (check_alerts, line)]
     with concurrent.futures.ThreadPoolExecutor(len(jobs)) as pool:
         for job, done in [(j, pool.submit(*j)) for j in jobs]:
             try:
                 done.result()
             except Exception as error:  # one broken check must not hide the others
                 say(False, job[0].__name__, repr(error)[:500])
+    check_alert_ends(line)
     clear()
 
 
@@ -450,7 +543,36 @@ def openbao_away():
     say(until(fingerprints, 60) == before, "what OpenBao held is there")
 
 
+def alerting_away(line, since):
+    """Alertmanager, vmalert and vmagent, one after the other, while an alert is firing: nobody is told a second time."""
+    kept = "PlatformProbeKept" + line.split("-")[1]
+    firing = lambda: kept in active()
+    say(until(lambda: bool(sent(kept)), 240) is True, "an alert is firing, and was sent")
+    api, ends = "/api/alertmanager/alertmanager/api/v2/silence", time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() + 1800))
+    silence = grafana(api + "s", {"matchers": [{"name": "alertname", "value": "PlatformProbeNone", "isRegex": False, "isEqual": True}],
+                                  "startsAt": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "endsAt": ends, "createdBy": PROBE, "comment": PROBE}, good=(200, 202))
+    # Alertmanager writes its silences down every 15 minutes, and when it is asked to end.
+    first = time.time()
+    for pods in ("vmalertmanager", "vmalert", "vmagent"):
+        label, began = f"app.kubernetes.io/name={pods}", time.time()
+        kubectl("-n", "victoria-metrics", "delete", "pod", "-l", label)
+        until(lambda s=label: ready("victoria-metrics", "-l", s) or True, 300, 2)
+        say(until(firing, 180, 3) is True, f"{pods} taken away: the alert is still firing", f"after {time.time() - began:.0f} s")
+        if pods == "vmalertmanager":
+            say(grafana(f"{api}/{silence['silenceID']}")["status"]["state"] == "active", "and the silence set before is there")
+    ask(GRAFANA, f"{api}/{silence['silenceID']}", headers=basic(), method="DELETE")
+    # What would be wrong comes when Alertmanager begins to send (`dispatch.start-delay`), or within half a minute (`group_wait`) after the last one.
+    time.sleep(max(60, first + 180 - time.time()))
+    say(sent(kept) == [("warning", "firing")], "and was sent once", sent(kept))
+    plain = sent("PlatformProbe" + line.split("-")[1])
+    say(True, "the same alert without keep_firing_for, for comparison", plain)
+    told = others(int((time.time() - since) / 60) + 1)
+    say(not told, "no Pod that was taken away made an alert of the platform fire", told)
+
+
 def failures():
+    line, _ = probe()
+    began = time.time()
     openbao_away()
     uid = "platform-probe"
     grafana("/api/dashboards/db", {"dashboard": {"uid": uid, "title": "Platform probe", "panels": []}, "overwrite": True})
@@ -483,6 +605,8 @@ def failures():
     # The one that goes is ready until its end.
     until(lambda: uid() != first, 120, 1)
     ready("victoria-metrics", "vmstorage-metrics-0")
+    alerting_away(line, began)
+    clear()
 
 
 # ---- watch -------------------------------------------------------------------------------------

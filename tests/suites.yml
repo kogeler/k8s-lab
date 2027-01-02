@@ -8,9 +8,12 @@ sizes:
   small: {K8SLAB_MEM_MB: 12288, K8SLAB_VCPUS: 8, K8SLAB_CEPH_DISKS: 0}
   # Nested virtual machines, Ceph.
   large: {K8SLAB_MEM_MB: 60416, K8SLAB_VCPUS: 20, K8SLAB_CEPH_DISKS: 4}
+  # The server examples/example-a describes: the nodes' limits add up to 56 GiB, of which they take some 40. Each of its four
+  # disks has a quarter of the RAID 10 of the node pool (400 GiB, two copies) and a volume for Ceph (100, tests/examples/example-a-host.yml).
+  example: {K8SLAB_MEM_MB: 61440, K8SLAB_VCPUS: 24, K8SLAB_LXD_POOL_DISKS: 4, K8SLAB_LXD_POOL_GB: 310}
 
 # In the order they start: the longest first, so that parallel runs end together. `ci: false`: more
-# than a GitHub Actions runner has.
+# than a GitHub Actions runner has. `keep: true`: the VM stays when the suite has passed, until `make suites-destroy SUITE=<name>`.
 suites:
   ceph: {size: large, ci: false, scenarios: [ceph, ceph-disk]}
   upgrade-ceph: {size: large, ci: false, scenarios: [upgrade-ceph, reboot]}
@@ -26,3 +29,5 @@ suites:
   substrate: {size: small, scenarios: [substrate, pool, bootstrap]}
   alt-vars: {size: small, scenarios: [substrate, bootstrap], vars: alt-vars.yml, opt_root: /opt/k8s-lab-alt}
   substrate-prepared: {size: small, scenarios: [substrate-prepared]}
+  # Not of Molecule: examples/example-a through its own Makefile (tests/examples/Makefile). The last one: what stays needs its memory.
+  example-a: {size: example, ci: false, keep: true, scenarios: [example-a]}

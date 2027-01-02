@@ -9,7 +9,7 @@ say why things are the way they are.
 ## Before opening a pull request
 
 ```bash
-uv sync --locked --all-groups && source .venv/bin/activate
+cp .tool-paths.example .tool-paths                            # once: where the programs are installed
 make deps
 make check                 # the Lint workflow runs the same
 make suites                                                   # what is tested together, on which VM
@@ -17,6 +17,7 @@ make test-suite SUITE="substrate substrate-prepared" JOBS=2   # a role changed
 make test-suite SUITE="workload-lxc isolation day2" JOBS=3    # charts, modules, playbooks, the harness
 ```
 
+Plain `make` is all it takes: the harness [chooses its programs itself](doc/development.md#running-anything).
 Quote the summary of the runs in the pull request. The `e2e` workflow runs
 every suite that fits on GitHub Actions runners (`make test-gha`), which changes the machine
 it runs on and refuses to run anywhere else. Which scenarios a change needs:

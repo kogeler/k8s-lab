@@ -28,7 +28,7 @@ objects:
                 app.kubernetes.io/name: vmstorage
         terminationGracePeriodSeconds: 60
         extraArgs:
-          # The scrape interval of vmagent: the two copies count once.
+          # The scrape interval of vmagent: the two copies count once. Also the `evaluationInterval` of vmalert.
           dedup.minScrapeInterval: 20s
           memory.allowedPercent: "50"
         podMetadata:
@@ -62,6 +62,8 @@ objects:
           # Heavy queries wait or are refused, instead of taking the memory of all others.
           search.maxConcurrentRequests: "8"
           search.maxMemoryPerQuery: 128MiB
+          # Grafana asks here for the rules and what they say; vmalert knows.
+          vmalert.proxyURL: http://vmalert-metrics.victoria-metrics.svc:8080
         podMetadata:
           annotations:
             prometheus.io/scrape: "true"

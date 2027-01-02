@@ -1,0 +1,52 @@
+# Argo CD's applications and the databases of CloudNativePG, also yours. What each rule means and where it comes from: ALERTING.md.
+groups:
+  - name: applications
+    rules:
+      - alert: ArgoAppNotSynced
+        expr: max by (namespace, project, name) (argocd_app_info{sync_status!="Synced"}) == 1
+        for: 30m
+        keep_firing_for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "The application {{ $labels.name }} of Argo CD is not synced"
+          description: >-
+            The cluster does not have what Git says: a sync failed, or somebody changed it by hand. Argo CD shows the difference.
+
+      - alert: ArgoAppUnhealthy
+        expr: max by (namespace, project, name) (argocd_app_info{health_status!~"Healthy|Progressing|Suspended"}) == 1
+        for: 15m
+        keep_firing_for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "The application {{ $labels.name }} of Argo CD is not healthy"
+          description: >-
+            One of its objects is degraded or missing. Argo CD shows which.
+
+      # The server does not answer in a Pod that runs. Without the Pod it is PodNotReady.
+      - alert: PostgresDown
+        expr: max by (namespace, pod, node) (cnpg_collector_up) == 0
+        for: 5m
+        keep_firing_for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: "PostgreSQL in {{ $labels.namespace }}/{{ $labels.pod }} does not answer"
+          description: >-
+            The Pod runs and the server in it takes no connection.
+            kubectl -n {{ $labels.namespace }} logs {{ $labels.pod }} --tail=50
+
+      - alert: PostgresConnectionsHigh
+        expr: |
+          sum by (namespace, pod, node) (cnpg_backends_total)
+          / max by (namespace, pod, node) (cnpg_pg_settings_setting{name="max_connections"})
+          > 0.80
+        for: 10m
+        keep_firing_for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "{{ $labels.namespace }}/{{ $labels.pod }}: {{ $value | humanizePercentage }} of the connections are in use"
+          description: >-
+            At 100 % PostgreSQL refuses every new one. Who holds them, in Grafana: cnpg_backends_total{pod="{{ $labels.pod }}"}

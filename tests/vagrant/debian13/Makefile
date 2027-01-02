@@ -13,12 +13,13 @@ SHELL := /bin/bash
 .SHELLFLAGS := -eu -o pipefail -c
 
 HERE       := $(abspath $(dir $(lastword $(MAKEFILE_LIST))))
+include $(HERE)/../../../tools.mk
 SSH_CONFIG := $(HERE)/.vagrant/ssh-config
-VAGRANT    ?= vagrant
+VAGRANT    := vagrant
 K8SLAB_KERNEL ?= dkc
 # vagrant-libvirt's default URI: the system libvirtd through the libvirt group
 # socket, no sudo.
-VIRSH      ?= virsh -c qemu:///system
+VIRSH      := virsh -c qemu:///system
 # What the Vagrantfile allocates in the harness's own pool of libvirt (pool.sh): the domain
 # <default_prefix><machine>, its system volume, and up to six data disks: those of the pool, then those for Ceph.
 DOMAIN     := $(or $(K8SLAB_VM_PREFIX),k8slab_)host
@@ -49,7 +50,7 @@ libvirt:
 # `host` through that file.
 # Several VMs may start at once (`make test-suite JOBS=…`): one creates their common network.
 up: preflight
-	@[ "$$($(VIRSH) domstate $(DOMAIN) 2>/dev/null)" = running ] || python3 $(HERE)/../../../scripts/test_suites.py room $(or $(K8SLAB_MEM_MB),12288)
+	@[ "$$($(VIRSH) domstate $(DOMAIN) 2>/dev/null)" = running ] || $(PYTHON) $(HERE)/../../../scripts/test_suites.py room $(or $(K8SLAB_MEM_MB),12288)
 	flock $(or $(VAGRANT_HOME),$(HOME)/.vagrant.d) $(HERE)/pool.sh $(POOL) $(POOL_DIR)
 	cd $(HERE) && flock $(or $(VAGRANT_HOME),$(HOME)/.vagrant.d) $(VAGRANT) up --provider=libvirt host
 	cd $(HERE) && $(VAGRANT) ssh-config host > $(SSH_CONFIG).tmp

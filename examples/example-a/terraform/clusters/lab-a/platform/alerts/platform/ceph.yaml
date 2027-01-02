@@ -1,0 +1,102 @@
+# Ceph, which holds every volume. Its manager reports all of it: the Pod and the node in these metrics are the manager's, so each rule drops them.
+# What each rule means and where it comes from: ALERTING.md.
+groups:
+  - name: ceph
+    rules:
+      - alert: CephHealthError
+        expr: max(ceph_health_status) == 2
+        for: 5m
+        keep_firing_for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Ceph reports HEALTH_ERR"
+          description: >-
+            Data is at risk or cannot be reached.
+            kubectl -n rook-ceph exec deploy/rook-ceph-tools -- ceph health detail
+
+      # Muted where a rule below names the cause.
+      - alert: CephHealthWarning
+        expr: max(ceph_health_status) == 1
+        for: 30m
+        keep_firing_for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Ceph has reported HEALTH_WARN for half an hour"
+          description: >-
+            It works, and something needs a look.
+            kubectl -n rook-ceph exec deploy/rook-ceph-tools -- ceph health detail
+
+      - alert: CephOsdDown
+        expr: max by (ceph_daemon) (ceph_osd_up) == 0
+        for: 15m
+        keep_firing_for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "{{ $labels.ceph_daemon }} of Ceph is down"
+          description: >-
+            One of the disks is not in use. The data has other copies, and Ceph makes the missing ones on the disks that are left: see that they have room.
+            kubectl -n rook-ceph get pods -l app=rook-ceph-osd -o wide
+
+      - alert: CephMonitorOutOfQuorum
+        expr: max by (ceph_daemon) (ceph_mon_quorum_status) == 0
+        for: 15m
+        keep_firing_for: 8m
+        labels:
+          severity: warning
+        annotations:
+          summary: "{{ $labels.ceph_daemon }} of Ceph is out of the quorum"
+          description: >-
+            With one more away no volume can be used. Rook replaces a monitor that stays away by itself.
+            kubectl -n rook-ceph get pods -l app=rook-ceph-mon -o wide
+
+      - alert: CephDataUnavailable
+        expr: sum(ceph_pg_total) - sum(ceph_pg_active) > 0
+        for: 5m
+        keep_firing_for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: "{{ $value }} placement groups of Ceph are not active"
+          description: >-
+            Volumes with data in them hang on every read and write. Bring back the disks that are away.
+            kubectl -n rook-ceph exec deploy/rook-ceph-tools -- ceph pg dump_stuck
+
+      # Ceph stops all writes at 95 % of any disk. When one of four is lost its data goes to the other three, and each holds 4/3 of what it did:
+      # from 70 % that still fits (93 %), from 80 % it does not.
+      - alert: CephFilling
+        expr: max(ceph_osd_stat_bytes_used / ceph_osd_stat_bytes) > 0.70
+        for: 15m
+        keep_firing_for: 8m
+        labels:
+          severity: warning
+        annotations:
+          summary: "The fullest disk of Ceph is at {{ $value | humanizePercentage }}"
+          description: >-
+            A little more and the loss of one disk fills the others. Delete what is not needed, or give Ceph larger disks.
+            kubectl -n rook-ceph exec deploy/rook-ceph-tools -- ceph df
+      - alert: CephFilling
+        expr: max(ceph_osd_stat_bytes_used / ceph_osd_stat_bytes) > 0.80
+        for: 15m
+        keep_firing_for: 8m
+        labels:
+          severity: critical
+        annotations:
+          summary: "The fullest disk of Ceph is at {{ $value | humanizePercentage }}"
+          description: >-
+            At 95 % every volume of the cluster stops, the metrics and these alerts with them, and the loss of one disk gets there at once.
+            kubectl -n rook-ceph exec deploy/rook-ceph-tools -- ceph df
+
+      - alert: CephMetricsMissing
+        expr: absent(ceph_health_status) or absent(ceph_osd_stat_bytes)
+        for: 15m
+        keep_firing_for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "There are no metrics of Ceph"
+          description: >-
+            None of the other rules on Ceph can fire. Its health comes from the manager, the fill level of the disks from ceph-exporter.
+            kubectl -n rook-ceph get pods -l 'app in (rook-ceph-mgr, rook-ceph-exporter)'

@@ -108,6 +108,8 @@ the Kubernetes Python client at the versions in [`uv.lock`](../uv.lock), and
 the collections at the versions in
 [`ansible/requirements.lock.yml`](../ansible/requirements.lock.yml)
 (`ansible-galaxy collection install --no-deps -r ansible/requirements.lock.yml -p <dir>`).
+The `Makefile` of the example sees to all of it but the programs themselves: it takes those at the paths in `.tool-paths`, not what the
+shell finds, and stops when a version is another one ([how](development.md#running-anything)).
 It also needs `bash`, `python3` and `openssl` (the upgrade gate). The runner reaches
 the host by SSH, the published API servers on `k8s_lab_lxd_host_address`,
 `images.linuxcontainers.org` (the gate asks whether CAPN has an image) and the Helm

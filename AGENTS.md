@@ -80,10 +80,21 @@ The code is the truth for what is implemented; the decision records for why.
 ## Working
 
 - Conventions per area (roles, charts, Terraform): [development](doc/development.md#conventions).
+- An ordinary run is plain `make <target>`: no `uv run`, no activated environment, no `PATH` or other variable
+  in front of it. The harness chooses the programs: the installed ones at the paths in `.tool-paths`, in the
+  versions of `.tool-versions` ([how](doc/development.md#running-anything)). Only debugging may differ, and
+  its result is no test result.
+- **Install nothing on the machine you work on**: no package, binary or interpreter, no download of a tool into a
+  cache or the checkout, no script that does it. `make` itself makes `.venv` from `uv.lock`, nothing else. A version that is
+  missing: stop and say which, the machine's owner installs it. The steps of CI install what a job needs, there only.
 - Drive the harness through `make` (`make help`): `make vm-up`, `make test-*`,
   `make deploy-workload`, `make destroy-workload`, `make vm-reboot`,
-  `make vm-destroy`, `make clean`. `vm-destroy` and the `destroy-*` targets
-  remove running infrastructure: only when the task needs it.
+  `make vm-destroy`, `make clean`.
+  `vm-destroy` and the `destroy-*` targets remove running infrastructure: only when the task needs it.
+- **The stand of `example-a` stays up when the work is done**, of `make example-up` and of its suite: the VM and what is deployed in it, in the state the
+  last success brought it to. Bringing it up is dear, and the maintainer goes on from there. Only when the maintainer asks for it in so many
+  words is it removed (`example-down`, `vm-destroy`, `suites-destroy SUITE=example-a`); a next task that needs the room is no such word: ask.
+- **What the work left behind** (`tmp/`, logs, scratch files, closed plans) is cleaned up on the same condition. The last report says what is left.
 - What is tested together and on how large a VM is in `tests/suites.yml`: run it with `make test-suite
   SUITE=…` or `make test-all`, and choose only `JOBS`, how many VMs the machine takes at once. What is
   missing goes into that file and `scripts/test_suites.py`, not into a script of your own.

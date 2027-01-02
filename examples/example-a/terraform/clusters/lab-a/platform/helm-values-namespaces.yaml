@@ -114,23 +114,31 @@ namespaces:
       from: [{ports: [9443]}]
       metrics: [8080]
       api: true
-    # Scrapes every Pod that asks for it by its annotations or a scrape object, on any port; on the nodes the kubelet and node-exporter.
+    # Scrapes every Pod that asks for it by its annotations or a scrape object, on any port; on the nodes the kubelet, node-exporter and
+    # the speaker of MetalLB.
     vmagent:
       pods: {app.kubernetes.io/name: vmagent}
       to:
         - {ns: "*"}
-        - {ports: [9100, 10250]}
+        - {ports: [9100, 9120, 10250]}
       metrics: [8429]
       api: true
     vminsert:
       pods: {app.kubernetes.io/name: vminsert}
+      # vmalert keeps the state of its alerts here.
+      from: [{pods: {app.kubernetes.io/name: vmalert}, ports: [8480]}]
       # vmagent writes to it and scrapes it on the same port.
       metrics: [8480]
       to: [{pods: {app.kubernetes.io/name: vmstorage}, ports: [8400]}]
     vmselect:
       pods: {app.kubernetes.io/name: vmselect}
-      from: [{ns: grafana, pods: {app.kubernetes.io/name: grafana}, ports: [8481]}]
-      to: [{pods: {app.kubernetes.io/name: vmstorage}, ports: [8401]}]
+      from:
+        - {ns: grafana, pods: {app.kubernetes.io/name: grafana}, ports: [8481]}
+        - {pods: {app.kubernetes.io/name: vmalert}, ports: [8481]}
+      to:
+        - {pods: {app.kubernetes.io/name: vmstorage}, ports: [8401]}
+        # Grafana asks it for the rules, and it asks vmalert.
+        - {pods: {app.kubernetes.io/name: vmalert}, ports: [8080]}
       metrics: [8481]
     vmstorage:
       pods: {app.kubernetes.io/name: vmstorage}
@@ -138,6 +146,29 @@ namespaces:
         - {pods: {app.kubernetes.io/name: vminsert}, ports: [8400]}
         - {pods: {app.kubernetes.io/name: vmselect}, ports: [8401]}
       metrics: [8482]
+    # Evaluates the rules and hands what is true to every Alertmanager.
+    vmalert:
+      pods: {app.kubernetes.io/name: vmalert}
+      from: [{pods: {app.kubernetes.io/name: vmselect}, ports: [8080]}]
+      to:
+        - {pods: {app.kubernetes.io/name: vmselect}, ports: [8481]}
+        - {pods: {app.kubernetes.io/name: vminsert}, ports: [8480]}
+        - {pods: {app.kubernetes.io/name: vmalertmanager}, ports: [9093]}
+      metrics: [8080]
+    # Silences are set in Grafana. A receiver outside the cluster, such as a chat, needs `internet: true` here.
+    vmalertmanager:
+      pods: {app.kubernetes.io/name: vmalertmanager}
+      from:
+        - {pods: {app.kubernetes.io/name: vmalert}, ports: [9093]}
+        - {ns: grafana, pods: {app.kubernetes.io/name: grafana}, ports: [9093]}
+        # The replicas tell each other what they have sent.
+        - {pods: {app.kubernetes.io/name: vmalertmanager}, ports: [9094, 9094/UDP]}
+      to:
+        - {pods: {app.kubernetes.io/name: vmalertmanager}, ports: [9094, 9094/UDP]}
+        - {ns: alloy, pods: {app.kubernetes.io/instance: alloy-events}, ports: [9999]}
+      metrics: [9093]
+      # Its configuration is a Secret that the reloader next to it reads from the API.
+      api: true
 
   exporters:
     kube-state-metrics:
@@ -162,6 +193,10 @@ namespaces:
       to: [{ns: loki, pods: {app.kubernetes.io/name: loki}, ports: [3100]}]
       metrics: [12345]
       api: true
+    # The notifications of Alertmanager, which it writes to Loki.
+    events:
+      pods: {app.kubernetes.io/instance: alloy-events}
+      from: [{ns: victoria-metrics, pods: {app.kubernetes.io/name: vmalertmanager}, ports: [9999]}]
 
   cnpg-system:
     operator:
@@ -185,6 +220,7 @@ namespaces:
         - {pods: {app.kubernetes.io/name: grafana}, ports: [9094, 9094/UDP]}
         - {pods: {cnpg.io/cluster: grafana-db}, ports: [5432]}
         - {ns: victoria-metrics, pods: {app.kubernetes.io/name: vmselect}, ports: [8481]}
+        - {ns: victoria-metrics, pods: {app.kubernetes.io/name: vmalertmanager}, ports: [9093]}
         - {ns: loki, pods: {app.kubernetes.io/name: loki}, ports: [3100]}
       metrics: [3000]
     # The database, and the job that makes it.

@@ -10,19 +10,39 @@ MAKEFLAGS += --no-print-directory
 #   K8S_LAB_VERSION := v3.3.0
 # with the same tag in the `source` lines of terraform/ and `roles_path` of ansible/ansible.cfg
 # set to vendor/ (README.md).
-K8S_LAB_VERSION ?=
-K8S_LAB_URL     ?= https://github.com/kogeler/k8s-lab.git
+K8S_LAB_VERSION :=
+K8S_LAB_URL     := https://github.com/kogeler/k8s-lab.git
 K8S_LAB         := $(if $(K8S_LAB_VERSION),$(CURDIR)/vendor/k8s-lab,$(abspath $(CURDIR)/../..))
+
+.DEFAULT_GOAL := help
+
+# Which programs run is not up to the shell: k8s-lab's tools.mk takes those of .tool-paths (in a repository of its own this directory's, else
+# k8s-lab's), checks their versions before the first target, and makes the Python environment of k8s-lab's uv.lock.
+ifneq ($(K8S_LAB_VERSION),)
+TOOL_PATHS := $(CURDIR)/.tool-paths
+ifneq ($(K8S_LAB_VERSION),$(shell cat vendor/version 2>/dev/null))
+# Only `deps` takes another version: the collections and the charts' dependencies belong to it.
+$(K8S_LAB)/tools.mk: FORCE
+	@[ -n "$(filter deps,$(MAKECMDGOALS))" ] || { echo "ERROR: vendor/ does not have k8s-lab $(K8S_LAB_VERSION): make deps" >&2; exit 1; }
+	rm -rf vendor
+	git -c advice.detachedHead=false clone --quiet --depth 1 --branch $(K8S_LAB_VERSION) $(K8S_LAB_URL) vendor/k8s-lab
+	echo "$(K8S_LAB_VERSION)" > vendor/version
+FORCE:
+endif
+endif
+ifneq ($(filter-out help,$(or $(MAKECMDGOALS),help)),)
+include $(K8S_LAB)/tools.mk
+endif
 
 # The roots of the workload cluster are applied with OpenTofu, which encrypts their state: `cluster`,
 # `addons`, `platform` and the destroy targets need TF_VAR_state_passphrase in the environment (README.md, The state);
 # `platform` also TF_VAR_openbao_unseal_key (README.md, The secrets).
-CLUSTER ?= lab-a
+CLUSTER := lab-a
 ROOTS   := $(CURDIR)/terraform/clusters/$(CLUSTER)
-# More arguments for ansible-playbook, e.g. ANSIBLE_ARGS="--ask-become-pass".
-ANSIBLE_ARGS ?=
+# More arguments for ansible-playbook, e.g. ANSIBLE_ARGS="--ask-become-pass", and for `tofu apply` and `tofu destroy`.
+ANSIBLE_ARGS :=
+TF_ARGS      :=
 
-.DEFAULT_GOAL := help
 # The cluster's roots there are: `platform` is optional.
 PRESENT = $(notdir $(patsubst %/main.tf,%,$(wildcard $(ROOTS)/*/main.tf)))
 
@@ -33,11 +53,6 @@ help:
 	@awk 'BEGIN {FS = ":.*##"} /^[a-z-]+:.*##/ {printf "  %-16s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
 
 deps: ## k8s-lab (when K8S_LAB_VERSION is set), the Ansible collections, the charts' dependencies
-	if [ -n "$(K8S_LAB_VERSION)" ] && [ "$$(cat vendor/version 2>/dev/null)" != "$(K8S_LAB_VERSION)" ]; then
-	  rm -rf vendor
-	  git -c advice.detachedHead=false clone --quiet --depth 1 --branch $(K8S_LAB_VERSION) $(K8S_LAB_URL) vendor/k8s-lab
-	  echo "$(K8S_LAB_VERSION)" > vendor/version
-	fi
 	# There, for ansible.cfg: a collection somewhere else on the runner would count as installed and not be found later.
 	(cd ansible && ansible-galaxy collection install --no-deps -r collections/requirements.yml -p collections)
 	for c in $(K8S_LAB)/charts/*/; do
@@ -71,8 +86,10 @@ platform: ## Ingress, certificates, OpenBao with every password, Argo CD, metric
 	kubectl="kubectl --kubeconfig credentials/$(CLUSTER).kubeconfig"
 	$$kubectl -n cert-manager wait certificate/internal-ca --for=condition=Ready --timeout=300s
 	$$kubectl -n traefik-internal wait certificate/wildcard --for=condition=Ready --timeout=300s
-	# What the operator makes of the two objects; Helm waits for neither.
-	$$kubectl -n victoria-metrics wait vmcluster/metrics vmagent/metrics --for=jsonpath='{.status.updateStatus}'=operational --timeout=900s
+	# What the operator makes of its objects; Helm waits for none. A rule it does not take stops here.
+	$$kubectl -n victoria-metrics wait vmcluster/metrics vmagent/metrics vmalertmanager/metrics vmalert/metrics \
+	  --for=jsonpath='{.status.updateStatus}'=operational --timeout=900s
+	$$kubectl -n victoria-metrics wait vmrule --all --for=jsonpath='{.status.updateStatus}'=operational --timeout=120s
 	$$kubectl -n cert-manager get secret internal-ca -o 'jsonpath={.data.tls\.crt}' | base64 -d > credentials/$(CLUSTER)-ca.crt
 	out() { tofu -chdir=$(ROOTS)/platform output -raw $$1; }
 	port=$$(out port)

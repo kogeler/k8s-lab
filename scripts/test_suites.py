@@ -4,13 +4,16 @@
   test_suites.py list                       the suites, their VMs and scenarios
   test_suites.py matrix                     the jobs of CI, as JSON for a GitHub Actions matrix
   test_suites.py run [--jobs N] [--from SCENARIO] [SUITE ...]
-  test_suites.py destroy                    remove the VMs and stands that failed suites left
+  test_suites.py destroy [SUITE ...]        remove the stands of these suites, else of all without `keep`
 
 A run copies the checkout to .cache/stands/<suite>/, so the work in it goes on meanwhile, and there
 calls the same targets a developer does: `make vm-destroy`, `make vm-up`, `make test-<scenario>`. At
 most N suites run at once, and no more than the free memory holds. A suite stops at its first
 failure, the others go on; its VM stays for a look, and `--from` repeats it on that VM, with the
 checkout as it is now, from the scenario that failed. The VM of a suite that passed is removed.
+
+With `keep: true` in tests/suites.yml it stays, with what is deployed in it, until somebody calls
+`destroy` with the suite's name; a run refuses to replace it.
 """
 from __future__ import annotations
 
@@ -32,6 +35,8 @@ ROOT = pathlib.Path(__file__).resolve().parent.parent
 STANDS = ROOT / ".cache" / "stands"
 # Left to the machine itself when the free memory is shared out.
 RESERVE_MB = 8192
+# Seconds between two looks at the suites that run.
+POLL = 2
 # What a checkout has of its own: state, caches, the results of other runs.
 NOT_COPIED = ["/.git", "/.venv", "/.cache", "/.artifacts", "/tmp", ".vagrant", ".terraform", "terraform.tfstate*",
               "/examples/*/credentials/*", "/examples/*/ansible/collections/ansible_collections"]
@@ -64,23 +69,37 @@ def free_memory_mb() -> int:
     return available - still_to_take_mb(stats)
 
 
+def domains() -> set[str]:
+    """Every VM libvirt knows, running or not."""
+    try:
+        return set(subprocess.run(["virsh", "-c", "qemu:///system", "list", "--all", "--name"], capture_output=True, text=True, timeout=30).stdout.split())
+    except (OSError, subprocess.TimeoutExpired):
+        return set()
+
+
 class Run:
     """One suite on its stand."""
 
     def __init__(self, name: str, suite: dict, size: dict):
         self.name, self.suite, self.memory = name, suite, size["K8SLAB_MEM_MB"]
         self.dir, self.log = STANDS / name, STANDS / f"{name}.log"
-        self.env = {**os.environ, **{k: str(v) for k, v in size.items()}, "K8SLAB_VM_PREFIX": f"k8slab_{name}_"}
+        prefix = f"k8slab_{name}_"
+        self.domain = f"{prefix}host"
+        self.env = {**os.environ, **{k: str(v) for k, v in size.items()}, "K8SLAB_VM_PREFIX": prefix}
         # Options and variables of the `make` that called this script are not the stand's.
         for inherited in ("MAKEFLAGS", "MFLAGS", "MAKEOVERRIDES", "MAKELEVEL", "VARS"):
             self.env.pop(inherited, None)
-        self.env["TERRAFORM"] = suite.get("terraform", "terraform")
+        self.given = [f"TERRAFORM={suite['terraform']}"] if "terraform" in suite else []
         self.process: subprocess.Popen | None = None
         self.result, self.minutes = "not started", 0
 
     def say(self, what: str) -> None:
         # One write: the suites report from threads.
         print(f"{time.strftime('%H:%M:%S')} {self.name}: {what}\n", end="", flush=True)
+
+    def there(self) -> bool:
+        """Whether an earlier run left its stand."""
+        return self.dir.is_dir() or self.domain in domains()
 
     def copy(self) -> None:
         for directory in (self.dir / ".artifacts", self.dir / ".cache"):
@@ -90,7 +109,7 @@ class Run:
 
     def make(self, *arguments: str) -> bool:
         with self.log.open("a") as log:
-            self.process = subprocess.Popen(["make", *arguments], cwd=self.dir, env=self.env, stdin=subprocess.DEVNULL,
+            self.process = subprocess.Popen(["make", *arguments, *self.given], cwd=self.dir, env=self.env, stdin=subprocess.DEVNULL,
                                             stdout=log, stderr=subprocess.STDOUT, start_new_session=True)
             return self.process.wait() == 0
 
@@ -115,7 +134,8 @@ class Run:
                     return
                 self.say(f"{what} passed in {(time.monotonic() - since) / 60:.0f} min")
             self.result = "passed"
-            self.remove()
+            if not self.suite.get("keep"):
+                self.remove()
         except (OSError, subprocess.SubprocessError) as error:
             self.result = f"FAILED: {error}"
             self.say(self.result)
@@ -125,7 +145,8 @@ class Run:
     def remove(self) -> bool:
         """The VM, then the copy of the checkout; the log stays."""
         if not self.make("vm-destroy"):
-            self.say(f"FAILED: its VM is not removed; log {self.log.relative_to(ROOT)}")
+            self.result = "FAILED: its VM is not removed"
+            self.say(f"{self.result}; log {self.log.relative_to(ROOT)}")
             return False
         shutil.rmtree(self.dir)
         return True
@@ -136,16 +157,28 @@ class Run:
         return found[-1] if found else "?"
 
 
-def run(names: list[str], jobs: int, first: str | None) -> int:
+def chosen(names: list[str]) -> list[Run]:
+    """These suites, else all, in the order of the file."""
     known = config()
     unknown = [name for name in names if name not in known["suites"]]
     if unknown:
         sys.exit(f"ERROR: no such suite: {' '.join(unknown)}")
-    if first and (len(names) != 1 or first not in known["suites"][names[0]]["scenarios"]):
-        sys.exit("ERROR: --from takes a scenario of the one suite it repeats")
-    waiting = [Run(name, suite, known["sizes"][suite["size"]])
-               for name, suite in known["suites"].items() if not names or name in names]
-    everything, running = list(waiting), []
+    return [Run(name, suite, known["sizes"][suite["size"]]) for name, suite in known["suites"].items() if not names or name in names]
+
+
+def run(names: list[str], jobs: int, first: str | None) -> int:
+    waiting = chosen(names)
+    if first:
+        if len(names) != 1 or first not in waiting[0].suite["scenarios"]:
+            sys.exit("ERROR: --from takes a scenario of the one suite it repeats")
+        # Its VM has its memory; one that is off is asked for by `make vm-up`.
+        waiting[0].memory = 0
+    else:
+        for one in waiting:
+            if one.suite.get("keep") and one.there():
+                sys.exit(f"ERROR: {one.name} has a stand, which a run does not replace: `make suites-destroy SUITE={one.name}` removes it, "
+                         f"`make test-suite SUITE={one.name} FROM=<scenario>` goes on with it")
+    everything, running, stay = list(waiting), [], []
     memory = free_memory_mb() - RESERVE_MB
     print(f"== {len(waiting)} suites, at most {jobs} at once in {memory // 1024} GiB of memory; logs in {STANDS.relative_to(ROOT)}/", flush=True)
 
@@ -158,8 +191,10 @@ def run(names: list[str], jobs: int, first: str | None) -> int:
     signal.signal(signal.SIGINT, stop)
     signal.signal(signal.SIGTERM, stop)
     while waiting or running:
+        # A VM that stays keeps its memory.
+        stay += [one for one, thread in running if not thread.is_alive() and one.dir.is_dir()]
         running = [(one, thread) for one, thread in running if thread.is_alive()]
-        free = memory - sum(one.memory for one, _ in running)
+        free = memory - sum(one.memory for one in [*(one for one, _ in running), *stay])
         fitting = next((one for one in waiting if one.memory <= free), None)
         if fitting and len(running) < jobs:
             waiting.remove(fitting)
@@ -171,21 +206,30 @@ def run(names: list[str], jobs: int, first: str | None) -> int:
                 one.result = f"FAILED: needs {one.memory // 1024} GiB of free memory"
             waiting = []
         else:
-            time.sleep(2)
+            time.sleep(POLL)
 
     print("\n| Suite | Kernel | Result | Minutes |\n|---|---|---|---|")
     for one in everything:
         print(f"| {one.name} ({', '.join(one.suite['scenarios'])}) | {one.release()} | {one.result} | {one.minutes} |")
+    if stay:
+        print("\n== these stands stay until `make suites-destroy SUITE=<name>`:")
+    for one in stay:
+        print(f"   {one.name}: {one.dir.relative_to(ROOT)}/, its VM {one.domain}: ssh -F {one.dir.relative_to(ROOT)}/tests/vagrant/debian13/.vagrant/ssh-config host")
     return 0 if all(one.result == "passed" for one in everything) else 1
 
 
-def destroy() -> int:
-    known, failed = config(), 0
-    for name, suite in known["suites"].items():
-        one = Run(name, suite, known["sizes"][suite["size"]])
-        if one.dir.is_dir():
+def destroy(names: list[str]) -> int:
+    failed = 0
+    for one in chosen(names):
+        if not names and one.suite.get("keep") and one.there():
+            one.say(f"stays; SUITE={one.name} removes it")
+        elif one.there():
             one.say("removing its VM and its copy of the checkout")
+            if not one.dir.is_dir():
+                one.copy()
             failed += not one.remove()
+        elif names:
+            one.say("has no stand")
     return 1 if failed else 0
 
 
@@ -212,8 +256,9 @@ def show() -> int:
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     commands = parser.add_subparsers(dest="command", required=True)
-    for name in ("list", "matrix", "destroy"):
+    for name in ("list", "matrix"):
         commands.add_parser(name)
+    commands.add_parser("destroy").add_argument("suites", nargs="*")
     runner = commands.add_parser("run")
     runner.add_argument("--jobs", type=int, default=1)
     runner.add_argument("--from", dest="first")
@@ -227,7 +272,9 @@ def main() -> int:
         return room(options.memory)
     if options.command == "run":
         return run(options.suites, options.jobs, options.first)
-    return {"list": show, "destroy": destroy}[options.command]()
+    if options.command == "destroy":
+        return destroy(options.suites)
+    return show()
 
 
 if __name__ == "__main__":

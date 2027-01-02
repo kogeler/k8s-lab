@@ -19,14 +19,15 @@ tests/vagrant/debian13/ the test VM
 tests/kernels/          where its kernel comes from
 tests/suites.yml        which scenarios share a VM and its size: for `make test-suite` and CI
 tests/fixtures/         the Terraform roots and values of the test clusters; the charts of the probes
-tests/examples/         an example of examples/ on the test VM (not a test)
+tests/examples/         an example of examples/ on the test VM: suite example-a
 examples/               deployment repositories in the small, run by their own Makefile
 tests/charts/           chart checks run by make check
 tests/tools/            unit tests of the upgrade gate, the health check and Ceph's daemon-follower, run by make check
 scripts/                variable-contract check, reference generator, CI diagnostics, docs hook
 doc/                    this site: architecture, deploy, runbooks, decisions, generated reference
 pyproject.toml, uv.lock the runner's Python tools
-.tool-versions          the runner's binaries
+.tool-versions          the runner's programs and their versions; .tool-paths (not in Git): where they are installed
+tools.mk                which programs every Makefile runs; scripts/tools.sh checks them
 ```
 
 ## Conventions
@@ -79,6 +80,30 @@ run `given`, and an override names every attribute.
 Terms: management cluster (`mgmt-1`), workload cluster, bootstrap cluster /
 bootstrap instance, runner, host, Gate A, Gate B, Gate C, upgrade gate, worker group, storage node. Kubernetes objects come from
 Helm charts by default; a manifest needs a reason, written next to it ([decision](decisions/0008-helm-charts-only.md)).
+
+## Running anything
+
+An ordinary run is `make <target>`, from any shell: no `uv run`, no activated environment, nothing in front of it. What a target
+takes follows it (`make test-suite SUITE=day2 JOBS=2`) and is not read from the environment; neither are the caller's `PATH`,
+`KUBECONFIG`, `PYTHONPATH`, `ANSIBLE_CONFIG`, `TF_CLI_ARGS` and the like. The one exception is the size of a new test VM (`K8SLAB_…`, below).
+
+`tools.mk`, which every Makefile includes, chooses the programs:
+
+| What | Where it comes from |
+|---|---|
+| the programs of `.tool-versions`, and Python | installed on the machine by its owner; their full paths are in `.tool-paths`, a copy of `.tool-paths.example` with the places of this machine |
+| Ansible, Molecule, the linters, MkDocs | `.venv`, which `make` makes from `uv.lock` and renews when that changes |
+| Ansible collections, chart dependencies | `make deps` |
+| git, ssh, jq, rsync, openssl, Vagrant, virsh | the directories of the system |
+
+Before the first target `scripts/tools.sh` compares the versions. A program that is missing or has another version stops the run, with a
+list of all that do not fit; of `kubectl` the minor version counts, by which Kubernetes promises compatibility. `make tools` shows
+what is used. The roles, the modules and Ansible's Helm modules call `helm`, `kubectl` and `python3` by name and get the same ones: `PATH` is set
+as a whole, with links to them in `.cache/bin/` first. A program that `.tool-paths` leaves out fails with its name when something calls it; the one
+the system may have is not taken for it.
+
+The harness installs no program on a machine, and an agent does not either. A job of CI does, in steps of its workflow; `.github/tool-paths.sh` then
+writes `.tool-paths`, and from there on it is the same plain `make`.
 
 ## Checks
 
@@ -183,10 +208,15 @@ make -C tests/molecule reset                # forget Molecule's state
 make example-up                             # examples/example-a on a VM of 60 GiB; example-down
 ```
 
-`make example-up` is not a test: it runs the example's own `Makefile` against a test VM that
+`make example-up` runs the example's own `Makefile` against a test VM that
 `tests/examples/` prepares as the owner of a host would, with the example's four disks. `make -C tests/examples verify` then looks
 at its platform from outside: what opens and what must not, metrics, logs, an application of Argo CD, and what is left when a Pod
-goes; `make -C tests/examples watch SECONDS=<n>` asks every service each second while something else goes on. No scenario and no CI job uses `examples/`.
+goes; `make -C tests/examples watch SECONDS=<n>` asks every service each second while something else goes on. `make -C tests/examples again` deploys all
+of it once more and fails when anything changes. Suite `example-a` does all of this on a new VM. It is not in CI.
+
+**The example's stand stays up**, after `make example-up` and after the suite: bringing it up takes an hour, and the next look or task starts from there. It goes
+only by `make example-down` and `make vm-destroy`, that of the suite by `make suites-destroy SUITE=example-a`; `make -C .cache/stands/example-a example-down`
+tries the example's `destroy` there. An agent calls these only when the maintainer asked for it.
 
 `tests/molecule/shared/prepare.yml` gives the VM what a real host has: a
 router on the external network (a veth into `br-ext6`, radvd advertising the
@@ -206,13 +236,17 @@ a runner has no room for (`ci: false`). Local runs and the jobs of CI are both m
 | `make test-suite SUITE="day2 repair" JOBS=2` | runs them, each on a new VM of its own |
 | `make test-suite SUITE=day2 FROM=day2` | goes on with a failed suite, on the VM it left, from that scenario |
 | `make test-all JOBS=4` | every suite |
-| `make suites-destroy` | removes the VMs that failed suites left |
+| `make suites-destroy` | removes the VMs that failed suites left; with `SUITE=example-a`, the one that stays |
 
 `JOBS` is how many suites run at once, 1 by default; however many are asked for, no more start than
 the free memory holds. A suite works on a copy of the checkout, `.cache/stands/<suite>/`, with a VM,
 kubeconfigs and Terraform state of its own: the checkout and the VM of `make vm-up` stay free for
-other work. Its output is in `.cache/stands/<suite>.log`. A suite ends at its first failure and the
-others go on; the summary at the end is a table with the kernel, the result and the minutes of each,
+other work. Its output is in `.cache/stands/<suite>.log`.
+
+The VM of a suite that passed is removed, that of one that failed stays for a look. A suite with `keep: true`, `example-a`, keeps its VM when it passed, too, and
+a run refuses to replace it. The run ends with how to reach the VMs that stay.
+
+A suite ends at its first failure and the others go on; the summary at the end is a table with the kernel, the result and the minutes of each,
 to quote in the pull request.
 
 ## CI
@@ -232,8 +266,8 @@ two loop devices under the names of the VM's disks and lets the runner reach its
 VM is reached. The scenarios then run with `tests/molecule/gha/runner.yml` as extra vars. It refuses to run
 anywhere else: `make test-gha`, every `gha-*` target and its playbook check `GITHUB_ACTIONS`.
 
-Every job runs on `ubuntu-26.04`; actions are pinned by commit SHA; tools come
-from `uv.lock`, `ansible/requirements.lock.yml` and `.tool-versions`.
+Every job runs on `ubuntu-26.04`; actions are pinned by commit SHA. A job installs the programs of `.tool-versions` it needs, which
+nothing else of this repository does, and calls [plain `make`](#running-anything).
 
 ## Done
 
@@ -243,13 +277,12 @@ A change is done when:
 2. the scenarios of what changed passed in this workspace, with the recap quoted in the pull
    request: a role, suites `substrate` and `substrate-prepared`;
    roles, playbooks, charts, modules or the harness, `workload-lxc`, `isolation` and `day2`; node templates, the upgrade
-   gate or an add-on, also `upgrade` and `repair`; virtual machines, Cilium or
+   gate or an add-on, also `upgrade` and `repair`; an example, `example-a`; virtual machines, Cilium or
    Ceph, the suites of the large VM. A release: `make test-all`;
 3. the docs of what changed say what is true now: role README, the
    [architecture](architecture.md), a runbook if an operation changed, a
    [troubleshooting](troubleshooting.md) recipe for a failure found on the way;
-   generated pages regenerated (`scripts/gen_reference.py`,
-   `scripts/check_variable_contract.py --write`, `terraform-docs`);
+   generated pages regenerated (`make generate`);
 4. `CHANGELOG.md` has an entry under `## [Unreleased]` at its top (create
    the heading when it is missing).
 

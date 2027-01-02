@@ -1,0 +1,92 @@
+# Whether metrics come in, rules are evaluated and notifications go out. What each rule means and where it comes from: ALERTING.md.
+groups:
+  - name: alerting
+    rules:
+      - alert: TargetDown
+        expr: up == 0
+        for: 25m
+        keep_firing_for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "{{ $labels.job }}: {{ with $labels.pod }}{{ . }}{{ else }}{{ $labels.instance }}{{ end }} is not scraped"
+          description: >-
+            vmagent gets no metrics from {{ $labels.instance }}: no rule sees what goes wrong there.
+            Is the Pod ready, does it still serve metrics on this port, and does a NetworkPolicy let vmagent in?
+
+      # The only sign that collecting itself has stopped: without metrics every other rule is silent. One alert for all of the jobs: they go one
+      # after the other, and each would be news.
+      - alert: MetricsJobMissing
+        expr: |
+          8 - (
+            count(count by (job) (up{job=~"apiserver|cadvisor|coredns|kube-state-metrics|kubelet|metallb|node-exporter|pods"}))
+            or vector(0)
+          ) > 0
+        for: 10m
+        keep_firing_for: 8m
+        labels:
+          severity: critical
+        annotations:
+          summary: "{{ $value }} of the 8 scrape jobs have no metrics"
+          description: >-
+            With all 8 missing vmagent is away, or cannot write: no rule but this one works.
+            kubectl -n victoria-metrics get pods -o wide; kubectl -n victoria-metrics logs vmagent-metrics-0 -c vmagent.
+            With fewer, Grafana shows which are left: count by (job) (up)
+
+      - alert: AlertRuleErrors
+        expr: |
+          sum by (group, rule) (
+            label_replace(increase(vmalert_alerting_rules_errors_total[5m]), "rule", "$1", "alertname", "(.+)")
+          ) > 0
+        for: 10m
+        keep_firing_for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "The rule {{ $labels.rule }} cannot be evaluated"
+          description: >-
+            vmalert gets an error for {{ $labels.rule }} of the group {{ $labels.group }}: its alert neither starts nor ends.
+            kubectl -n victoria-metrics logs deploy/vmalert-metrics -c vmalert
+
+      - alert: AlertsNotSent
+        expr: sum by (addr) (increase(vmalert_alerts_send_errors_total[5m])) > 0
+        for: 10m
+        keep_firing_for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: "vmalert cannot reach an Alertmanager"
+          description: >-
+            Alerts do not arrive at {{ $labels.addr }}. With one Alertmanager nothing is sent, and this alert is seen in Grafana only.
+            kubectl -n victoria-metrics get pods -l app.kubernetes.io/name=vmalertmanager
+
+      # A notification is tried again for five minutes before it counts as failed once, so the window is longer than that.
+      - alert: NotificationsFailing
+        expr: sum by (namespace, integration, reason) (increase(alertmanager_notifications_failed_total[10m])) > 0
+        for: 15m
+        keep_firing_for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Alertmanager cannot deliver by {{ $labels.integration }}"
+          description: >-
+            Notifications fail with {{ $labels.reason }}. Alertmanager goes on trying; until then alerts are seen in Grafana only.
+            kubectl -n victoria-metrics logs vmalertmanager-metrics-0 -c alertmanager
+
+      # A scrape object or a rule of any namespace may be what one of them does not take.
+      - alert: MonitoringConfigNotLoaded
+        expr: |
+          count by (namespace, pod, node) (
+            vm_promscrape_config_last_reload_successful == 0
+            or vmalert_config_last_reload_successful == 0
+            or alertmanager_config_last_reload_successful == 0
+          )
+        for: 10m
+        keep_firing_for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "{{ $labels.pod }} does not take its new configuration"
+          description: >-
+            It goes on with the old one: what was changed since has no effect, and a restart may fail. What it does not take is in its log.
+            kubectl -n {{ $labels.namespace }} logs {{ $labels.pod }} --all-containers --tail=50

@@ -1,12 +1,18 @@
 # k8s-lab developer targets: checks, the test scenarios and the examples on the local
 # test host. A real site is deployed from a repository of its own; examples/ has the start of one.
+#
+# Plain `make <target>` is how anything is run: tools.mk chooses the programs, by the paths in .tool-paths. What a target takes is given after
+# it, NAME=value, and not read from the environment; only the size of a new test VM is (K8SLAB_…, tests/vagrant/debian13/Vagrantfile).
 
 SHELL := /bin/bash
 .ONESHELL:
 .SHELLFLAGS := -eu -o pipefail -c
 MAKEFLAGS += --no-print-directory
 
+.DEFAULT_GOAL := help
+
 REPO_ROOT     := $(abspath $(dir $(lastword $(MAKEFILE_LIST))))
+include $(REPO_ROOT)/tools.mk
 ANSIBLE_DIR   := $(REPO_ROOT)/ansible
 MOLECULE_DIR  := $(REPO_ROOT)/tests/molecule
 VAGRANT_DIR   := $(REPO_ROOT)/tests/vagrant/debian13
@@ -14,7 +20,7 @@ ARTIFACTS_DIR := $(REPO_ROOT)/.artifacts
 HANDOFF       := $(ARTIFACTS_DIR)/handoff.json
 # Test clusters: one pair of roots, the values of each cluster in clusters/<name>/, its
 # state in a workspace of that name.
-WORKLOAD        ?= lab-default
+WORKLOAD        := lab-default
 WORKLOAD_DIR    := $(REPO_ROOT)/tests/fixtures/terraform/workload
 WORKLOAD_VALUES := $(WORKLOAD_DIR)/clusters/$(WORKLOAD)
 WORKLOAD_ROOTS  := $(WORKLOAD_DIR)/cluster $(WORKLOAD_DIR)/addons
@@ -25,37 +31,23 @@ EXAMPLE_ROOTS   := $(patsubst %/main.tf,%,$(wildcard $(REPO_ROOT)/examples/*/ter
 ANSIBLE_COLLECTIONS_DIR := $(ANSIBLE_DIR)/collections
 export ANSIBLE_COLLECTIONS_PATH := $(ANSIBLE_COLLECTIONS_DIR)
 
-# Python tools come from the project's uv environment (`uv run make ...`);
-# the rest from PATH (versions in .tool-versions).
-ANSIBLE_PLAY   ?= ansible-playbook
-ANSIBLE_GALAXY ?= ansible-galaxy
-ANSIBLE_LINT   ?= ansible-lint
-YAMLLINT       ?= yamllint
-MKDOCS         ?= mkdocs
-PYTHON         ?= python3
 # Which of the two the test clusters are made with: TERRAFORM=tofu is OpenTofu, with an encrypted state.
-TERRAFORM      ?= terraform
-TOFU           ?= tofu
-TFLINT         ?= tflint
-TERRAFORM_DOCS ?= terraform-docs
-HELM           ?= helm
-KUBECONFORM    ?= kubeconform
-SHELLCHECK     ?= shellcheck
-ACTIONLINT     ?= actionlint
-UV             ?= uv
+TERRAFORM := terraform
 
 include $(REPO_ROOT)/tests/fixtures/terraform/tofu.mk
 
 # VARS=alt-vars.yml: other names, addresses and ports, for test-substrate and test-bootstrap.
-VARS ?=
-
-.DEFAULT_GOAL := help
+VARS :=
 
 .PHONY: help
 help: ## Show this help
 	@awk 'BEGIN {FS = ":.*##"; printf "Targets:\n"} /^[a-zA-Z0-9_.-]+:.*##/ {printf "  \033[36m%-23s\033[0m %s\n", $$1, $$2}' $(MAKEFILE_LIST)
 
 # ---- Dependencies -----------------------------------------------------------
+
+.PHONY: tools
+tools: ## The programs the harness runs: pinned version, version found, path (.tool-paths)
+	@/bin/bash scripts/tools.sh $(REPO_ROOT) $(TOOL_PATHS) show
 
 COLLECTIONS_LOCK := $(ANSIBLE_DIR)/requirements.lock.yml
 
@@ -93,7 +85,7 @@ deps-upgrade: ## Re-resolve uv.lock and the collection lock from the direct requ
 
 TF_MODULES   := $(addprefix $(REPO_ROOT)/terraform/modules/,workload_cluster workload_addons workload_addons/modules/access)
 CHECK_CACHE  := $(REPO_ROOT)/.cache/check
-SITE_DIR     ?= $(REPO_ROOT)/.cache/site
+SITE_DIR     := $(REPO_ROOT)/.cache/site
 # Schema catalogs at fixed commits; rendered for the pinned Kubernetes version.
 KUBERNETES_VERSION := $(shell sed -n 's/^k8s_lab_kubernetes_version: *"v\([^"]*\)"/\1/p' $(REPO_ROOT)/tests/playbooks/group_vars/all.yml)
 KUBECONFORM_K8S_SCHEMAS := https://raw.githubusercontent.com/yannh/kubernetes-json-schema/6ea44f54bb5cdedb2f61fba42c9b342e97959262/{{.NormalizedKubernetesVersion}}-standalone{{.StrictSuffix}}/{{.ResourceKind}}{{.KindSuffix}}.json
@@ -132,7 +124,7 @@ check-terraform: ## Part of check: modules and the roots of the harness, with Te
 	done
 	for d in $(TF_MODULES); do
 	  $(TERRAFORM_DOCS) markdown table --lockfile=false --output-file README.md --output-check $$d \
-	    || { echo "regenerate: $(TERRAFORM_DOCS) markdown table --lockfile=false --output-file README.md $$d" >&2; exit 1; }
+	    || { echo "$$d/README.md is not what the module says: make generate" >&2; exit 1; }
 	done
 
 check-tofu: ## Part of check: the tests of the modules and the examples, with OpenTofu
@@ -257,14 +249,18 @@ $(SCENARIOS:%=test-%) $(SCENARIOS_VM:%=test-%): vm-up
 
 # Suites (tests/suites.yml): scenarios that share a test VM. Each run makes VMs of its own, next to
 # the one of `vm-up`, from a copy of the checkout. JOBS: how many at once, as far as the free memory goes.
-JOBS   ?= 1
-SUITE  ?=
-FROM   ?=
+# The VM of a suite that passed is removed; that of example-a stays until `suites-destroy SUITE=example-a`.
+JOBS   := 1
+SUITE  :=
+FROM   :=
 SUITES := $(PYTHON) $(REPO_ROOT)/scripts/test_suites.py
 
-.PHONY: suites test-suite test-all suites-destroy
+.PHONY: suites suites-matrix test-suite test-all suites-destroy
 suites: ## The test suites: their VMs, their scenarios, which of them CI runs
 	@$(SUITES) list
+
+suites-matrix: ## The jobs of .github/workflows/e2e.yml, as JSON
+	@$(SUITES) matrix
 
 test-suite: ## Suites SUITE="<name> …" on new VMs of their own [JOBS=4]; FROM=<scenario> goes on with a failed one on its VM
 	@test -n "$(SUITE)" || { echo "ERROR: SUITE=<name>; make suites lists them" >&2; exit 1; }
@@ -273,11 +269,11 @@ test-suite: ## Suites SUITE="<name> …" on new VMs of their own [JOBS=4]; FROM=
 test-all: ## Every suite [JOBS=4] (many hours)
 	@$(SUITES) run --jobs $(JOBS)
 
-suites-destroy: ## Remove the VMs that failed suites left
-	@$(SUITES) destroy
+suites-destroy: ## Remove the VMs that failed suites left, or those of SUITE="<name> …"; that of example-a only by its name
+	@$(SUITES) destroy $(SUITE)
 
 # What each job of CI runs: tests/suites.yml, .github/workflows/e2e.yml.
-GHA ?= management workload-lxc
+GHA := management workload-lxc
 
 .PHONY: test-gha
 test-gha: ## Scenarios GHA="<name> …" [VARS=alt-vars.yml] on a GitHub Actions runner (refuses to run anywhere else)
@@ -289,14 +285,16 @@ test-gha: ## Scenarios GHA="<name> …" [VARS=alt-vars.yml] on a GitHub Actions 
 	for s in $(GHA); do $(MAKE) -C $(MOLECULE_DIR) $$s-test VARS=$(VARS); done
 
 # ---- Examples on the local test host ----------------------------------------
-# Not a test: the example's own Makefile, on a VM that plays its host.
+# The example's own Makefile, on a VM that plays its host.
 
-EXAMPLE ?= example-a
-.PHONY: example-up example-down
+EXAMPLE := example-a
+.PHONY: example-up example-down test-example-a
 example-up: ## Deploy examples/$(EXAMPLE) on a local test host of its size; again: must change nothing
 	$(MAKE) -C $(REPO_ROOT)/tests/examples up EXAMPLE=$(EXAMPLE)
 example-down: ## Destroy what example-up deployed, workload cluster first; the test host stays
 	$(MAKE) -C $(REPO_ROOT)/tests/examples down EXAMPLE=$(EXAMPLE)
+test-example-a: ## The example deployed, its platform looked at, all of it once more without a change; it stays (60 GiB host)
+	$(MAKE) -C $(REPO_ROOT)/tests/examples test EXAMPLE=example-a
 
 # ---- Workload cluster on the running mgmt-1 ---------------------------------
 
@@ -352,6 +350,12 @@ clean: ## Forget runner-side state: .artifacts/, fixture Terraform state, Molecu
 	find $(ARTIFACTS_DIR) -mindepth 1 -not -name .gitkeep -delete
 	for d in $(WORKLOAD_ROOTS); do rm -rf $$d/.terraform $$d/terraform.tfstate*; done
 	rm -rf $(REPO_ROOT)/.cache/molecule
+
+.PHONY: generate
+generate: ## Write the generated pages again: doc/reference, the tables of the variable contract, the READMEs of the modules
+	for d in $(TF_MODULES); do $(TERRAFORM_DOCS) markdown table --lockfile=false --output-file README.md $$d; done
+	$(PYTHON) scripts/check_variable_contract.py --write
+	$(PYTHON) scripts/gen_reference.py
 
 .PHONY: docs
 docs: ## Build the site into SITE_DIR (.cache/site), with llms.txt and llms-full.txt

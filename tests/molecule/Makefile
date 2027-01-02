@@ -13,12 +13,13 @@ SHELL := /bin/bash
 HERE      := $(abspath $(dir $(lastword $(MAKEFILE_LIST))))
 TESTS_DIR := $(abspath $(HERE)/..)
 REPO_ROOT := $(abspath $(TESTS_DIR)/..)
+.DEFAULT_GOAL := help
+include $(REPO_ROOT)/tools.mk
 # Molecule's state per scenario, inside this checkout (Molecule's default is
 # keyed on the directory name `tests` and shared with any project that has one).
 STATE_DIR := $(REPO_ROOT)/.cache/molecule
-MOLECULE  ?= molecule
-VARS      ?=
-TERRAFORM ?= terraform
+VARS      :=
+TERRAFORM := terraform
 
 include $(TESTS_DIR)/fixtures/terraform/tofu.mk
 

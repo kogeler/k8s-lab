@@ -1,0 +1,185 @@
+# Pods, what runs them, and their volumes, in every namespace. What each rule means and where it comes from: ALERTING.md.
+#
+# One trouble with a Pod is seen by several of these rules, and the one that says most is sent: PodCrashLooping or PodNotReady fires first and mutes the
+# missing replicas and TargetDown (`inhibit_rules` in helm-values-alertmanager.yaml). So the order of their `for` matters: 15m, 20m, 25m.
+groups:
+  - name: workloads
+    rules:
+      # The state comes and goes with every try: what counts is that it was there within five minutes.
+      - alert: PodCrashLooping
+        expr: |
+          max by (namespace, pod, container) (
+            max_over_time(kube_pod_container_status_waiting_reason{job="kube-state-metrics", reason="CrashLoopBackOff"}[5m])
+          )
+          * on (namespace, pod) group_left (node) max by (namespace, pod, node) (kube_pod_info{job="kube-state-metrics"})
+          > 0
+        for: 15m
+        keep_firing_for: 8m
+        labels:
+          severity: warning
+        annotations:
+          summary: "{{ $labels.namespace }}/{{ $labels.pod }}: {{ $labels.container }} keeps failing"
+          description: >-
+            The container ends again and again; the kubelet waits longer before each start.
+            kubectl -n {{ $labels.namespace }} logs {{ $labels.pod }} -c {{ $labels.container }} --previous
+
+      # Not `Failed`: a Pod that was evicted stays in it for good, and another one has taken its place. Not one that keeps failing either: that is
+      # PodCrashLooping, whose state is seen some minutes later than that the Pod is not ready.
+      - alert: PodNotReady
+        expr: |
+          (
+            (
+              max by (namespace, pod) (kube_pod_status_phase{job="kube-state-metrics", phase=~"Pending|Unknown"}) == 1
+              or
+              max by (namespace, pod) (kube_pod_status_phase{job="kube-state-metrics", phase="Running"}) == 1
+                and on (namespace, pod) max by (namespace, pod) (kube_pod_status_ready{job="kube-state-metrics", condition="true"}) == 0
+            )
+            unless on (namespace, pod) kube_pod_owner{job="kube-state-metrics", owner_kind="Job"}
+            unless on (namespace, pod)
+              max_over_time(kube_pod_container_status_waiting_reason{job="kube-state-metrics", reason="CrashLoopBackOff"}[5m])
+          )
+          * on (namespace, pod) group_left (node) max by (namespace, pod, node) (kube_pod_info{job="kube-state-metrics"})
+        for: 20m
+        keep_firing_for: 8m
+        labels:
+          severity: warning
+        annotations:
+          summary: "{{ $labels.namespace }}/{{ $labels.pod }} is not ready"
+          description: >-
+            It waits for a node, an image or a volume, or it runs and its readiness probe fails.
+            kubectl -n {{ $labels.namespace }} describe pod {{ $labels.pod }}
+
+      # No waiting: each time is one too many. By the time of the last end, not by the count of restarts: a count that is first seen at 1, or comes
+      # back after a gap, says nothing of when.
+      - alert: ContainerOutOfMemory
+        expr: |
+          (
+            max by (namespace, pod, container) (
+              kube_pod_container_status_last_terminated_reason{job="kube-state-metrics", reason="OOMKilled"}
+            ) == 1
+            and on (namespace, pod, container)
+            time() - max by (namespace, pod, container) (
+              kube_pod_container_status_last_terminated_timestamp{job="kube-state-metrics"}
+            ) < 600
+          )
+          * on (namespace, pod) group_left (node) max by (namespace, pod, node) (kube_pod_info{job="kube-state-metrics"})
+        keep_firing_for: 8m
+        labels:
+          severity: warning
+        annotations:
+          summary: "{{ $labels.namespace }}/{{ $labels.pod }}: {{ $labels.container }} was killed for its memory"
+          description: >-
+            It used more than its limit and was started again. Raise the limit, or find what takes the memory:
+            Grafana, container_memory_working_set_bytes{namespace="{{ $labels.namespace }}", container="{{ $labels.container }}"}
+
+      - alert: DeploymentReplicasMissing
+        expr: |
+          max by (namespace, deployment) (kube_deployment_spec_replicas{job="kube-state-metrics"})
+          - max by (namespace, deployment) (kube_deployment_status_replicas_available{job="kube-state-metrics"})
+          > 0
+        for: 25m
+        keep_firing_for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "{{ $labels.namespace }}/{{ $labels.deployment }}: {{ $value }} replicas are missing"
+          description: >-
+            Its Pods are not there or not available, and no Pod of the namespace says why: are they refused (quota, account, webhook)?
+            kubectl -n {{ $labels.namespace }} get pods -o wide; kubectl -n {{ $labels.namespace }} describe deployment {{ $labels.deployment }}
+
+      - alert: StatefulSetReplicasMissing
+        expr: |
+          max by (namespace, statefulset) (kube_statefulset_replicas{job="kube-state-metrics"})
+          - max by (namespace, statefulset) (kube_statefulset_status_replicas_available{job="kube-state-metrics"})
+          > 0
+        for: 25m
+        keep_firing_for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "{{ $labels.namespace }}/{{ $labels.statefulset }}: {{ $value }} replicas are missing"
+          description: >-
+            Its Pods are not there or not available, and no Pod of the namespace says why: are they refused (quota, account, webhook)?
+            kubectl -n {{ $labels.namespace }} get pods -o wide; kubectl -n {{ $labels.namespace }} describe statefulset {{ $labels.statefulset }}
+
+      - alert: DaemonSetPodsMissing
+        expr: |
+          max by (namespace, daemonset) (kube_daemonset_status_desired_number_scheduled{job="kube-state-metrics"})
+          - max by (namespace, daemonset) (kube_daemonset_status_number_available{job="kube-state-metrics"})
+          > 0
+        for: 25m
+        keep_firing_for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "{{ $labels.namespace }}/{{ $labels.daemonset }} is missing on {{ $value }} nodes"
+          description: >-
+            What it does for a node (network, storage, logs, metrics) is not done there.
+            kubectl -n {{ $labels.namespace }} get pods -o wide; kubectl -n {{ $labels.namespace }} describe daemonset {{ $labels.daemonset }}
+
+      - alert: JobFailed
+        expr: max by (namespace, job_name) (kube_job_failed{job="kube-state-metrics", condition="true"}) == 1
+        for: 5m
+        keep_firing_for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "The Job {{ $labels.namespace }}/{{ $labels.job_name }} failed"
+          description: >-
+            It has used up its tries. The alert ends when the Job is deleted or has run once more.
+            kubectl -n {{ $labels.namespace }} logs job/{{ $labels.job_name }}
+
+      - alert: VolumeFilling
+        expr: |
+          min by (namespace, persistentvolumeclaim) (
+            kubelet_volume_stats_available_bytes{job="kubelet"} / kubelet_volume_stats_capacity_bytes{job="kubelet"}
+          ) < 0.15
+        for: 10m
+        keep_firing_for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "{{ $labels.namespace }}/{{ $labels.persistentvolumeclaim }}: {{ $value | humanizePercentage }} is free"
+          description: >-
+            Clean it up, or make it larger: volumes of ceph-block grow while they are in use, those of the platform by `storage` in terraform.tfvars.
+      - alert: VolumeFilling
+        expr: |
+          min by (namespace, persistentvolumeclaim) (
+            kubelet_volume_stats_available_bytes{job="kubelet"} / kubelet_volume_stats_capacity_bytes{job="kubelet"}
+          ) < 0.05
+        for: 10m
+        keep_firing_for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: "{{ $labels.namespace }}/{{ $labels.persistentvolumeclaim }}: {{ $value | humanizePercentage }} is free"
+          description: >-
+            Its application stops when it is full. Make it larger now: volumes of ceph-block grow while they are in use, those of the platform by
+            `storage` in terraform.tfvars.
+
+      - alert: VolumeInodesLow
+        expr: |
+          min by (namespace, persistentvolumeclaim) (
+            kubelet_volume_stats_inodes_free{job="kubelet"} / (kubelet_volume_stats_inodes{job="kubelet"} > 0)
+          ) < 0.05
+        for: 10m
+        keep_firing_for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "{{ $labels.namespace }}/{{ $labels.persistentvolumeclaim }}: {{ $value | humanizePercentage }} of the inodes are free"
+          description: >-
+            Very many small files: without inodes no new one is made, however much space there is. A larger volume has more of them.
+
+      - alert: PersistentVolumeClaimPending
+        expr: |
+          max by (namespace, persistentvolumeclaim) (kube_persistentvolumeclaim_status_phase{job="kube-state-metrics", phase=~"Pending|Lost"}) == 1
+        for: 15m
+        keep_firing_for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "{{ $labels.namespace }}/{{ $labels.persistentvolumeclaim }} has no volume"
+          description: >-
+            Nothing makes the volume it asks for: the wrong storage class, or Ceph does not answer.
+            kubectl -n {{ $labels.namespace }} describe pvc {{ $labels.persistentvolumeclaim }}

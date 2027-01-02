@@ -34,7 +34,7 @@ On a Linux machine with KVM, libvirt and Vagrant
 ([prerequisites](doc/quickstart-local.md#prerequisites)):
 
 ```bash
-uv sync --locked --all-groups && source .venv/bin/activate
+cp .tool-paths.example .tool-paths       # then put in where the programs are installed
 make deps
 make test-management test-workload-lxc   # VM, host, LXD, mgmt-1, pivot, a workload cluster, checks
 ```

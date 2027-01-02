@@ -43,7 +43,7 @@ them; the host's checksum-verified download does.
 ## Common variables
 
 Rendered from the roles' `meta/argument_specs.yml`, their `defaults/main.yml`
-and the reference file (`scripts/check_variable_contract.py --write`).
+and the reference file by `make generate`.
 *harness*: the reference file derives the value from the test VM or the
 checkout; a deployment sets its real value.
 

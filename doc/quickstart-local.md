@@ -14,15 +14,15 @@ On the runner (Linux, x86_64):
 - 16 GiB of free memory and 100 GiB of disk: the VM gets 12 GiB and 8 vCPUs,
   plus two sparse disks for the mirrored node pool (`K8SLAB_MEM_MB`, `K8SLAB_VCPUS`,
   `K8SLAB_LXD_POOL_GB` change that).
-- [uv](https://docs.astral.sh/uv/), and the binaries in
-  [`.tool-versions`](../.tool-versions) on `PATH` (Terraform, Helm, kubectl;
+- [uv](https://docs.astral.sh/uv/), Python of the version in `.python-version`, and the other programs of
+  [`.tool-versions`](../.tool-versions) (Terraform, Helm, kubectl;
   OpenTofu, tflint, terraform-docs, kubeconform, shellcheck and actionlint for
-  `make check`), plus `curl`, `jq`, `git`, GNU `make`.
+  `make check`), in those versions and anywhere on the machine, plus `curl`, `jq`, `git`, `rsync`, GNU `make` 4.2 or later.
 
 On Debian or Ubuntu:
 
 ```bash
-sudo apt install -y libvirt-daemon-system libvirt-clients qemu-kvm vagrant curl jq git make
+sudo apt install -y libvirt-daemon-system libvirt-clients qemu-kvm vagrant curl jq git rsync make
 sudo usermod -aG libvirt,kvm "$USER"    # log in again
 sudo apt install -y vagrant-libvirt     # where the distribution packages the plugin, else:
 # sudo apt install -y libvirt-dev ruby-dev gcc make && vagrant plugin install vagrant-libvirt
@@ -31,11 +31,14 @@ sudo apt install -y vagrant-libvirt     # where the distribution packages the pl
 ## Set up the checkout
 
 ```bash
-uv sync --locked --all-groups           # .venv with Ansible, Molecule, linters, MkDocs
-source .venv/bin/activate               # or run each target as `uv run make <target>`
+cp .tool-paths.example .tool-paths      # then put in where each program is installed
+make tools                              # checks their versions, makes .venv with Ansible, Molecule, linters, MkDocs
 make deps                               # the locked Ansible collections and chart dependencies
 make check                              # every static and render check
 ```
+
+Every target is run like this, as plain `make` from any shell. The programs are those of `.tool-paths`, not those on your `PATH`, and none is
+installed for you ([how it works](development.md#running-anything)).
 
 ## Run the flow
 

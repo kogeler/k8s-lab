@@ -14,7 +14,7 @@ port = 10443
 openbao_unseal_key_revision = 1
 
 # On four volumes of 100 GiB Ceph holds about 130 GiB with its three copies, and stops all writes when it is full.
-# This adds up to 87: 3 × 10 for metrics, 5, 30 for logs, 10, 10, 2.
+# This adds up to 88: 3 × 10 for metrics, 5, 30 for logs, 10, 10, 2, 1 for each Alertmanager.
 storage = {
   metrics           = "10Gi"
   metrics_retention = "30d"
@@ -24,4 +24,12 @@ storage = {
   logs_buffer       = "10Gi"
   grafana_db        = "10Gi"
   openbao           = "2Gi"
+  alerts            = "1Gi"
 }
+
+# vmalert, which evaluates the rules, and Alertmanager, which sends what they find: one of each. Two of each watch one another
+# and are on different nodes (ALERTING.md).
+alerting_replicas = 1
+
+# The rules are files: alerts/platform/ has those of the example, alerts/custom/ is yours. A name here leaves one of the example's out.
+alerts_disabled = []
