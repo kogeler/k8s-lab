@@ -1,0 +1,65 @@
+objects:
+  alert:
+    apiVersion: operator.victoriametrics.com/v1beta1
+    kind: VMAlert
+    metadata:
+      name: metrics
+    spec:
+      # Not root, no capabilities, a read-only root filesystem.
+      useStrictSecurity: true
+
+      # It asks vmselect, and keeps there since when each alert is true: a restart goes on counting `for`.
+      datasource:
+        url: http://vmselect-metrics.victoria-metrics.svc:8481/select/0/prometheus
+      remoteRead:
+        url: http://vmselect-metrics.victoria-metrics.svc:8481/select/0/prometheus
+      remoteWrite:
+        url: http://vminsert-metrics.victoria-metrics.svc:8480/insert/0/prometheus
+      # Every Alertmanager by its own address: the operator lists the replicas it finds by the label. Behind one address of a Service an
+      # alert would go to one of them only, and close and open again when that one changes.
+      notifiers:
+        - selector:
+            namespaceSelector:
+              matchNames: [victoria-metrics]
+            labelSelector:
+              matchLabels:
+                app.kubernetes.io/part-of: alerting
+
+      # The rules of every namespace (VMRule): those of the platform from alerts/, and what an application brings with its chart.
+      selectAllByDefault: true
+      # The scrape interval of vmagent and `dedup.minScrapeInterval` in helm-values-victoria-metrics.yaml: with all three the same, two
+      # replicas write the state of an alert once.
+      evaluationInterval: 20s
+      extraArgs:
+        # Alertmanager takes an alert as ended when it has not heard of it for four times this: longer than vmalert needs to move to another node.
+        # Also `dispatch.start-delay` in helm-values-alertmanager.yaml, which has to be longer than once.
+        rule.resendDelay: 1m
+        # A rule with a mistake is refused by the webhook of the operator. One that comes while the operator is away is not, and vmalert would take no
+        # configuration at all because of it, nor start again. So it is an error of this rule alone: AlertRuleErrors.
+        rule.validateExpressions: "false"
+        rule.validateTemplates: "false"
+
+      # With more than one they are never on one node.
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: DoNotSchedule
+          labelSelector:
+            matchLabels:
+              app.kubernetes.io/name: vmalert
+      podMetadata:
+        annotations:
+          prometheus.io/scrape: "true"
+          prometheus.io/port: "8080"
+      resources:
+        requests:
+          cpu: 20m
+          memory: 64Mi
+        limits:
+          memory: 256Mi
+      configReloaderResources:
+        requests:
+          cpu: 10m
+          memory: 32Mi
+        limits:
+          memory: 64Mi

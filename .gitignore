@@ -49,6 +49,9 @@ site/
 *.swo
 .DS_Store
 
+# Where the programs of .tool-versions are on this machine (.tool-paths.example)
+/.tool-paths
+
 # Local env overrides
 .env
 .env.local

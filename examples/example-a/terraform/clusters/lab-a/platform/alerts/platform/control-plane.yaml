@@ -1,0 +1,65 @@
+# The API servers, etcd as they see it, and the cluster's DNS. What each rule means and where it comes from: ALERTING.md.
+groups:
+  - name: control-plane
+    rules:
+      - alert: ApiServerDown
+        expr: count(up{job="apiserver"} == 1) < count(kube_node_role{job="kube-state-metrics", role="control-plane"})
+        for: 10m
+        keep_firing_for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Only {{ $value }} API servers answer"
+          description: >-
+            There are more control-plane nodes than that. The cluster works, and bears one failure less.
+            kubectl -n kube-system get pods -l component=kube-apiserver -o wide
+      - alert: ApiServerDown
+        expr: max(up{job="apiserver"}) == 0
+        for: 2m
+        keep_firing_for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: "No API server answers"
+          description: >-
+            What runs goes on, nothing is started, moved or changed. Look at the control-plane machines on the host, etcd first.
+
+      - alert: ApiServerErrors
+        expr: |
+          sum(rate(apiserver_request_total{job="apiserver", code=~"5.."}[5m])) / sum(rate(apiserver_request_total{job="apiserver"}[5m])) > 0.03
+        for: 15m
+        keep_firing_for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "{{ $value | humanizePercentage }} of the requests to the API servers fail"
+          description: >-
+            Most often etcd is slow or a webhook does not answer. Which requests they are, in Grafana:
+            sum by (code, resource, verb) (rate(apiserver_request_total{code=~"5.."}[5m]))
+
+      # etcd's own metrics are not collected. Its limit is the default, 2 GiB: nothing in the node templates sets another.
+      - alert: EtcdDatabaseLarge
+        expr: max(apiserver_storage_size_bytes{job="apiserver"}) > 0.75 * 2 * 2^30
+        for: 15m
+        keep_firing_for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "The database of etcd has {{ $value | humanize1024 }}B of 2 GiB"
+          description: >-
+            At 2 GiB etcd takes no more writes and the cluster stands still. Find what there is too much of, in Grafana:
+            topk(10, apiserver_resource_objects). Then defragment one member after the other.
+
+      - alert: CoreDnsErrors
+        expr: |
+          sum(rate(coredns_dns_responses_total{job="coredns", rcode="SERVFAIL"}[5m])) / sum(rate(coredns_dns_responses_total{job="coredns"}[5m])) > 0.05
+          and sum(increase(coredns_dns_responses_total{job="coredns", rcode="SERVFAIL"}[5m])) > 15
+        for: 15m
+        keep_firing_for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "{{ $value | humanizePercentage }} of the DNS answers are errors"
+          description: >-
+            CoreDNS says SERVFAIL when the name server of the nodes does not answer it, or the API server.
+            kubectl -n kube-system logs -l k8s-app=kube-dns --tail=50

@@ -11,6 +11,32 @@ copy of the section here (no rewriting, no expansion).
 
 ---
 
+## [Unreleased]
+
+### Added
+
+- **The platform of `examples/example-a` alerts.** vmalert evaluates 53 rules on nodes, Pods, volumes, the control plane, Ceph and every part of the
+  platform; Alertmanager groups what they find, mutes what another alert explains, and sends it. The receiver is a stand-in, the logs in Loki;
+  [ALERTING.md](examples/example-a/ALERTING.md) has the lines for Telegram.
+- A place for the owner's rules, `alerts/custom/`, in the format of Prometheus; `alerts_disabled` leaves out one of the example's. An application may bring a
+  `VMRule` of its own.
+- The source of every rule, or that it is our own, in `ALERTING.md`.
+- Input `alerting_replicas`: two of vmalert and of Alertmanager on different nodes.
+- Metrics of MetalLB's controller and speakers in that platform.
+- Suite `example-a`: the example deployed on a new VM, its platform verified, all of it once more without a change. Its VM stays, with
+  the deployment, until `make suites-destroy SUITE=example-a`.
+- `make tools` shows the programs the harness runs, `make generate` writes every generated page.
+
+### Changed
+
+- The volumes of that platform add up to 88 GiB, with one of 1 GiB for Alertmanager (`storage.alerts`).
+- **The harness and the example run as plain `make` and choose their programs themselves**, by the paths in `.tool-paths` (copy
+  `.tool-paths.example`), not by the caller's `PATH`. A version that is not the one of `.tool-versions` stops the run; `uv run` and an activated environment are
+  no longer needed. The parameters of a target are taken from the command line of `make` only. In a repository of its own the example needs a
+  `.tool-paths` too.
+
+---
+
 ## [3.3.0] — 2026-12-31
 
 ### Added

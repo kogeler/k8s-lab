@@ -13,7 +13,7 @@ directory into a repository of its own and change what the last two sections nam
 
 The limits add up to 56 GiB. While the one control plane of `mgmt-1` is away `lab-a` works on and only changes
 of clusters wait; `lab-a` has three of its own. Containers take what they use, and the virtual machines give
-memory they free back to the host. Of the workers' 32 GiB Ceph reserves 14 and [the platform](#the-platform) 5.9, about 11 are left for
+memory they free back to the host. Of the workers' 32 GiB Ceph reserves 14 and [the platform](#the-platform) 6, about 11 are left for
 applications; no less than 5 GiB of each worker's 8 were free with both running. For some hundreds of Pods give each worker 12 to 16 GiB
 (`memory_gib`), or more workers: a node runs 110 Pods at most, those of the platform included. Pods talk over direct routes. From outside
 `lab-a` is reached by the IPv6 addresses of MetalLB, for what is public, and by one port of the host, for what is
@@ -21,7 +21,7 @@ not ([The platform](#the-platform)).
 
 ```text
 Makefile                     every command below
-.tool-versions               programs on the runner
+.tool-versions               programs on the runner; .tool-paths (not in Git): where they are installed
 ansible/                     the host and mgmt-1
   inventory/hosts.yml        how to reach the host
   inventory/group_vars/all.yml   everything about the host, the networks and mgmt-1
@@ -98,8 +98,10 @@ When an SSD fails the pool runs on with its other copy, and so does Ceph, with o
 `doc/runbooks/host-and-lxd.md` (the pool) and `doc/runbooks/ceph.md` (the storage node) of k8s-lab. No node is created and the pool does
 not grow until the failed disk has left the group.
 
-On the runner: the programs of `.tool-versions`, Ansible and the Python package `kubernetes`
-(k8s-lab's own environment has both: `uv run --project <k8s-lab> make …`), `git`, `openssl`.
+On the runner: the programs of `.tool-versions` and the Python of k8s-lab's `.python-version`, installed anywhere, `git`, `curl`, `openssl`. Their full
+paths go into `.tool-paths` (k8s-lab's `.tool-paths.example` shows how): that of k8s-lab as long as this directory is in it, one here in a repository
+of its own. Every target takes them from there and not from the `PATH` of your shell, stops when a version is another one, and makes the
+Python environment with Ansible itself. So each command below is plain `make`.
 
 ## Run
 
@@ -111,7 +113,7 @@ export TF_VAR_state_passphrase=…   # encrypts the state: see "The state"
 make cluster   # lab-a's machines
 make addons    # Calico, MetalLB, Ceph and their checks
 export TF_VAR_openbao_unseal_key=…   # the one secret of the platform: see "The secrets"
-make platform  # ingress, certificates, OpenBao, Argo CD, metrics, logs, Grafana
+make platform  # ingress, certificates, OpenBao, Argo CD, metrics, logs, alerts, Grafana
 kubectl --kubeconfig credentials/lab-a.kubeconfig get nodes
 ```
 
@@ -136,17 +138,18 @@ there is another workload cluster. Neither has a default. The volume group and y
 |---|---|---|
 | Traefik `external` | 2 | a public IPv6 address of MetalLB, 443, and 80, which redirects |
 | Traefik `internal` | 2 | port 10443 of the host |
-| Grafana, with metrics and logs as data sources | 2 | `https://grafana.infra.lab.arpa:10443` |
+| Grafana, with metrics, logs and alerts as data sources | 2 | `https://grafana.infra.lab.arpa:10443` |
 | Argo CD | 1 | `https://argocd.infra.lab.arpa:10443` |
 | cert-manager with a CA of the cluster's own | 1 | inside |
 | OpenBao, which makes and keeps every password; External Secrets | 1; 1 | inside, by External Secrets only |
 | CloudNativePG, and one PostgreSQL for Grafana | 1 | inside, by Grafana only |
 | VictoriaMetrics by its operator: storage, insert and select, vmagent; the operator | 3, 1 and 1, 1; 1 | inside, by Grafana only |
+| [Alerting](#alerts): vmalert with the rules, Alertmanager | 1 and 1 | inside, by Grafana only |
 | kube-state-metrics; node-exporter | 1; every node | inside |
 | Loki, in one process, its data in a bucket of Ceph | 1 | inside, by Grafana only |
 | Alloy: logs of all Pods; events of Kubernetes | every node; 1 | inside |
 
-Not there: alert rules, dashboards, single sign-on, backups of the database.
+Not there: dashboards, single sign-on, backups of the database.
 
 Whoever does not want it deletes `terraform/clusters/lab-a/platform/` and `ingress_proxy` in `cluster/terraform.tfvars`; on a live
 cluster `tofu -chdir=terraform/clusters/lab-a/platform destroy` first ([what that removes](#what-a-removal-takes)).
@@ -302,16 +305,26 @@ leaves the cluster: only Argo CD's repository server reaches the internet.
 whatever a `VMPodScrape`, `VMServiceScrape` or another scrape object of VictoriaMetrics' operator names, in any namespace. One of the two, or every
 value comes twice. A scrape object may not name a file, such as a token, on vmagent's disk. If the namespace is closed, let vmagent in.
 
+### Alerts
+
+53 rules watch the nodes, the Pods of every namespace, the control plane, Ceph, and each part of the platform. On a healthy cluster none of them fires.
+What they find is grouped and sent by Alertmanager, for now into the logs: `{job="alertmanager"}` in Grafana, Explore. What fires, the rules and the silences are
+in Grafana under Alerting.
+
+**Your rules** for the cluster are files in `platform/alerts/custom/`; `alerts_disabled` in `platform/terraform.tfvars` switches one of ours off. **An application**
+brings a `VMRule` in its chart. [ALERTING.md](ALERTING.md) has all of it: what each rule means and where it comes from, how to write one that stays quiet,
+Telegram, a second replica.
+
 ### Volumes
 
 `storage` in `platform/terraform.tfvars` has every size and how long metrics and logs are kept, a month each. What it adds up to has to
-fit into Ceph, which holds a third of its disks: four volumes of 100 GiB make 126 GiB, and the example's sizes add up to 87.
-Ceph warns at 85 % and stops all writes a little later; `ceph_cluster_total_used_raw_bytes / ceph_cluster_total_bytes` in Grafana tells.
+fit into Ceph, which holds a third of its disks: four volumes of 100 GiB make 126 GiB, and the example's sizes add up to 88.
+Ceph stops all writes when one of its disks is at 95 %; the alert `CephFilling` comes at 70 % and 80 %.
 
 On the test host this cluster stored about 10000 values a second, two copies of 5000, at about one byte each: 5 to 9 GiB on each of the three
 volumes in a month. What your applications add comes on top, so look at them after the first week.
 
-A volume grows, and never shrinks. The database, vmstorage and the buffer of vmagent take the new size with `make platform`. The volume of
+A volume grows, and never shrinks. The database, vmstorage, the buffer of vmagent and Alertmanager take the new size with `make platform`. The volume of
 Loki belongs to a StatefulSet, whose template cannot change; grow it first, then let the next apply make it again. Loki restarts once:
 
 ```bash
@@ -387,11 +400,11 @@ Copy the directory, then change where k8s-lab comes from: a comment at each plac
 
 | File | From | To |
 |---|---|---|
-| `Makefile` | `K8S_LAB_VERSION ?=` | `K8S_LAB_VERSION ?= v3.3.0`: `make deps` clones the release into `vendor/k8s-lab` |
+| `Makefile` | `K8S_LAB_VERSION :=` | `K8S_LAB_VERSION := v3.3.0`: `make deps` clones the release into `vendor/k8s-lab` |
 | `ansible/ansible.cfg` | `roles_path = ../../../ansible/roles` | `roles_path = ../vendor/k8s-lab/ansible/roles` |
 | `terraform/clusters/lab-a/*/main.tf`, four `source` | `../../../../../../terraform/modules/…` | `git::https://github.com/kogeler/k8s-lab.git//terraform/modules/…?ref=v3.3.0` |
 
-Then `make deps check`. The release is the same in all of them; a new one is a change of
+Copy k8s-lab's `.tool-paths.example` here as `.tool-paths` and put in the paths of this machine. Then `make deps check`. The release is the same in all of them; a new one is a change of
 all of them, and `.tool-versions`, `ansible/collections/requirements.yml` and the pins at the end of
 `group_vars/all.yml` follow that release. Decide where the state lives (the comment on `backend` in
 each root): it is a file next to the root now, and Git ignores it.

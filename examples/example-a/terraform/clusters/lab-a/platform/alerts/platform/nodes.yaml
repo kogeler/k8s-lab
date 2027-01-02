@@ -1,0 +1,107 @@
+# The machines: node-exporter, the kubelet, and what Kubernetes says of them. What each rule means and where it comes from: ALERTING.md.
+groups:
+  - name: nodes
+    rules:
+      - alert: NodeNotReady
+        expr: max by (node) (kube_node_status_condition{job="kube-state-metrics", condition="Ready", status="true"}) == 0
+        for: 5m
+        keep_firing_for: 15m
+        labels:
+          severity: critical
+        annotations:
+          summary: "{{ $labels.node }} is not ready"
+          description: >-
+            Its kubelet does not report, or reports that it cannot run Pods. Those of the node start on another one after five minutes;
+            those with a volume wait until the node is back or gone.
+            kubectl describe node {{ $labels.node }}
+
+      # The kubelet removes unused images from 60 % used on, and evicts Pods with less than 15 % free.
+      - alert: NodeDiskFilling
+        expr: |
+          min by (node) (
+            node_filesystem_avail_bytes{job="node-exporter", mountpoint="/"} / node_filesystem_size_bytes{job="node-exporter", mountpoint="/"}
+          ) < 0.25
+        for: 15m
+        keep_firing_for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "{{ $labels.node }}: {{ $value | humanizePercentage }} of the disk is free"
+          description: >-
+            Removing unused images did not help. With less than 15 % the kubelet evicts Pods.
+            Find what is large: kubectl debug node/{{ $labels.node }} -it --image=alpine -- du -xh -d3 /host/var
+      - alert: NodeDiskFilling
+        expr: |
+          min by (node) (
+            node_filesystem_avail_bytes{job="node-exporter", mountpoint="/"} / node_filesystem_size_bytes{job="node-exporter", mountpoint="/"}
+          ) < 0.15
+        for: 5m
+        keep_firing_for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: "{{ $labels.node }}: {{ $value | humanizePercentage }} of the disk is free, Pods are evicted"
+          description: >-
+            The kubelet evicts Pods and takes no new ones until there is space again.
+            kubectl get events -A --field-selector reason=Evicted; kubectl debug node/{{ $labels.node }} -it --image=alpine -- du -xh -d3 /host/var
+
+      - alert: NodeMemoryLow
+        expr: |
+          min by (node) (node_memory_MemAvailable_bytes{job="node-exporter"} / node_memory_MemTotal_bytes{job="node-exporter"}) < 0.10
+        for: 15m
+        keep_firing_for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "{{ $labels.node }}: {{ $value | humanizePercentage }} of the memory is available"
+          description: >-
+            A little more and the kernel kills processes. Which Pods use more than they request?
+            kubectl top pods -A --sort-by=memory, or Grafana: container_memory_working_set_bytes{node="{{ $labels.node }}"}
+
+      # Two minutes: where a container was killed, ContainerOutOfMemory comes first and mutes this one. What is left is a process inside a
+      # container that goes on, or one of the system. `increase_prometheus` counts nothing for a series that comes back after a gap.
+      - alert: NodeOutOfMemoryKill
+        expr: max by (node) (increase_prometheus(node_vmstat_oom_kill{job="node-exporter"}[10m])) > 0
+        for: 2m
+        keep_firing_for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "The kernel of {{ $labels.node }} killed a process for its memory"
+          description: >-
+            No container ended by it. Which process it was is in the kernel's log:
+            kubectl debug node/{{ $labels.node }} -it --image=alpine --profile=sysadmin -- dmesg
+
+      - alert: NodeClockNotSynchronised
+        expr: max by (node) (max_over_time(node_timex_sync_status{job="node-exporter"}[5m])) == 0
+        for: 15m
+        keep_firing_for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "The clock of {{ $labels.node }} is not synchronised"
+          description: >-
+            Ceph's monitors, etcd, certificates and the time of every log line depend on it. Does the node reach its time server?
+
+      - alert: NodeFilesystemReadOnly
+        expr: max by (node) (node_filesystem_readonly{job="node-exporter", mountpoint="/"}) == 1
+        for: 5m
+        keep_firing_for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: "The root filesystem of {{ $labels.node }} is read-only"
+          description: >-
+            The kernel does this after an error of the disk: nothing on the node is written any more. Look at the host's disks, then replace the node.
+
+      - alert: KubeletCertificateExpiring
+        expr: min by (node) (kubelet_certificate_manager_client_ttl_seconds{job="kubelet"}) < 14 * 86400
+        for: 1h
+        keep_firing_for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "The kubelet's certificate of {{ $labels.node }} ends in {{ $value | humanizeDuration }}"
+          description: >-
+            The kubelet renews it long before that by itself, so the renewal fails. Once it has ended the node is lost to the cluster.
+            kubectl get csr; then replace the node.

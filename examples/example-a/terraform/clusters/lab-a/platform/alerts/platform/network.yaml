@@ -1,0 +1,49 @@
+# The addresses of the cluster and the way in. What each rule means and where it comes from: ALERTING.md.
+groups:
+  - name: network
+    rules:
+      - alert: MetalLbConfigNotLoaded
+        expr: |
+          count by (namespace, pod, node) (
+            metallb_k8s_client_config_loaded_bool{job="metallb"} == 0 or metallb_k8s_client_config_stale_bool{job="metallb"} == 1
+          )
+        for: 10m
+        keep_firing_for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "{{ $labels.pod }} of MetalLB does not take its configuration"
+          description: >-
+            It goes on with the old one, or has none. Look at the address pools.
+            kubectl -n {{ $labels.namespace }} logs {{ $labels.pod }} --tail=50
+
+      # Not how full a pool is: one that is exactly as large as needed is always full.
+      - alert: LoadBalancerWithoutAddress
+        expr: |
+          max by (namespace, service) (kube_service_spec_type{job="kube-state-metrics", type="LoadBalancer"})
+          unless on (namespace, service) kube_service_status_load_balancer_ingress{job="kube-state-metrics"}
+        for: 15m
+        keep_firing_for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "The Service {{ $labels.namespace }}/{{ $labels.service }} has no address"
+          description: >-
+            MetalLB gives it none: the pool is used up, or the Service asks for one that no pool has.
+            kubectl -n {{ $labels.namespace }} describe service {{ $labels.service }}
+
+      # 15 errors in five minutes: one failed request of few is no rate.
+      - alert: TraefikServiceErrors
+        expr: |
+          sum by (namespace, service) (rate(traefik_service_requests_total{code=~"5.."}[5m]))
+          / sum by (namespace, service) (rate(traefik_service_requests_total[5m])) > 0.05
+          and sum by (namespace, service) (increase(traefik_service_requests_total{code=~"5.."}[5m])) > 15
+        for: 10m
+        keep_firing_for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "{{ $value | humanizePercentage }} of the requests to {{ $labels.service }} fail"
+          description: >-
+            Users of {{ $labels.namespace }} get errors with 5xx: the service answers with them, or Traefik does not reach it (502, 503, 504).
+            Look at the Pods of the service, then at the log of Traefik.

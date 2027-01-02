@@ -74,6 +74,28 @@ spec:
       path: /echo
       params: {msg: [platform_probe_page 1]}
 ---
+# What an application brings to be told of its troubles: true as long as the page is scraped. The second one bears a gap in the metrics.
+apiVersion: operator.victoriametrics.com/v1beta1
+kind: VMRule
+metadata:
+  name: page
+  namespace: {{ .Release.Namespace }}
+spec:
+  groups:
+    - name: platform-probe
+      rules:
+        {{- range $name, $keep := dict "PlatformProbe" "" "PlatformProbeKept" "5m" }}
+        - alert: {{ $name }}{{ $.Values.run }}
+          expr: max by (namespace) (platform_probe_page{namespace="{{ $.Release.Namespace }}"}) == 1
+          {{- with $keep }}
+          keep_firing_for: {{ . }}
+          {{- end }}
+          labels: {severity: warning}
+          annotations:
+            summary: The page of the probe is there
+            description: An alert of tests/examples/verify.py.
+        {{- end }}
+---
 apiVersion: networking.k8s.io/v1
 kind: Ingress
 metadata:

@@ -36,6 +36,12 @@ alloy:
       memory: 96Mi
     limits:
       memory: 256Mi
+  # Where Alertmanager sends its notifications (helm-values-alertmanager.yaml).
+  extraPorts:
+    - name: alertmanager
+      port: 9999
+      targetPort: 9999
+      protocol: TCP
   configMap:
     content: |
       logging {
@@ -47,6 +53,17 @@ alloy:
       loki.source.kubernetes_events "events" {
         job_name   = "kubernetes-events"
         log_format = "json"
+        forward_to = [loki.write.loki.receiver]
+      }
+
+      // A notification of Alertmanager is one line of JSON: the receiver, the state, every alert of the group. It stands in for a chat, and
+      // is the history of what was sent once there is one.
+      loki.source.api "alertmanager" {
+        http {
+          listen_address = "0.0.0.0"
+          listen_port    = 9999
+        }
+        labels     = {job = "alertmanager"}
         forward_to = [loki.write.loki.receiver]
       }
 

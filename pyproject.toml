@@ -1,6 +1,6 @@
 # Python tooling for the runner: Ansible, the Kubernetes client its modules need,
-# Molecule, the linters and MkDocs. Not a package. Install with
-# `uv sync --locked --all-groups`.
+# Molecule, the linters and MkDocs. Not a package: `make` installs it into
+# .venv (scripts/tools.sh).
 [project]
 name = "k8s-lab"
 version = "2.0.0"

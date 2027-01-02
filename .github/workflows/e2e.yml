@@ -22,10 +22,12 @@ on:
       - "tools/**"
       - ".config/molecule/**"
       - "Makefile"
+      - "tools.mk"
       - "pyproject.toml"
       - "uv.lock"
       - ".python-version"
       - ".tool-versions"
+      - ".github/tool-paths.sh"
       - ".github/workflows/e2e.yml"
   push:
     branches:
@@ -69,7 +71,10 @@ jobs:
 
       - name: Suites
         id: matrix
-        run: echo "matrix=$(uv run --locked --group test scripts/test_suites.py matrix)" >> "$GITHUB_OUTPUT"
+        run: |
+          .github/tool-paths.sh
+          matrix=$(make suites-matrix)
+          echo "matrix=$matrix" >> "$GITHUB_OUTPUT"
 
   e2e:
     needs: suites
@@ -110,9 +115,6 @@ jobs:
           version: ${{ steps.tools.outputs.uv }}
           enable-cache: true
 
-      - name: Python tooling
-        run: uv sync --locked --group test
-
       - name: Install Helm
         uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e  # v5.1.0
         with:
@@ -135,6 +137,9 @@ jobs:
           tofu_version: ${{ steps.tools.outputs.opentofu }}
           tofu_wrapper: false
 
+      - name: The paths of these programs, for make
+        run: .github/tool-paths.sh helm kubectl terraform opentofu
+
       - name: Collections of the lock file
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
         with:
@@ -142,7 +147,7 @@ jobs:
           key: collections-${{ hashFiles('ansible/requirements.lock.yml') }}
 
       - name: Dependencies (collections, chart dependencies)
-        run: uv run --no-sync make deps
+        run: make deps
 
       # Shorter than the job's limit: a hang fails this step, and the
       # diagnostics below still run.
@@ -152,7 +157,7 @@ jobs:
           GHA: ${{ matrix.scenarios }}
           VARS: ${{ matrix.vars }}
           TERRAFORM: ${{ matrix.terraform }}
-        run: uv run --no-sync make test-gha
+        run: make test-gha GHA="$GHA" VARS="$VARS" TERRAFORM="$TERRAFORM"
 
       - name: What the run used
         if: always()

@@ -29,6 +29,7 @@ Every version the project pins, read from the file that pins it. Binaries the ho
 | image `registry.k8s.io/e2e-test-images/agnhost` | `2.66.1 (by digest)` | `charts/metallb-config/values.yaml` |
 | image `python` | `3.14.10-alpine3.24 (by digest)` | `charts/rook-cluster/values.yaml` |
 | image `python` | `3.14.10-alpine3.24 (by digest)` | `charts/rook-cluster/values.yaml` |
+| alertmanager (example) | `v0.35.1` | `examples/example-a/terraform/clusters/lab-a/platform/helm-alertmanager.tf` |
 | alloy chart (example) | `1.17.0` | `examples/example-a/terraform/clusters/lab-a/platform/helm-alloy.tf` |
 | argo-cd chart (example) | `10.20.14` | `examples/example-a/terraform/clusters/lab-a/platform/helm-argocd.tf` |
 | cert-manager chart (example) | `v1.22.0` | `examples/example-a/terraform/clusters/lab-a/platform/helm-cert-manager.tf` |

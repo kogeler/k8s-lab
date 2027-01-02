@@ -1,0 +1,14 @@
+# Copy to .tool-paths and put in where each program is installed on this machine: a name, its full path. The versions are those of .tool-versions
+# and .python-version; `make tools` shows what is used. A program you leave out is missed only by what needs it: `make check` needs all but
+# kubectl, the test scenarios and the examples need uv, python, helm, kubectl, terraform and opentofu.
+uv              /usr/local/bin/uv
+python          /usr/bin/python3.14
+helm            /usr/local/bin/helm
+kubectl         /usr/local/bin/kubectl
+terraform       /usr/local/bin/terraform
+opentofu        /usr/local/bin/tofu
+tflint          /usr/local/bin/tflint
+terraform-docs  /usr/local/bin/terraform-docs
+kubeconform     /usr/local/bin/kubeconform
+shellcheck      /usr/bin/shellcheck
+actionlint      /usr/local/bin/actionlint

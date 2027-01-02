@@ -1,0 +1,96 @@
+# VictoriaMetrics, Loki and Alloy. What each rule means and where it comes from: ALERTING.md.
+groups:
+  - name: metrics-logs
+    rules:
+      - alert: MetricsStorageReadOnly
+        expr: max by (namespace, pod, node) (vm_storage_is_read_only) == 1
+        for: 5m
+        keep_firing_for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: "{{ $labels.pod }} of VictoriaMetrics takes no more metrics"
+          description: >-
+            Its volume is full. The others take its part, and fill up faster. Raise `storage.metrics` or lower `storage.metrics_retention` in terraform.tfvars.
+
+      - alert: MetricsDropped
+        expr: |
+          sum by (namespace, pod, node) (increase(vm_persistentqueue_bytes_dropped_total[5m])) > 0
+          or sum by (namespace, pod, node) (increase(vmagent_remotewrite_packets_dropped_total[5m])) > 0
+        for: 10m
+        keep_firing_for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: "{{ $labels.pod }} throws metrics away"
+          description: >-
+            Its buffer is full, or vminsert refuses what it sends: the metrics of this time are lost.
+            kubectl -n {{ $labels.namespace }} logs {{ $labels.pod }} -c vmagent --tail=50
+
+      # Half of `maxDiskUsagePerURL` in helm-values-vmagent.yaml.
+      - alert: MetricsBufferFilling
+        expr: sum by (namespace, pod, node) (vmagent_remotewrite_pending_data_bytes) > 0.5 * 4 * 2^30
+        for: 10m
+        keep_firing_for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "{{ $labels.pod }} has {{ $value | humanize1024 }}B of metrics it cannot write"
+          description: >-
+            They wait on its volume, which holds 4 GiB of them; what comes after is lost. Do vminsert and every vmstorage run?
+            kubectl -n {{ $labels.namespace }} get pods -o wide
+
+      # `ready` answers with an error while Loki starts. 15 errors in five minutes: one failed request of few is no rate.
+      - alert: LokiErrors
+        expr: |
+          sum by (namespace, route) (rate(loki_request_duration_seconds_count{status_code=~"5..", route!="ready"}[5m]))
+          / sum by (namespace, route) (rate(loki_request_duration_seconds_count{route!="ready"}[5m])) > 0.05
+          and sum by (namespace, route) (increase(loki_request_duration_seconds_count{status_code=~"5..", route!="ready"}[5m])) > 15
+        for: 15m
+        keep_firing_for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "{{ $value | humanizePercentage }} of Loki's requests to {{ $labels.route }} fail"
+          description: >-
+            Logs are not written or not read.
+            kubectl -n {{ $labels.namespace }} logs loki-0 -c loki --tail=50
+
+      # Loki takes logs as long as its volume has room, and says nowhere else that the bucket does not.
+      - alert: LokiStorageFailing
+        expr: sum by (namespace, pod, node) (increase(loki_ingester_chunks_flush_failures_total[5m])) > 0
+        for: 15m
+        keep_firing_for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Loki cannot write to its bucket"
+          description: >-
+            The logs stay on its volume for now and are lost when that is full. The bucket has reached its quota (`storage.logs` in terraform.tfvars), or
+            Ceph does not answer.
+            kubectl -n {{ $labels.namespace }} logs {{ $labels.pod }} -c loki --tail=50
+
+      - alert: LokiRetentionStalled
+        expr: |
+          time() - max by (namespace, pod, node) (loki_compactor_apply_retention_last_successful_run_timestamp_seconds) > 86400
+        for: 1h
+        keep_firing_for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Loki has not deleted old logs for a day"
+          description: >-
+            The bucket fills up until its quota stops the writes.
+            kubectl -n {{ $labels.namespace }} logs {{ $labels.pod }} -c loki --tail=200 | grep -i compact
+
+      - alert: LogsDropped
+        expr: sum by (namespace, pod, node, reason) (increase(loki_write_dropped_entries_total[5m])) > 0
+        for: 10m
+        keep_firing_for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "{{ $labels.pod }} throws log lines away: {{ $labels.reason }}"
+          description: >-
+            Loki refuses what Alloy sends, or is away for longer than Alloy tries.
+            kubectl -n {{ $labels.namespace }} logs {{ $labels.pod }} -c alloy --tail=50

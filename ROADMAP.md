@@ -51,8 +51,10 @@ with a decision record if it changes the architecture.
   LXC instance is not wanted.
 - **Labels and taints of worker groups**, and the version upgrade of one group at
   a time.
-- **The platform of `examples/example-a`**: alert rules, dashboards, backups of Grafana's database. It stays an
+- **The platform of `examples/example-a`**: dashboards, backups of Grafana's database. It stays an
   example: the modules install no ingress controller and no observability stack.
+- **Metrics of etcd** for the alerts of that platform (leader changes, slow disks, a lost member): etcd has to serve them on an address of the node, which
+  is another template and a rollout of the control plane, and the port must stay closed from outside.
 - **Virtual machines and Ceph in CI**: the hosted runners have neither the memory
   nor the disks.
 - **Routed networks**: Pod IPv6 routed to the host instead of outgoing NAT

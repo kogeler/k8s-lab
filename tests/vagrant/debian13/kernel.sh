@@ -18,7 +18,7 @@ if [ -z "$have" ]; then
   # Every test VM is `host` to Ansible: the shared SSH connection is named after the address, as
   # Molecule does, or a second run would end up in this VM.
   MOLECULE_PROJECT_DIRECTORY=$tests ANSIBLE_PIPELINING=1 ANSIBLE_SSH_CONTROL_PATH='%(directory)s/%%h-%%p-%%r' \
-    "${ANSIBLE_PLAY:-ansible-playbook}" -i "$tests/inventory/hosts.yml" -e "@$values" "$here/kernel.yml"
+    ansible-playbook -i "$tests/inventory/hosts.yml" -e "@$values" "$here/kernel.yml"
   on_vm "echo $name \$(uname -r) | sudo tee $mark >/dev/null"
   have=$(on_vm "cat $mark")
 else

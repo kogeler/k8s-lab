@@ -28,7 +28,7 @@ PAGES = [*sorted(p for p in (ROOT / "doc").rglob("*.md") if not p.is_symlink()),
                                     ".github/PULL_REQUEST_TEMPLATE.md"])]
 ROLES = sorted(p.name for p in (ROOT / "ansible" / "roles").iterdir())
 TOP = ("ansible/", "charts/", "terraform/", "tests/", "examples/", "scripts/", "tools/", "doc/", ".github/", ".config/")
-FILES = {"Makefile", "mkdocs.yml", "pyproject.toml", "uv.lock", ".tool-versions", "CHANGELOG.md",
+FILES = {"Makefile", "mkdocs.yml", "pyproject.toml", "uv.lock", ".tool-versions", ".tool-paths.example", ".python-version", "tools.mk", "CHANGELOG.md",
          "ROADMAP.md", "llms.txt", ".gitignore", ".yamllint", ".ansible-lint", ".tflint.hcl"}
 # Role-prefixed words that are not inputs: Ansible's directory, a key of handoff.json.
 NOT_INPUTS = {"host_disk", "host_disk_media", "host_disk_groups", "host_vars", "lxd_host_address"}

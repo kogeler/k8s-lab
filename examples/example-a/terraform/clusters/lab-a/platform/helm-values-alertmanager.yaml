@@ -1,0 +1,116 @@
+objects:
+  alertmanager:
+    apiVersion: operator.victoriametrics.com/v1beta1
+    kind: VMAlertmanager
+    metadata:
+      name: metrics
+      # vmalert finds it by this (helm-values-vmalert.yaml).
+      labels:
+        app.kubernetes.io/part-of: alerting
+    spec:
+      # Not root, no capabilities, a read-only root filesystem.
+      useStrictSecurity: true
+      # The silences and what has been sent: a restart neither forgets a silence nor sends everything again.
+      storage:
+        volumeClaimTemplate:
+          spec:
+            storageClassName: ceph-block
+      extraArgs:
+        # After its start it waits until vmalert has sent every alert once more (`rule.resendDelay` in helm-values-vmalert.yaml). Without, one that is muted
+        # goes out because it comes before the one that mutes it.
+        dispatch.start-delay: 90s
+      # With fewer replicas the volume of the one that goes is deleted: the others have all it had.
+      persistentVolumeClaimRetentionPolicy:
+        whenScaled: Delete
+      # With more than one they are never on one node.
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: DoNotSchedule
+          labelSelector:
+            matchLabels:
+              app.kubernetes.io/name: vmalertmanager
+      podMetadata:
+        annotations:
+          prometheus.io/scrape: "true"
+          prometheus.io/port: "9093"
+      resources:
+        requests:
+          cpu: 10m
+          memory: 32Mi
+        limits:
+          memory: 128Mi
+      configReloaderResources:
+        requests:
+          cpu: 10m
+          memory: 32Mi
+        limits:
+          memory: 64Mi
+
+      # Where a notification goes, and which ones are not sent at all. No namespace brings a configuration of its own (VMAlertmanagerConfig):
+      # an application could take the notifications of the platform to itself.
+      configRawYaml: |
+        route:
+          # Also what has no `severity`: a rule of somebody else's is not lost.
+          receiver: warning
+          group_by: [alertname, namespace]
+          group_wait: 30s
+          group_interval: 5m
+          repeat_interval: 24h
+          routes:
+            - receiver: critical
+              matchers: [severity="critical"]
+              repeat_interval: 4h
+
+        # Two receivers with one address: the place where two chats part later (ALERTING.md, Telegram). The address is Alloy,
+        # which writes every notification to Loki as one line of JSON: {job="alertmanager"} in Grafana.
+        receivers:
+          - name: critical
+            webhook_configs:
+              - url: http://alloy-events.alloy.svc:9999/loki/api/v1/raw
+                send_resolved: true
+          - name: warning
+            webhook_configs:
+              - url: http://alloy-events.alloy.svc:9999/loki/api/v1/raw
+                send_resolved: true
+
+        # One cause, one notification. A label that neither alert has counts as equal. The rule that mutes has to fire before the one it mutes
+        # and to end after it: its `for` is the shorter one, its `keep_firing_for` the longer one.
+        inhibit_rules:
+          # The same rule at its higher level. `equal` has the labels of the objects of every rule with two levels.
+          - source_matchers: [severity="critical"]
+            target_matchers: [severity="warning"]
+            equal: [alertname, namespace, node, persistentvolumeclaim, name]
+          # A node that is away explains what is wrong on it.
+          - source_matchers: [alertname="NodeNotReady"]
+            target_matchers: [severity="warning"]
+            equal: [node]
+          # These do not know the node: what was on it is counted as missing.
+          - source_matchers: [alertname="NodeNotReady"]
+            target_matchers: [alertname=~"ApiServerDown|CephOsdDown|CephMonitorOutOfQuorum|CephHealthWarning", severity="warning"]
+          # Without vmagent there are none of Ceph either.
+          - source_matchers: [alertname="MetricsJobMissing"]
+            target_matchers: [alertname="CephMetricsMissing"]
+          # A Pod that keeps failing or is not ready is not scraped, and is missing to what runs it.
+          - source_matchers: [alertname=~"PodCrashLooping|PodNotReady"]
+            target_matchers: [alertname="TargetDown"]
+            equal: [namespace, pod]
+          - source_matchers: [alertname=~"PodCrashLooping|PodNotReady"]
+            target_matchers: [alertname=~"DeploymentReplicasMissing|StatefulSetReplicasMissing|DaemonSetPodsMissing"]
+            equal: [namespace]
+          # The kernel's count of what it killed says the same as the container that was killed.
+          - source_matchers: [alertname="ContainerOutOfMemory"]
+            target_matchers: [alertname="NodeOutOfMemoryKill"]
+            equal: [node]
+          # Nothing is read from a sealed OpenBao.
+          - source_matchers: [alertname="OpenBaoSealed"]
+            target_matchers: [alertname=~"SecretStoreNotReady|SecretNotSynced"]
+          - source_matchers: [alertname="OpenBaoSealed"]
+            target_matchers: [alertname="PodNotReady"]
+            equal: [namespace, pod]
+          # Ceph's own warning says less than the rule that names the cause.
+          - source_matchers: [alertname=~"CephOsdDown|CephMonitorOutOfQuorum|CephFilling"]
+            target_matchers: [alertname="CephHealthWarning"]
+          # Rook's Pod of the disk, and the guard that is not ready on purpose so that no second node is drained.
+          - source_matchers: [alertname="CephOsdDown"]
+            target_matchers: [alertname="PodNotReady", namespace="rook-ceph"]

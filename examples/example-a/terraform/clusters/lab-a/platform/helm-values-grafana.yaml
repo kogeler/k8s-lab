@@ -72,12 +72,24 @@ datasources:
           # The scrape interval of vmagent.
           timeInterval: 20s
           httpMethod: POST
+          # The rules of vmalert are listed under Alerting; they are changed in alerts/, not here.
+          manageAlerts: true
+          alertmanagerUid: alertmanager
       - name: loki
         uid: loki
         type: loki
         url: http://loki.loki.svc:3100
         access: proxy
         editable: false
+      # What is firing, and the silences. It has no page of its own outside: it knows no login.
+      - name: alertmanager
+        uid: alertmanager
+        type: alertmanager
+        url: http://vmalertmanager-metrics.victoria-metrics.svc:9093
+        access: proxy
+        editable: false
+        jsonData:
+          implementation: prometheus
 
 # It never calls anybody outside the cluster and starts without the internet.
 grafana.ini:

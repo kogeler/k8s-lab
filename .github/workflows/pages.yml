@@ -10,6 +10,8 @@ on:
       - "llms.txt"
       - "mkdocs.yml"
       - "Makefile"
+      - "tools.mk"
+      - "scripts/tools.sh"
       - "scripts/docs_hooks.py"
       - "scripts/llms_full.py"
       # doc/deploy.md embeds the reference playbook and its variables.
@@ -18,6 +20,7 @@ on:
       - "uv.lock"
       - ".tool-versions"
       - ".github/site-root/**"
+      - ".github/tool-paths.sh"
       - ".github/workflows/pages.yml"
   workflow_dispatch:
 
@@ -49,14 +52,14 @@ jobs:
           version: ${{ steps.tools.outputs.uv }}
           enable-cache: true
 
-      - name: Install docs build dependencies
-        run: uv sync --locked --only-group docs
+      - name: The paths of uv and Python, for make
+        run: .github/tool-paths.sh
 
       - name: Build site, llms.txt and llms-full.txt
         env:
           # Repository variable, e.g. G-XXXXXXXXXX. Empty keeps analytics off.
           GOOGLE_ANALYTICS_KEY: ${{ vars.GOOGLE_ANALYTICS_KEY }}
-        run: uv run --no-sync make docs SITE_DIR="$PWD/site"
+        run: make docs SITE_DIR="$PWD/site"
 
       - name: Copy .github/site-root/ extras into deployed site
         # Anything under .github/site-root/ is copied verbatim to the

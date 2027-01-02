@@ -1,3 +1,4 @@
 domain: infra.lab.arpa
 line: probe-line
+run: "1"
 closed: "loki.loki.svc:3100,vmselect-metrics.victoria-metrics.svc:8481"

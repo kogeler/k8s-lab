@@ -65,9 +65,29 @@ variable "storage" {
     logs_buffer = optional(string, "10Gi")
     grafana_db  = optional(string, "10Gi")
     openbao     = optional(string, "2Gi")
+    # Each Alertmanager: its silences and what it has sent.
+    alerts = optional(string, "1Gi")
   })
   default  = {}
   nullable = false
+}
+
+variable "alerting_replicas" {
+  description = "How many vmalert and how many Alertmanager there are. With one, nothing tells when it is away (ALERTING.md, Replicas)."
+  type        = number
+  default     = 1
+
+  validation {
+    condition     = var.alerting_replicas >= 1 && floor(var.alerting_replicas) == var.alerting_replicas
+    error_message = "A whole number, 1 or more."
+  }
+}
+
+variable "alerts_disabled" {
+  description = "Names of rules in alerts/platform/ that are left out, both levels of a rule that has two. A rule of your own goes to alerts/custom/."
+  type        = list(string)
+  default     = []
+  nullable    = false
 }
 
 variable "credentials_dir" {
